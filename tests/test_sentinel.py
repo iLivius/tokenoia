@@ -150,9 +150,20 @@ class SentinelTest(unittest.TestCase):
                          ("scheduled-reset", True, "Codex 5-hour limit is back", "You're at 0 % again."))
         [[e]] = self.walk(five(60, T0), five(0, back))
         self.assertEqual((e.kind, e.notify, event_notification(e)), ("scheduled-reset", False, None))
-        # Codex's rate_limit_reached_type marks a cycle that reached its limit, too.
+        # Codex's rate_limit_reached_type is one flag for the whole bucket, so it can't say which window is full: only
+        # a window at 100 % reached its limit.
         [[e]] = self.walk(replace(five(60, T0), extra={"rate_limit_reached_type": "rate_limit"}), five(0, back))
-        self.assertEqual((e.notify, event_notification(e, BERLIN).title), (True, "Codex 5-hour limit is back"))
+        self.assertEqual((e.kind, e.notify, event_notification(e)), ("scheduled-reset", False, None))
+
+    def test_five_hour_reset_beside_a_full_weekly_is_not_back(self):
+        # The weekly window is full and the flag is set: the 5-hour reset is no "limit is back", since the weekly
+        # limit still blocks.
+        flagged = {"rate_limit_reached_type": "rate_limit"}
+        steps = self.walk(replace(both(40, 100, T0), extra=flagged),
+                          replace(both(0, 100, T0 + timedelta(hours=3, minutes=5)), extra=flagged))
+        self.assertEqual([[(e.kind, e.window_key, e.notify) for e in step] for step in steps],
+                         [[("scheduled-reset", "codex:300", False)]])
+        self.assertIsNone(event_notification(steps[0][0]))
 
     def test_early_reset_confirmed(self):
         a = snap(CODEX, [("codex:10080", WEEKLY, 68, R)], T0)
@@ -201,12 +212,27 @@ class SentinelTest(unittest.TestCase):
         self.s = Sentinel()
         steps = self.walk(weekly(68, T0), weekly(0, after(10)), ok(T0 + timedelta(minutes=10, seconds=30)))
         self.assertEqual([[e.kind for e in step] for step in steps], [[], ["early-reset-glitch"]])
-        # A rebound takes more than 2 points above the dropped value.
-        for back, kind in ((2, "early-reset"), (2.5, "early-reset-glitch")):
-            with self.subTest(back=back):
+        # A rebound takes more than half the drop above the dropped value, and more than 2 points: 68 → 0 allows 34,
+        # and 3 → 1, whose half is 1, allows 2.
+        for before, dropped, back, kind in ((68, 0, 34, "early-reset"), (68, 0, 34.5, "early-reset-glitch"),
+                                            (3, 1, 3, "early-reset"), (3, 1, 3.5, "early-reset-glitch")):
+            with self.subTest(before=before, dropped=dropped, back=back):
                 self.s = Sentinel()
-                steps = self.walk(weekly(68, T0), weekly(0, after(10)), weekly(back, after(20)))
+                steps = self.walk(weekly(before, T0), weekly(dropped, after(10)), weekly(back, after(20)))
                 self.assertEqual([[e.kind for e in step] for step in steps], [[], [kind]])
+
+    def test_usage_after_a_reset_still_confirms(self):
+        # Work goes on during the wait: a Claude session back at 4 % ten minutes after falling from 90 % to 0 % is no
+        # rebound.
+        def session(used, at):
+            return snap(CLAUDE, [("session", FIVE_HOUR, used, H5)], at, plan="max")
+
+        steps = self.walk(session(90, T0), session(0, after(10)), session(4, after(20)))
+        self.assertEqual(steps[0], [])
+        [e] = steps[1]
+        n = event_notification(e, BERLIN)
+        self.assertEqual((e.kind, n.title, n.body), ("early-reset", "Claude 5-hour limit was reset early",
+                                                     "Usage went from 90 % to 4 % (a partial reset)."))
 
     def test_drop_sizes(self):
         # A drop of 10 points or more starts a candidate; so does one to 1 % or less, from at least 3 % for Codex
@@ -273,6 +299,18 @@ class SentinelTest(unittest.TestCase):
         self.assertEqual([[(e.kind, e.window_key, e.detail["classification"]) for e in step] for step in steps],
                          [[], [("early-reset", "weekly_scoped:fable", "partial")]])
 
+    def test_label_goes_to_the_largest_drop_without_a_weekly_one(self):
+        def team(session, fable, at):
+            return snap(CLAUDE, [("session", FIVE_HOUR, session, H5), ("weekly_all", WEEKLY, 50, R),
+                                 ("weekly_scoped:fable", MODEL_WEEKLY, fable, R)], at, plan="team")
+
+        for session, fable, labelled in ((70, 40, "session"), (30, 70, "weekly_scoped:fable")):
+            with self.subTest(session=session, fable=fable):
+                self.s = Sentinel()
+                steps = self.walk(team(session, fable, T0), team(0, 0, after(10)), team(0, 0, after(20)))
+                self.assertEqual([[(e.kind, e.window_key, e.detail["classification"]) for e in step] for step in steps],
+                                 [[], [("early-reset", labelled, "global")]])
+
     def test_limit_change(self):
         steps = self.walk(both(60, 40, T0), both(30, 20, after(10)), both(30, 20, after(20)))
         self.assertEqual([[(e.kind, e.key, e.notify) for e in step] for step in steps],
@@ -298,6 +336,30 @@ class SentinelTest(unittest.TestCase):
                 self.assertEqual([[(e.kind, e.detail["classification"]) for e in step] for step in steps],
                                  [[], [("early-reset", classification)]])
 
+    def test_shares_outside_the_band_are_no_limit_change(self):
+        # Two windows falling to under a tenth of their value make an early reset, not a limit change.
+        steps = self.walk(both(60, 40, T0), both(5, 3.3, after(10)), both(5, 3.3, after(20)))
+        self.assertEqual([[e.kind for e in step] for step in steps], [[], ["early-reset"]])
+        # Falling to over nine tenths is no limit change either, and too small a drop for a candidate.
+        self.s = Sentinel()
+        self.assertEqual(self.walk(both(60, 40, T0), both(57, 38, after(10)), both(57, 38, after(20))), [[], []])
+
+    def test_scheduled_reset_takes_no_part_in_limit_change(self):
+        # The 5-hour window resets on schedule (60 → 30) as the weekly one drops early by the same share (40 → 20):
+        # that is no limit change, and the weekly drop is a candidate the next read confirms.
+        def read(five_used, five_resets_at, weekly_used, at):
+            return snap(CODEX, [("codex:300", FIVE_HOUR, five_used, five_resets_at),
+                                ("codex:10080", WEEKLY, weekly_used, R)], at)
+
+        reset = T0 + timedelta(hours=3, minutes=5)
+        renewed = reset + timedelta(hours=5)
+        steps = self.walk(read(60, H5, 40, T0), read(30, renewed, 20, reset),
+                          read(30, renewed, 20, reset + timedelta(minutes=10)))
+        self.assertEqual([[(e.kind, e.window_key) for e in step] for step in steps],
+                         [[("scheduled-reset", "codex:300")], [("early-reset", "codex:10080")]])
+        self.assertEqual(steps[1][0].detail["windows"],
+                         [{"key": "codex:10080", "label": "Weekly", "from": 40, "to": 20}])
+
     def test_error_between_reads_still_confirms(self):
         steps = self.walk(weekly(68, T0), bad("unavailable", after(10)), weekly(0, after(20)), weekly(1, after(30)))
         self.assertEqual([(e.kind, e.key) for e in steps[-1]],
@@ -311,6 +373,11 @@ class SentinelTest(unittest.TestCase):
         # A change after the drop discards the candidate, without an event.
         steps = self.walk(weekly(68, T0), weekly(0, after(10)), weekly(0, after(20), account="b"),
                           weekly(0, after(30), account="b"))
+        self.assertEqual(steps, [[], [], []])
+        # Back on the first account, the discarded candidate stays discarded.
+        self.s = Sentinel()
+        steps = self.walk(weekly(68, T0), weekly(0, after(10)), weekly(30, after(20), account="b"),
+                          weekly(0, after(30)))
         self.assertEqual(steps, [[], [], []])
 
     def test_stale_or_undated_drop_ignored(self):
@@ -326,6 +393,10 @@ class SentinelTest(unittest.TestCase):
         # At 1 % or less, even a weekly resets_at that moved past is no reset.
         self.assertEqual(self.walk(weekly(1, R - timedelta(hours=1)),
                                    weekly(0, R + timedelta(minutes=5), R + WEEK)), [[]])
+
+    def test_drop_without_reset_time_is_no_candidate(self):
+        steps = self.walk(weekly(68, T0, None), weekly(0, after(10), None), weekly(0, after(20), None))
+        self.assertEqual(steps, [[], []])
 
     def test_missing_window_no_carry(self):
         steps = self.walk(both(90, 47, T0), weekly(47, after(10)), weekly(47, after(20)))
@@ -399,6 +470,13 @@ class SentinelTest(unittest.TestCase):
         self.assertEqual((n.title, n.body),
                          ("Tokenoia can't read Codex usage", "Codex usage is unavailable (HTTP 503)."))
         self.assertIsNone(event_notification(steps[2][0]))
+
+    def test_missing_binary_and_update_reported_at_once(self):
+        for code in ("no-binary", "update-codex"):
+            with self.subTest(code=code):
+                [e] = Sentinel().observe(ok(T0), bad(code, after(1)))
+                self.assertEqual((e.kind, e.key, e.notify),
+                                 ("source-problem", f"source-problem:codex:{code}:2026-11-28T10:01:00Z", True))
 
     def test_flapping_problem_is_silent(self):
         steps = self.walk(ok(T0), bad("unavailable", after(2)), ok(after(4)), bad("unavailable", after(6)))

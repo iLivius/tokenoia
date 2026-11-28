@@ -22,7 +22,7 @@ _GUARD_BAND = timedelta(minutes=2)   # a drop read this close before resets_at, 
 _EARLY_DROP = 10    # a drop of this many points or more starts an early-reset candidate...
 _DROP_FROM = {Provider.CODEX: 3, Provider.CLAUDE: 2}   # ...and so does one to 1 % or less from at least this
 _CONFIRM_AFTER = timedelta(seconds=60)
-_REBOUND = 2        # a dropped window this many points above its dropped value has rebounded
+_REBOUND_MIN = 2    # a dropped window may climb back half its drop, and at least this many points, before it rebounds
 _PROBLEM_AFTER = timedelta(minutes=15)
 
 _WHY = {"redeemed": "a reset credit was used", "partial": "a partial reset"}
@@ -93,10 +93,12 @@ class Sentinel:
         was_pending = cur.provider in self._pending
         events = self._settle(cur)
         for w in cur.windows:
-            events += self._level_events(previous.get(w.key), w, prev_ok, cur)
-        # Drops count only between reads of the same account and plan, on dated data no older than prev_ok's.
+            events += self._level_events(previous.get(w.key), w, cur)
+        # Drops count only between reads of the same account and plan, on dated data no older than prev_ok's, and
+        # only in windows whose reset isn't due: there a drop is the scheduled reset.
         if same and cur.data_as_of is not None and (prev_ok.data_as_of is None or cur.data_as_of >= prev_ok.data_as_of):
-            pairs = [(previous[w.key], w) for w in cur.windows if w.key in previous]
+            pairs = [(previous[w.key], w) for w in cur.windows
+                     if w.key in previous and not _reset_due(previous[w.key], cur)]
             if _is_limit_change(pairs, prev_ok, cur):
                 windows = [_row(pw.key, pw.label, pw.used_percent, cw.used_percent) for pw, cw in pairs]
                 events.append(Event("limit-change", cur.provider, None, cur.taken_at, {"windows": windows},
@@ -105,18 +107,16 @@ class Sentinel:
                 self._start_candidate(pairs, prev_ok, cur)
         return events
 
-    def _level_events(self, pw: Window | None, cw: Window, prev_ok: ProviderSnapshot | None,
-                      cur: ProviderSnapshot) -> list[Event]:
+    def _level_events(self, pw: Window | None, cw: Window, cur: ProviderSnapshot) -> list[Event]:
         """Return the scheduled-reset, threshold and limit-reached events of window cw, whose previous reading is pw."""
         p, events = cur.provider.value, []
         # Codex drift: at 1 % or less, a window's resets_at moves on every read. That is neither a reset nor a new
         # cycle.
         drift = pw is not None and pw.used_percent <= _NEAR_ZERO and cw.used_percent <= _NEAR_ZERO
-        # A scheduled reset: the window fell at its resets_at, or up to 2 min before it by our clock, which may run
-        # behind the server's.
-        if (pw is not None and not drift and pw.resets_at is not None
-                and cur.taken_at >= pw.resets_at - _GUARD_BAND and cw.used_percent < pw.used_percent):
-            reached = pw.used_percent >= _LIMIT or prev_ok.extra.get("rate_limit_reached_type") is not None
+        if pw is not None and not drift and _reset_due(pw, cur) and cw.used_percent < pw.used_percent:
+            # Only a window at 100 % reached its limit. Codex's rate_limit_reached_type is one flag for the whole
+            # bucket, so it can't say which window is full.
+            reached = pw.used_percent >= _LIMIT
             detail = {"label": cw.label, "used": cw.used_percent, "resets_at": _iso(cw.resets_at),
                       "limit_reached": reached}
             events.append(Event("scheduled-reset", cur.provider, cw.key, cur.taken_at, detail,
@@ -137,9 +137,12 @@ class Sentinel:
 
     def _start_candidate(self, pairs: list[tuple[Window, Window]], prev_ok: ProviderSnapshot,
                          cur: ProviderSnapshot) -> None:
-        """Make the windows that fell well before their resets_at the provider's pending candidate, if any did."""
+        """Make the windows that fell far enough the provider's pending candidate, if any did.
+
+        Only windows with a resets_at qualify; the pairs hold none whose reset is due.
+        """
         drops = tuple(_Drop(cw.key, cw.kind, cw.label, pw.used_percent, cw.used_percent) for pw, cw in pairs
-                      if pw.resets_at is not None and cur.taken_at < pw.resets_at - _GUARD_BAND
+                      if pw.resets_at is not None
                       and (pw.used_percent - cw.used_percent >= _EARLY_DROP
                            or (cw.used_percent <= _NEAR_ZERO and pw.used_percent >= _DROP_FROM[cur.provider])))
         if drops:
@@ -151,8 +154,8 @@ class Sentinel:
 
         A change of account or plan discards it. A read whose data is undated, or no newer than the drop's (then it is
         the same server data), neither confirms nor rebounds it. Otherwise a dropped window that is missing, or back
-        above its dropped value + 2, makes it a glitch, and a read at least 60 s after the drop confirms it as an early
-        reset.
+        above its dropped value + max(2, half the drop), makes it a glitch, and a read at least 60 s after the drop
+        confirms it as an early reset.
         """
         c = self._pending.get(cur.provider)
         if c is None:
@@ -163,7 +166,9 @@ class Sentinel:
         if cur.data_as_of is None or cur.data_as_of <= c.data_as_of:
             return []
         now = {w.key: w.used_percent for w in cur.windows}
-        rebound = any(d.key not in now or now[d.key] > d.after + _REBOUND for d in c.drops)
+        # Half the drop leaves room for work done since a real reset.
+        rebound = any(d.key not in now or now[d.key] > d.after + max(_REBOUND_MIN, (d.before - d.after) / 2)
+                      for d in c.drops)
         if not rebound and cur.taken_at - c.taken_at < _CONFIRM_AFTER:
             return []
         del self._pending[cur.provider]
@@ -178,11 +183,18 @@ class Sentinel:
         return [Event("early-reset", cur.provider, labelled.key, cur.taken_at, detail, f"early-reset:{p}:{at}", True)]
 
 
-def _is_limit_change(pairs: list[tuple[Window, Window]], prev_ok: ProviderSnapshot, cur: ProviderSnapshot) -> bool:
-    """Return whether the windows in both reads all fell by about the same share, as when the limits grow.
+def _reset_due(pw: Window, cur: ProviderSnapshot) -> bool:
+    """Return whether pw's reset is due at the read cur: at resets_at, or up to 2 min before it by our clock, which
+    may run behind the server's."""
+    return pw.resets_at is not None and cur.taken_at >= pw.resets_at - _GUARD_BAND
 
-    That takes at least 2 such windows, each dropped and still above 1 %, with cur/prev ratios from 0.1 to 0.9 that
-    lie within 0.10 of each other, and credits that didn't fall.
+
+def _is_limit_change(pairs: list[tuple[Window, Window]], prev_ok: ProviderSnapshot, cur: ProviderSnapshot) -> bool:
+    """Return whether the paired windows all fell by about the same share, as when the limits grow.
+
+    The pairs are the windows in both reads whose reset isn't due. That takes at least 2 of them, each dropped and
+    still above 1 %, with cur/prev ratios from 0.1 to 0.9 that lie within 0.10 of each other, and credits that didn't
+    fall.
     """
     if len(pairs) < 2 or not all(_NEAR_ZERO < cw.used_percent < pw.used_percent for pw, cw in pairs):
         return False
