@@ -362,7 +362,7 @@ git add -A && git commit -m "feat: offers store and tokenoia offers command"
   - title `f"{offer.provider.display} offer expires in {countdown}"`;
   - body `f"{offer.title} expires {local} ({utc}). Redeem it at {offer.link}."`, or ending `" Redeem it before then."` when the offer has no link.
 - Urgency: CRITICAL for the `1h` offset, NORMAL otherwise.
-- Actions: `(("snooze-1h", "Snooze 1 h"),)`.
+- Actions: `(("snooze-1h", "Snooze 1 h"),)` for the `72h` and `24h` reminders. The CRITICAL `1h` reminder has no actions (`()`): a 1 h snooze of it would end at or after the expiry, so the button would silently cancel the last warning.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -376,6 +376,7 @@ class RemindersTest(unittest.TestCase):
         self.assertEqual(r.notification.title, "Claude offer expires in 3 d")
         self.assertEqual(r.notification.body, "Free full reset expires Thu 10 Dec 23:00 (22:00 UTC). Redeem it at https://clau.de/reset.")
         self.assertEqual(r.notification.urgency, Urgency.NORMAL)
+        self.assertEqual(r.notification.actions, (("snooze-1h", "Snooze 1 h"),))
     def test_long_sleep_sends_only_most_urgent(self):   # Review Focus 1
         [r] = due_reminders([], [offer(EXP)], EXP - timedelta(hours=10), lambda k: False, BERLIN)
         self.assertEqual(r.notification.key, "offer:a1b2c3d4:24h")
@@ -384,6 +385,7 @@ class RemindersTest(unittest.TestCase):
         [r] = due_reminders([], [offer(EXP)], EXP - timedelta(minutes=59), lambda k: False, BERLIN)
         self.assertEqual((r.notification.key, r.notification.urgency, r.notification.title),
                          ("offer:a1b2c3d4:1h", Urgency.CRITICAL, "Claude offer expires in 59 min"))
+        self.assertEqual(r.notification.actions, ())   # no Snooze 1 h on the last reminder
     def test_nothing_after_expiry_or_when_used(self):
         self.assertEqual(due_reminders([], [offer(EXP)], EXP, lambda k: False), [])
         self.assertEqual(due_reminders([], [offer(EXP, used=True)], EXP - timedelta(hours=2), lambda k: False), [])
