@@ -4,8 +4,12 @@ send() blocks in call_sync, which doesn't iterate the default main context, so a
 would never answer: the fake runs in its own thread, with its own main context and connection. The notifier runs
 on the main thread, with a session bus connection of its own that closes when its test ends, so its signal
 subscription ends there too. Signals reach it through spin_until, which iterates the default main context.
+
+NoServerTest, where nobody owns the name, runs a bus of its own instead (its docstring says why).
 """
 import os
+import subprocess
+import tempfile
 import threading
 import time
 import unittest
@@ -29,6 +33,19 @@ NOTIFY = Gio.DBusNodeInfo.new_for_xml(f"""<node><interface name="{INTERFACE}"><m
   <arg name="hints" type="a{{sv}}"/><arg name="expire_timeout" type="i"/><arg name="id" type="u" direction="out"/>
 </method></interface></node>""").interfaces[0]
 N = Notification("k", "T", "B", actions=(("snooze-1h", "Snooze 1 h"),))
+# A session bus that can start only the services in the folder it names. The policy is that of session.conf.
+BUS_CONFIG = """<busconfig>
+  <type>session</type>
+  <listen>unix:tmpdir=/tmp</listen>
+  <auth>EXTERNAL</auth>
+  <servicedir>{services}</servicedir>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+"""
 
 
 def setUpModule():
@@ -39,10 +56,10 @@ def setUpModule():
                             r"gi\.events")
 
 
-def connect():
-    """Return a new connection to the session bus."""
+def connect(address=None):
+    """Return a new connection to the bus at address, by default the session bus."""
     return Gio.DBusConnection.new_for_address_sync(
-        os.environ["DBUS_SESSION_BUS_ADDRESS"],
+        address or os.environ["DBUS_SESSION_BUS_ADDRESS"],
         Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
 
 
@@ -192,3 +209,43 @@ class DBusNotifierTest(unittest.TestCase):
         self.assertEqual(self.actions, [("k", "snooze-1h", None)])
         [record] = logs.records
         self.assertIs(record.exc_info[0], RuntimeError)
+
+
+class NoServerTest(unittest.TestCase):
+    """Nobody owns org.freedesktop.Notifications, as while a crashed plasmashell restarts (Review Focus 4).
+
+    The test runs a bus of its own. The bus of make test-integration reads the host's service files, so there send()
+    would start the host's notification daemon, which could then take the name from the fakes of later tests. On
+    this bus, starting the name runs a stand-in, as on Kubuntu it runs plasma_waitforname: the stand-in marks that it
+    ran and exits without taking the name, so the bus holds a call that started it until the call times out.
+    """
+
+    def setUp(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        services, config, self.started = (os.path.join(folder, name) for name in ("services", "bus.conf", "started"))
+        os.mkdir(services)
+        with open(os.path.join(services, f"{NAME}.service"), "w") as f:
+            f.write(f"[D-BUS Service]\nName={NAME}\nExec=/usr/bin/touch {self.started}\n")
+        with open(config, "w") as f:
+            f.write(BUS_CONFIG.format(services=services))
+        # dbus-run-session stops the bus when cat ends: when cleanup closes cat's stdin, or when this process dies.
+        # The bus logs each start to stderr.
+        session = self.enterContext(subprocess.Popen(
+            ["dbus-run-session", f"--config-file={config}", "--",
+             "sh", "-c", 'echo "$DBUS_SESSION_BUS_ADDRESS"; exec cat'],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True))
+        address = session.stdout.readline().strip()
+        self.assertTrue(address, "dbus-run-session did not start a bus")
+        bus = connect(address)
+        self.addCleanup(bus.close_sync, None)
+        self.notifier = DBusNotifier(bus)
+
+    def test_send_fails_at_once_and_starts_the_server(self):
+        start = time.monotonic()
+        with self.assertLogs("tokenoia.notifier", "WARNING") as logs:
+            self.assertIsNone(self.notifier.send(N))
+        self.assertLess(time.monotonic() - start, 1)   # not after the 5 s timeout
+        [warning] = logs.output
+        self.assertIn("org.freedesktop.DBus.Error.NameHasNoOwner", warning)
+        # The bus started the server, so that it is up by the next send.
+        self.assertTrue(spin_until(lambda: os.path.exists(self.started)))

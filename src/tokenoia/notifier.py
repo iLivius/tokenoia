@@ -16,6 +16,8 @@ log = logging.getLogger(__name__)
 
 _NAME = _INTERFACE = "org.freedesktop.Notifications"
 _PATH = "/org/freedesktop/Notifications"
+_BUS = "org.freedesktop.DBus"
+_BUS_PATH = "/org/freedesktop/DBus"
 _NOTIFY_TIMEOUT_MS = 5000
 _MAX_BUTTONS = 2
 
@@ -97,17 +99,28 @@ class DBusNotifier:
         connection.signal_subscribe(_NAME, _INTERFACE, None, _PATH, None, Gio.DBusSignalFlags.NONE, self._on_signal)
 
     def send(self, n: Notification) -> int | None:
-        """Show n and return the server's id for it, or None when the call failed. Blocks for at most 5 s."""
+        """Show n and return the server's id for it, or None when the call failed. Blocks for at most 5 s.
+
+        When nobody owns the server's name, as while a crashed plasmashell restarts, it fails at once and asks the bus
+        to start a server, without waiting for it, so that one is up by the next send.
+        """
         a = notify_args(n)
         hints = {name: GLib.Variant(type_, value) for name, (type_, value) in a.hints.items()}
         parameters = GLib.Variant("(susssasa{sv}i)", (a.app_name, a.replaces_id, a.app_icon, a.summary, a.body,
                                                       a.actions, hints, a.expire_timeout))
         try:
+            # Never auto-start: with nobody owning the name, the bus would hold the call until the server it started
+            # took the name, past the timeout, and deliver it then: the notification would show under an id that this
+            # notifier never learned.
             reply = self._connection.call_sync(_NAME, _PATH, _INTERFACE, "Notify", parameters, GLib.VariantType("(u)"),
-                                               Gio.DBusCallFlags.NONE, _NOTIFY_TIMEOUT_MS, None)
+                                               Gio.DBusCallFlags.NO_AUTO_START, _NOTIFY_TIMEOUT_MS, None)
         except GLib.Error as e:
             # The error alone: the title and body can carry user data, such as an offer's title.
             log.warning("Notify failed: %s: %s (%d)", e.domain, e.message, e.code)
+            if e.matches(Gio.DBusError.quark(), Gio.DBusError.NAME_HAS_NO_OWNER):
+                # Without a callback, GDBus sends the call flagged as needing no reply, and doesn't wait.
+                self._connection.call(_BUS, _BUS_PATH, _BUS, "StartServiceByName", GLib.Variant("(su)", (_NAME, 0)),
+                                      None, Gio.DBusCallFlags.NONE, -1, None, None)
             return None
         (id_,) = reply.unpack()
         self._keys[id_] = n.key
