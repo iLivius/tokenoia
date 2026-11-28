@@ -125,8 +125,9 @@ def should_notify(config: Config, doc: SharedDoc | None, now: datetime, *, machi
 class SharedSync:
     """This machine's side of the shared folder: pull() takes the file in, push() writes this machine's part out.
 
-    doc is the last merged document: the file, its conflict copies and this machine's heartbeat. It is None until a
-    file has been read or built.
+    doc is the last merged document: the file, its conflict copies and this machine's heartbeat, plus the heartbeats
+    of the doc before it. Carried forward, a primary's heartbeat survives a file that stops parsing; the merge keeps
+    the newest heartbeat per machine, so that never makes one older. It is None until a file has been read or built.
 
     A muted machine (muted, from mute_notifications) sends no heartbeat: beat() only pushes. Mute silences this
     machine, not the other one too, which a primary heartbeat would gate.
@@ -142,7 +143,6 @@ class SharedSync:
         self._clock = clock
         self._muted = muted
         self._heartbeat: tuple[str, datetime] | None = None   # this machine's last heartbeat
-        self._copy_heartbeats: dict[str, tuple[str, datetime]] = {}   # those of the conflict copies last pulled
         self._doc: SharedDoc | None = None
         self._newer_file = False   # whether the last push found a file of a newer version
 
@@ -164,21 +164,19 @@ class SharedSync:
         for doc in (read_shared(self._path), *copies):
             if doc is not None:
                 remote = merge(remote, doc)
-        self._copy_heartbeats = {}
-        for doc in copies:
-            self._copy_heartbeats = merge(SharedDoc(heartbeats=self._copy_heartbeats), doc).heartbeats
         changed = sum(self._store.apply_sync_item(item) for item in remote.items.values())
         if changed:
             log.info("Took %d change(s) from the shared folder", changed)
-        self._doc = merge(remote, self._local())
+        self._doc = merge(merge(self._known_heartbeats(), remote), self._local())
         self.push()
         return changed
 
     def push(self) -> None:
         """Merge this machine's items and last heartbeat into the file, and write it when that changes it.
 
-        Sent keys older than SENT_KEEP are dropped. A file that doesn't parse is written over, but one of a newer
-        version never is: an older build would erase what the newer one wrote.
+        The heartbeats of doc go along, so writing over a file that doesn't parse keeps the heartbeats known here.
+        Sent keys older than SENT_KEEP are dropped. A file of a newer version is never written over: an older build
+        would erase what the newer one wrote.
         """
         try:
             current, text = _load(self._path)
@@ -188,11 +186,11 @@ class SharedSync:
             self._newer_file = True
             return
         self._newer_file = False
-        merged = merge(current or SharedDoc(), self._local())
+        merged = merge(merge(current or SharedDoc(), self._local()), self._known_heartbeats())
         cutoff = self._clock.now() - SENT_KEEP
         merged.items = {key: item for key, item in merged.items.items()
                         if item.kind != "sent" or item.updated_at >= cutoff}
-        self._doc = merge(merged, SharedDoc(heartbeats=self._copy_heartbeats))
+        self._doc = merged
         if _dumps(merged) == text:
             return
         try:
@@ -215,6 +213,9 @@ class SharedSync:
             items[item.kind, item.id] = item
         heartbeats = {self._machine_id: self._heartbeat} if self._heartbeat is not None else {}
         return SharedDoc(items, heartbeats)
+
+    def _known_heartbeats(self) -> SharedDoc:
+        return SharedDoc(heartbeats=dict(self._doc.heartbeats) if self._doc is not None else {})
 
     def _conflict_copies(self) -> list[Path]:
         return sorted({p for pattern in CONFLICT_PATTERNS for p in self._folder.glob(pattern)})

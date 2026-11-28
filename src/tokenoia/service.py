@@ -54,8 +54,9 @@ class Service:
     With shared, the shared folder's SharedSync, the service pulls at construction, pushes at the end of every tick
     and, as a primary, beats every HEARTBEAT_EVERY. A notification is gated (neither shown, recorded nor pushed) while
     should_notify says another machine notifies, and on a primary for STARTUP_HOLD after a pull at startup, so that
-    what the other machine sent meanwhile arrives first. A gated tick runs no snooze step either: clearing a snooze
-    leaves a tombstone that syncs, so only the machine that notifies may clear one.
+    what the other machine sent meanwhile arrives first. A tick runs the snooze step only while should_notify, mute
+    included, is True and the hold is off: clearing a snooze leaves a tombstone that syncs, so only the machine that
+    notifies may clear one. Without a shared folder, a muted machine clears its snoozes, which stay on this machine.
     """
 
     def __init__(self, config: Config, store: Store, notifier: Notifier, clock: Clock,
@@ -87,7 +88,7 @@ class Service:
         return sent
 
     def _deliver_due(self, now: datetime) -> list[Notification]:
-        gated = self._gated(now)
+        gated, snoozing = self._gates(now)
         quiet_until = self._quiet_until(now)
         if self._held_until is not None and now >= self._held_until:
             # The first tick at or after the end of the quiet hours. The reminders due below include each held one,
@@ -99,7 +100,7 @@ class Service:
             self._held_until = None
         credits, offers = self._store.list_credits(), self._store.list_offers()
         due: list[tuple[Reminder, str | None]] = []   # each with the key of the snooze it ends, if any
-        for key in self._store.due_snoozes(now) if not gated else ():
+        for key in self._store.due_snoozes(now) if snoozing else ():
             reminder = self._rebuild_snoozed(key, credits, offers, now)
             if reminder is None:
                 self._store.clear_snooze(key, now)
@@ -135,19 +136,22 @@ class Service:
         if self._config.role == "primary":
             self._hold_until = self._clock.now() + STARTUP_HOLD
 
-    def _gated(self, now: datetime) -> bool:
-        """Return whether this machine must leave notifications to another one now, or is in its startup hold.
+    def _gates(self, now: datetime) -> tuple[bool, bool]:
+        """Return (gated, snoozing) for a tick at now.
 
-        Muting doesn't gate: a muted machine records its keys locally, as if it had notified.
+        gated: this machine must leave notifications to another one, or is in its startup hold. Muting doesn't gate:
+        a muted machine records its keys locally, as if it had notified. snoozing: the tick may run the snooze step,
+        which with a shared folder needs should_notify, mute included, and no hold.
         """
         if self._shared is None:
-            return False
+            return False, True
         if self._hold_until is not None:
             if now < self._hold_until:
-                return True
+                return True, False
             self._hold_until = None
-        return not should_notify(replace(self._config, mute_notifications=False), self._shared.doc, now,
-                                 machine_id=self._shared.machine_id)
+        doc, machine = self._shared.doc, self._shared.machine_id
+        gated = not should_notify(replace(self._config, mute_notifications=False), doc, now, machine_id=machine)
+        return gated, should_notify(self._config, doc, now, machine_id=machine)
 
     def _rebuild_snoozed(self, key: str, credits: list[Credit], offers: list[Offer], now: datetime) -> Reminder | None:
         """Rebuild the snoozed reminder with this key from current data, with the current countdown.

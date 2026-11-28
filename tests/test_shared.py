@@ -404,6 +404,30 @@ class ServiceSharedTest(unittest.TestCase):
         self.assertEqual(read_shared(self.path).heartbeats, {"m1": own_beat})
         self.assertEqual([n.key for n in self.svc.tick()], ["offer:b2:24h"])
 
+    def test_muted_primary_leaves_synced_snoozes_alone(self):
+        key = "offer:a1b2c3d4:72h"   # B sent it, and the user snoozed it there
+        self.add_remote(sent_item(key, self.clock.now() - timedelta(hours=1)), self.due_snooze(key))
+        self.make("primary", mute_notifications=True)
+        self.clock.advance(timedelta(minutes=2))   # past the startup hold
+        self.assertEqual(self.svc.tick(), [])
+        self.assertEqual(self.store.due_snoozes(self.clock.now()), [key])
+        self.assertFalse(read_shared(self.path).items[("snooze", key)].deleted)
+        self.assertEqual(self.notifier.sent, [])
+
+    def test_bad_file_keeps_the_primary_heartbeat(self):
+        beat = ("primary", self.clock.now())
+        self.add_remote(heartbeats={"m2": beat})
+        self.make("secondary")
+        self.assertEqual(self.svc.tick(), [])
+        self.path.write_text('{"version": 1, "items": [')
+        with self.assertLogs("tokenoia.shared", "WARNING"):
+            self.shared.pull()
+        self.assertEqual(self.shared.doc.heartbeats, {"m2": beat})
+        self.clock.advance(timedelta(minutes=1))
+        self.assertEqual(self.svc.tick(), [])   # still gated: the primary beat a minute ago
+        self.assertFalse(self.store.is_sent("offer:a1b2c3d4:72h"))
+        self.assertEqual(read_shared(self.path).heartbeats, {"m2": beat})   # the rewritten file keeps it
+
     def test_construction_pulls(self):
         self.add_remote(offer_item(id="x1", machine_id="m2"))
         self.make("secondary")
