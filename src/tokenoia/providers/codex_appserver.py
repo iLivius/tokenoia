@@ -50,17 +50,32 @@ def sanitize_error_text(text: str) -> str:
     """
     if match := _HTTP_STATUS.search(text):
         return f"HTTP {match.group(1)}"
+    return _redact(text)[:80]
+
+
+def _redact(text: str) -> str:
+    """Return text cut at "body=", without URLs, with identifiers made [redacted] and whitespace runs made one space."""
     text = _URL.sub("", text.partition("body=")[0])
-    return " ".join(_IDENTIFIER.sub("[redacted]", text).split())[:80]
+    return " ".join(_IDENTIFIER.sub("[redacted]", text).split())
 
 
 class RpcError(Exception):
-    """An error answer from the app-server. message is the answer's text after sanitize_error_text."""
+    """An error answer from the app-server. message is the answer's text after sanitize_error_text.
+
+    mentions() checks the whole text, redacted like message but not cut at 80 characters, so a phrase further on still
+    counts. That text stays private: it never reaches a repr, a str or a log.
+    """
 
     def __init__(self, code: int, message: str) -> None:
         self.code = code
         self.message = sanitize_error_text(message)
+        self._redacted = _redact(message)
         super().__init__(f"{code}: {self.message}")
+
+    def mentions(self, *phrases: str) -> bool:
+        """Whether the redacted, uncut text contains any of phrases, ignoring case."""
+        text = self._redacted.lower()
+        return any(phrase.lower() in text for phrase in phrases)
 
 
 class AppServerClient:
@@ -91,6 +106,11 @@ class AppServerClient:
     def returncode(self) -> int | None:
         """The child's exit status, or None while it runs (and before start())."""
         return None if self._proc is None else self._proc.returncode
+
+    @property
+    def running(self) -> bool:
+        """Whether the child has been spawned and not yet seen to exit."""
+        return self._proc is not None and self._proc.returncode is None
 
     async def start(self) -> dict:
         """Spawn the child, run the handshake (initialize, then initialized) and return the initialize result.

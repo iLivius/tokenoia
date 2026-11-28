@@ -3,14 +3,15 @@
 
 $FAKE_SCENARIO picks the behaviour (default ok). $FAKE_FIXTURE holds the account/rateLimits/read result, read again
 for every such request. $FAKE_LOG records, in order: START and ARGV <json of sys.argv[1:]> at each spawn; every
-received line verbatim; and for each request (a line with an id and a method) RECV <id> <time.monotonic()> on
-arrival and SENT <id> <time.monotonic()> once its answer is written. Like the real app-server, it sends a
-notification carrying a top-level emittedAtMs before each initialize result and before each signed-in account/read
-result. It exits on EOF.
+received line verbatim; for each request (a line with an id and a method) RECV <id> <time.monotonic()> on arrival
+and SENT <id> <time.monotonic()> once its answer is written; EOF when its stdin ends; and EXIT when it exits
+normally, after any delayed answer. Like the real app-server, it sends a notification carrying a top-level
+emittedAtMs before each initialize result and before each signed-in account/read result. It exits on EOF.
 
 Scenarios:
 - ok: initialize, account/read and account/rateLimits/read succeed; any other method gets -32601;
 - reject-exclude: like ok, but a rateLimits/read carrying excludeResetCreditDetails gets -32602 naming that field;
+- reject-exclude-long: like reject-exclude, but the message names the field past its 80th character;
 - garbage-then-silent: answers initialize, then writes one non-JSON line per later request and never answers it;
 - auth-401: like ok, but rateLimits/read gets -32603 with an HTTP 401 text that carries a URL and a body;
 - not-signed-in: account/read returns a null account, and rateLimits/read gets -32600 (authentication required);
@@ -21,6 +22,7 @@ Scenarios:
 - exit-on-request: answers initialize, then exits 1 at the next request without answering it;
 - stubborn: like ok, but ignores EOF; on SIGTERM it logs SIGTERM and exits 0.
 """
+import atexit
 import json
 import os
 import signal
@@ -36,7 +38,11 @@ NO_ACCOUNT = {"account": None, "requiresOpenaiAuth": True}
 AUTH_401 = ("GET https://chatgpt.com/backend-api/wham/usage failed: 401; content-type=text/html; "
             "body=<html>secret</html>")
 NOT_SIGNED_IN = "codex account authentication required to read rate limits"
-REJECT_EXCLUDE = "Invalid params: unknown field `excludeResetCreditDetails`"
+REJECTIONS = {
+    "reject-exclude": "Invalid params: unknown field `excludeResetCreditDetails`",
+    "reject-exclude-long": ("Invalid request: failed to deserialize params for method account/rateLimits/read: "
+                            "unknown field `excludeResetCreditDetails`, expected no fields"),
+}
 
 _lock = threading.Lock()   # the main loop and the timer threads share stdout and the log
 
@@ -74,8 +80,8 @@ def answer(request):
         else:
             notify("account/updated", {"authMode": "chatgpt", "planType": "plus"})
             send({"id": id_, "result": ACCOUNT})
-    elif SCENARIO == "reject-exclude" and "excludeResetCreditDetails" in params:
-        send({"id": id_, "error": {"code": -32602, "message": REJECT_EXCLUDE}})
+    elif SCENARIO in REJECTIONS and "excludeResetCreditDetails" in params:
+        send({"id": id_, "error": {"code": -32602, "message": REJECTIONS[SCENARIO]}})
     elif SCENARIO == "auth-401":
         send({"id": id_, "error": {"code": -32603, "message": AUTH_401}})
     elif SCENARIO == "not-signed-in":
@@ -95,6 +101,7 @@ def on_sigterm(signum, frame):
 def main():
     log("START")
     log("ARGV " + json.dumps(sys.argv[1:]))
+    atexit.register(log, "EXIT")   # atexit runs once the timer threads are done; os._exit skips it
     if SCENARIO == "stubborn":
         signal.signal(signal.SIGTERM, on_sigterm)
     waiting = None   # server-request: the account/read whose answer waits for the reply to the fake's own request
@@ -122,6 +129,7 @@ def main():
             threading.Timer(0.2, answer, [message]).start()
         else:
             answer(message)
+    log("EOF")
     if SCENARIO == "stubborn":
         while True:
             signal.pause()

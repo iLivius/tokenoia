@@ -34,15 +34,17 @@ _UNEXPECTED = _usage_unavailable("unexpected response")
 
 
 def classify_codex_error(err: RpcError) -> Health:
-    """Return the health that an error answer from the app-server stands for."""
-    text = err.message
+    """Return the health that an error answer from the app-server stands for.
+
+    The checks read the whole redacted text (RpcError.mentions), not just the 80 characters of err.message.
+    """
     if err.code == -32601:   # method not found
         return _UPDATE
-    if err.code == -32600 and any(s in text.lower() for s in ("authentication required", "not signed in", "chatgpt")):
+    if err.code == -32600 and err.mentions("authentication required", "not signed in", "chatgpt"):
         return _SIGN_IN
-    if err.code == -32603 and " 401" in text:
+    if err.code == -32603 and err.mentions(" 401"):
         return _SIGN_IN_AGAIN
-    return _usage_unavailable(sanitize_error_text(text))
+    return _usage_unavailable(sanitize_error_text(err.message))
 
 
 class _Unhealthy(Exception):
@@ -80,10 +82,10 @@ class CodexProvider:
         self._client: AppServerClient | None = None   # the started child that calls go to
         # The health that the last call on that child ended in, when it was sign-in-codex, a timeout or a child exit.
         self._restart_reason: Health | None = None
-        # An old child that still ran after stop(): no new child starts until it has exited, and starts fail with its
-        # health meanwhile.
-        self._lingering: AppServerClient | None = None
-        self._lingering_health = _NO_ANSWER
+        # Every child spawned and not yet seen to exit, _client included, from before its start() to after its stop(),
+        # so close() reaches each one even when a start or a stop was cancelled. An old child that still runs blocks
+        # new starts until it has exited; they fail with the health it maps to.
+        self._children: dict[AppServerClient, Health] = {}
         self._account_health: Health | None = None    # the latest check_account() result
         self._exclude_supported = True                # until the app-server rejects excludeResetCreditDetails
 
@@ -109,7 +111,11 @@ class CodexProvider:
             await self._maybe_restart()
 
     async def close(self) -> None:
-        """Stop the children for service shutdown (AppServerClient.close())."""
+        """Stop every child for service shutdown (AppServerClient.close()), one whose start or stop was cancelled too.
+
+        Run it once the provider's other calls have finished or been cancelled, as the service does by stopping its
+        loops first: a call still running could start a child after it.
+        """
         await self._close()
 
     async def _read(self, with_credit_details: bool) -> ProviderSnapshot:
@@ -140,7 +146,7 @@ class CodexProvider:
             try:
                 return await self._call("account/rateLimits/read", {"excludeResetCreditDetails": True}), False
             except RpcError as e:
-                if e.code not in (-32600, -32602) or "excluderesetcreditdetails" not in e.message.lower():
+                if e.code not in (-32600, -32602) or not e.mentions("excludeResetCreditDetails"):
                     raise
             log.info("Codex rejected excludeResetCreditDetails: reads go without it from now on")
             self._exclude_supported = False
@@ -227,23 +233,19 @@ class CodexProvider:
         """
         if self._client is not None:
             old, self._client = self._client, None
-            await self._retire(old, lingering_health)
+            self._children[old] = lingering_health
+            await old.stop()   # cancelled or not, old stays in _children until it is seen to exit
         self._restart_reason = None
         self._client = await self._start()
 
-    async def _retire(self, client: AppServerClient, health: Health) -> None:
-        """Stop client. If its child still runs after that, keep it: starts fail with health until it has exited."""
-        await client.stop()
-        if client.returncode is None:
-            log.debug("The old Codex app-server still runs: no new one starts until it exits")
-            self._lingering, self._lingering_health = client, health
-
     async def _start(self) -> AppServerClient:
         """Start a child and return its client. Raises _Unhealthy when none can start."""
-        if self._lingering is not None:
-            if self._lingering.returncode is None:
-                raise _Unhealthy(self._lingering_health)
-            self._lingering = None
+        # _client is None here, so a child left after dropping those that exited (or never spawned) is an old one
+        # that still runs: no new child starts until it has exited.
+        self._children = {child: health for child, health in self._children.items() if child.running}
+        if self._children:
+            log.debug("An old Codex app-server still runs: no new one starts until it exits")
+            raise _Unhealthy(next(iter(self._children.values())))
         for _ in range(2):   # a spawn failure resolves the binary again and retries once: an update may have moved it
             binary = self._resolve_binary()
             if binary is None:
@@ -262,6 +264,7 @@ class CodexProvider:
         env = self._env if self._codex_home is None else {**self._env, "CODEX_HOME": str(self._codex_home)}
         client = AppServerClient([str(binary.path), "app-server"], env, self._client_version)
         client.on_notification = self.on_notification
+        self._children[client] = _NO_ANSWER   # close() reaches it from now on, even if this start is cancelled
         try:
             await client.start()
         except RpcError as e:
@@ -273,13 +276,13 @@ class CodexProvider:
         else:
             client.started_at = self._clock.now()
             return client
-        await self._retire(client, health)
+        self._children[client] = health
+        await client.stop()   # if it still runs after that, it blocks new starts until it has exited
         raise _Unhealthy(health)
 
     async def _close(self) -> None:
-        clients = [client for client in (self._client, self._lingering) if client is not None]
-        self._client = self._lingering = None
-        await asyncio.gather(*(client.close() for client in clients))
+        children, self._children, self._client = list(self._children), {}, None
+        await asyncio.gather(*(child.close() for child in children))
 
 
 def _unhealthy(health: Health, taken_at: datetime) -> ProviderSnapshot:

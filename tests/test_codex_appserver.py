@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
+from tests.fakes.fake_codex_appserver import REJECTIONS
 from tokenoia.model import Health
 from tokenoia.providers.binaries import FoundBinary
 from tokenoia.providers.codex_appserver import AppServerClient, RpcError, sanitize_error_text
@@ -80,6 +81,14 @@ class CodexAppServerTest(unittest.IsolatedAsyncioTestCase):
                 out[kind, int(id_)] = float(t)
         return out
 
+    async def wait_until(self, predicate, timeout=5.0):
+        """Poll predicate every 10 ms until it holds; fail after timeout seconds."""
+        deadline = time.monotonic() + timeout
+        while not predicate():
+            if time.monotonic() > deadline:
+                self.fail("the condition never held")
+            await asyncio.sleep(0.01)
+
     async def test_handshake_lines(self):
         c = self.client("ok")
         await c.start()
@@ -115,6 +124,14 @@ class CodexAppServerTest(unittest.IsolatedAsyncioTestCase):
         reads = [json.loads(line) for line in self.log_lines() if "rateLimits/read" in line]
         self.assertEqual([("params" in r) for r in reads], [True, False, False])
         self.assertTrue(s.health.ok)
+
+    async def test_read_falls_back_on_a_long_rejection(self):
+        rejection = REJECTIONS["reject-exclude-long"]
+        self.assertGreater(rejection.index("excludeResetCreditDetails"), 80)
+        self.assertNotIn("excludeResetCreditDetails", RpcError(-32602, rejection).message)   # cut at 80 characters
+        s = await self.provider("reject-exclude-long").read(False)
+        reads = [json.loads(line) for line in self.log_lines() if "rateLimits/read" in line]
+        self.assertEqual(([("params" in r) for r in reads], s.health.ok), ([True, False], True))
 
     async def test_garbage_ignored_and_timeout(self):
         c = self.client("garbage-then-silent")
@@ -262,6 +279,29 @@ class CodexAppServerTest(unittest.IsolatedAsyncioTestCase):
             await p.close()
         self.assertIn("SIGTERM", self.log_text().splitlines())
 
+    async def test_close_reaches_a_child_whose_stop_was_cancelled(self):
+        p = self.provider("stubborn")   # ignores EOF, exits on SIGTERM
+        await p.read(False)
+        self.clock.advance(timedelta(minutes=61))
+        read = asyncio.create_task(p.read(False))
+        await self.wait_until(lambda: "EOF" in self.log_text().splitlines())   # the restart's stop() is waiting
+        read.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await read
+        with mock.patch(f"{APPSERVER}.STOP_TIMEOUT", 0.2):
+            await p.close()
+        self.assertIn("SIGTERM", self.log_text().splitlines())
+
+    async def test_close_reaches_a_child_whose_start_was_cancelled(self):
+        p = self.provider("slow")   # answers 0.2 s late
+        read = asyncio.create_task(p.read(False))
+        await self.wait_until(lambda: "RECV 0" in self.log_text())   # initialize is waiting for its answer
+        read.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await read
+        await p.close()
+        self.assertIn("EXIT", self.log_text().splitlines())   # it exited on its own before close() returned: no SIGKILL
+
     async def test_child_env_and_session(self):
         record, wrapper = self.tmp / "child.json", self.tmp / "codex"
         wrapper.write_text(
@@ -289,3 +329,13 @@ class CodexAppServerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(unavailable, Health(False, "unavailable", "Codex usage is unavailable (fetch timed out). "
                                              "Tokenoia will keep retrying; run tokenoia status for details."))
         self.assertEqual(classify_codex_error(RpcError(-32600, "bad request")).code, "unavailable")
+
+    def test_classify_reads_past_80_characters(self):
+        pad = "the usage request for this account went through two refreshes and a retry before the answer: "
+        self.assertGreater(len(pad), 80)
+        signed_out = RpcError(-32600, pad + "authentication required")
+        self.assertEqual(classify_codex_error(signed_out), SIGN_IN)
+        self.assertNotIn("authentication", repr(signed_out) + str(signed_out))   # the uncut text stays private
+        self.assertEqual(classify_codex_error(RpcError(-32603, pad + "status 401 from the backend")).code,
+                         "sign-in-codex")
+        self.assertFalse(RpcError(-32600, pad + "user@example.com").mentions("@"))   # redacted, though not cut
