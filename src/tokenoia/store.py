@@ -2,16 +2,20 @@
 
 The CLI and the service use the database at the same time. So it runs in WAL mode with a busy timeout, the
 connection is in autocommit mode, and each write is a single statement or an explicit BEGIN IMMEDIATE
-transaction: a writer waits for the other one instead of failing with "database is locked".
+transaction: a writer waits for the other one instead of failing with "database is locked". That holds for the
+first open of a new database too: the one step there that SQLite won't wait in, the switch to WAL, is retried.
 
 Times are stored as to_iso text (UTC, whole seconds), which sorts in time order.
 """
 import sqlite3
+import time
 from datetime import datetime
 from pathlib import Path
 
 from tokenoia.model import Offer, Provider
 from tokenoia.timeutil import parse_iso, to_iso
+
+_BUSY_TIMEOUT_MS = 5000   # how long a statement waits for another connection's lock
 
 # Entry i moves PRAGMA user_version from i to i + 1. Append new entries; never edit one that has shipped.
 MIGRATIONS = [
@@ -40,9 +44,10 @@ class Store:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(path, autocommit=True)
         try:
-            # The timeout comes first: switching a new database to WAL waits for a lock the other process may hold.
-            self._db.execute("PRAGMA busy_timeout = 5000")
-            self._db.execute("PRAGMA journal_mode = WAL")
+            # The timeout comes first, so the steps below wait for locks the other process holds (all but one
+            # step, which _use_wal retries).
+            self._db.execute(f"PRAGMA busy_timeout = {_BUSY_TIMEOUT_MS}")
+            self._use_wal()
             self._migrate()
         except BaseException:
             self._db.close()
@@ -82,6 +87,24 @@ class Store:
             "UPDATE offers SET deleted = 1, updated_at = ?, machine_id = ? WHERE id = ? AND deleted = 0",
             (to_iso(at), machine_id, id))
         return cursor.rowcount == 1
+
+    def _use_wal(self) -> None:
+        # To switch a new database, still in rollback-journal mode, to WAL, SQLite reads its header and then takes
+        # the write lock to rewrite it. It never waits to turn a read lock into a write lock (that could deadlock),
+        # so while another connection holds the write lock (the other process in the middle of its own switch, say),
+        # the pragma fails at once with SQLITE_BUSY, busy timeout or not. Retry it for as long as the timeout would
+        # have waited. On a database already in WAL mode, the pragma only reads.
+        deadline = time.monotonic() + _BUSY_TIMEOUT_MS / 1000
+        while True:
+            try:
+                mode = self._db.execute("PRAGMA journal_mode = WAL").fetchone()[0]
+                break
+            except sqlite3.OperationalError as e:
+                if e.sqlite_errorcode & 0xFF != sqlite3.SQLITE_BUSY or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.01)
+        if mode != "wal":   # SQLite keeps the old mode when it can't use WAL, as for an in-memory database
+            raise sqlite3.OperationalError(f"the database cannot use WAL mode (its journal mode is {mode})")
 
     def _migrate(self) -> None:
         if self._user_version() >= len(MIGRATIONS):

@@ -1,4 +1,7 @@
+import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -7,13 +10,50 @@ from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
+import tokenoia
 from tokenoia.model import Offer, Provider
 from tokenoia.store import MIGRATIONS, Store
 
 T0 = datetime(2026, 11, 28, 10, 0, tzinfo=UTC)
 EXP = datetime(2026, 12, 10, 22, 0, tzinfo=UTC)
 OFFER = Offer("a1b2c3d4", Provider.CLAUDE, "Free full reset", EXP, "https://clau.de/reset", False, T0, "m1")
+
+# A writer process for test_concurrent_first_open_does_not_lock. It prints "ready" once imported and waits for its
+# stdin to close, so two of them open the store at the same moment. Then it adds 50 offers whose ids start with
+# argv[2] to the store at argv[1].
+WRITER = """
+import sys
+from contextlib import closing
+from datetime import UTC, datetime
+from pathlib import Path
+
+from tokenoia.model import Offer, Provider
+from tokenoia.store import Store
+
+path, prefix, t0 = Path(sys.argv[1]), sys.argv[2], datetime(2026, 11, 28, 10, 0, tzinfo=UTC)
+print("ready", flush=True)
+sys.stdin.read()
+with closing(Store(path)) as store:
+    for i in range(50):
+        store.add_offer(Offer(f"{prefix}{i:02d}", Provider.CLAUDE, "Free full reset", t0, None, False, t0, "m1"))
+"""
+
+
+def open_store_in_thread(path):
+    """Open and close a Store on path in a new thread. Return the thread and the list that gets its error."""
+    errors = []
+
+    def open_store():
+        try:
+            Store(path).close()
+        except Exception as e:
+            errors.append(e)
+
+    thread = threading.Thread(target=open_store)
+    thread.start()
+    return thread, errors
 
 
 class StoreOffersTest(unittest.TestCase):
@@ -80,6 +120,11 @@ class StoreOffersTest(unittest.TestCase):
             self.assertEqual(db.execute("PRAGMA journal_mode").fetchone(), ("wal",))
             self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (len(MIGRATIONS),))
 
+    def test_refuses_database_without_wal(self):
+        # Without WAL, a reader and a writer block each other, so a Store does not run on such a database.
+        with self.assertRaises(sqlite3.OperationalError):
+            Store(Path(":memory:"))   # an in-memory database can't use WAL
+
     def test_concurrent_writers_do_not_lock(self):   # Review Focus 3
         errors, start = [], threading.Barrier(2)
 
@@ -100,26 +145,67 @@ class StoreOffersTest(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(len(self.store.list_offers()), 100)
 
+    def test_concurrent_first_open_does_not_lock(self):   # Review Focus 3, on a database that doesn't exist yet
+        # Two processes, like the CLI and the service, create the database, switch it to WAL and migrate it at the
+        # same moment, then each adds 50 offers.
+        path = self.dir / "new" / "t.db"
+        env = {**os.environ, "PYTHONPATH": str(Path(tokenoia.__file__).resolve().parents[1])}
+
+        def writer(prefix):
+            return subprocess.Popen([sys.executable, "-c", WRITER, str(path), prefix], env=env, text=True,
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+        with writer("a") as a, writer("b") as b:
+            for w in (a, b):
+                if w.stdout.readline() != "ready\n":
+                    self.fail(w.stderr.read())
+            for w in (a, b):
+                w.stdin.close()   # go
+            for w in (a, b):
+                self.assertEqual(w.wait(timeout=60), 0, w.stderr.read())
+        with closing(Store(path)) as store:
+            self.assertEqual(len(store.list_offers()), 100)
+
+    def test_first_open_waits_for_another_wal_switch(self):
+        # When the CLI and the service open a new database at the same moment, each first switches it to WAL. The
+        # switch needs the write lock, and SQLite fails it at once, busy timeout or not, while another connection
+        # holds that lock on the file still in rollback-journal mode, as the other process does during its own
+        # switch. The Store must wait instead.
+        self._open_while_another_migrates(other_uses_wal=False)
+
     def test_first_open_waits_for_another_migration(self):
-        # The CLI and the service can open a new database at the same moment. Here the other one holds the write
-        # lock and migrates while this Store waits for it; the Store must then find the work done, not redo it.
-        path, errors = self.dir / "fresh.db", []
+        # The next step of the same race: the other process has switched the new database to WAL and migrates it.
+        # The Store reads user_version 0 and waits for the write lock; reading it again under the lock must show it
+        # the work done.
+        self._open_while_another_migrates(other_uses_wal=True)
 
-        def open_store():
-            try:
-                Store(path).close()
-            except Exception as e:
-                errors.append(e)
+    def test_first_open_gives_up_after_the_busy_timeout(self):
+        # The switch to WAL is retried only for as long as the busy timeout would wait, then fails as a timeout does.
+        path = self.dir / "fresh.db"
+        with (closing(sqlite3.connect(path, autocommit=True)) as other,
+              mock.patch("tokenoia.store._BUSY_TIMEOUT_MS", 100)):
+            other.execute("BEGIN IMMEDIATE")   # holds the write lock throughout
+            thread, errors = open_store_in_thread(path)
+            thread.join(timeout=5)
+            self.assertFalse(thread.is_alive(), "the Store kept retrying")
+        self.assertEqual([e.sqlite_errorcode & 0xFF for e in errors], [sqlite3.SQLITE_BUSY])
 
+    def _open_while_another_migrates(self, other_uses_wal):
+        # Another connection holds the write lock on a new file and migrates it while a Store opens the file. The
+        # Store must wait for it, then find the work done rather than redo it.
+        path = self.dir / "fresh.db"
         with closing(sqlite3.connect(path, autocommit=True)) as other:
-            other.execute("PRAGMA journal_mode = WAL")
+            if other_uses_wal:
+                other.execute("PRAGMA journal_mode = WAL")
             other.execute("BEGIN IMMEDIATE")
-            thread = threading.Thread(target=open_store)
-            thread.start()
-            time.sleep(0.2)   # the Store reads user_version 0, then waits for the write lock
+            thread, errors = open_store_in_thread(path)
+            time.sleep(0.2)   # the Store gets as far as the write lock, and waits for it
             for version, script in enumerate(MIGRATIONS, 1):
                 other.executescript(script)
                 other.execute(f"PRAGMA user_version = {version}")
             other.execute("COMMIT")
             thread.join()
         self.assertEqual(errors, [])
+        with closing(sqlite3.connect(path)) as db:
+            self.assertEqual(db.execute("PRAGMA journal_mode").fetchone(), ("wal",))
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (len(MIGRATIONS),))
