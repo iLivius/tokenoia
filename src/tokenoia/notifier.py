@@ -1,0 +1,136 @@
+"""The org.freedesktop.Notifications client: shows a Notification on the desktop and routes its buttons back."""
+import html
+import itertools
+import logging
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Protocol
+
+from gi.repository import Gio, GLib
+
+from tokenoia import APP_ID
+from tokenoia.notification import Notification
+
+log = logging.getLogger(__name__)
+
+_NAME = _INTERFACE = "org.freedesktop.Notifications"
+_PATH = "/org/freedesktop/Notifications"
+_NOTIFY_TIMEOUT_MS = 5000
+_MAX_BUTTONS = 2
+
+# The server's signals that DBusNotifier handles, with their argument types.
+_SIGNALS = {"ActionInvoked": "(us)", "ActivationToken": "(us)", "NotificationClosed": "(uu)"}
+
+
+@dataclass(frozen=True)
+class NotifyArgs:
+    """The arguments of a Notify call, in the order of its signature. Each hint is a (GVariant type, value) pair."""
+    app_name: str
+    replaces_id: int
+    app_icon: str
+    summary: str
+    body: str
+    actions: list[str]
+    hints: dict[str, tuple[str, object]]
+    expire_timeout: int
+
+
+def notify_args(n: Notification) -> NotifyArgs:
+    """Return the Notify arguments that show n.
+
+    Servers read the body as markup, so it becomes one line of plain text: line breaks turn into spaces, runs of
+    spaces collapse, and &, < and > are escaped. The actions are the default one, followed by n's buttons. More than
+    two buttons raise ValueError.
+    """
+    if len(n.actions) > _MAX_BUTTONS:
+        raise ValueError(f"a notification has at most {_MAX_BUTTONS} buttons, not {len(n.actions)}")
+    body = re.sub(" {2,}", " ", n.body.replace("\r", " ").replace("\n", " "))
+    return NotifyArgs(
+        app_name="Tokenoia",
+        replaces_id=0,
+        app_icon=APP_ID,
+        summary=n.title,
+        body=html.escape(body, quote=False),
+        actions=["default", "Open Tokenoia", *itertools.chain.from_iterable(n.actions)],
+        hints={"desktop-entry": ("s", APP_ID), "urgency": ("y", int(n.urgency))},
+        expire_timeout=-1,
+    )
+
+
+class Notifier(Protocol):
+    """Where the service sends its notifications."""
+
+    def send(self, n: Notification) -> int | None:
+        """Show n. Return the server's id for it, or None when it could not be shown."""
+        ...
+
+
+class RecordingNotifier:
+    """A Notifier for tests: it shows nothing, keeps each notification in sent, and returns increasing ids."""
+
+    def __init__(self) -> None:
+        self.sent: list[Notification] = []
+        self._ids = itertools.count(1)
+
+    def send(self, n: Notification) -> int | None:
+        self.sent.append(n)
+        return next(self._ids)
+
+
+class DBusNotifier:
+    """Shows notifications through the org.freedesktop.Notifications server on connection.
+
+    When the user picks an action of a notification it sent, on_action(key, action_id, token) runs with the
+    notification's key, "default" or the button's id, and the activation token the server sent along, or None. It
+    runs on the main context that was the thread default when the DBusNotifier was made. An exception it raises is
+    logged.
+    """
+
+    def __init__(self, connection: Gio.DBusConnection,
+                 on_action: Callable[[str, str, str | None], None] | None = None) -> None:
+        self._connection = connection
+        self._on_action = on_action
+        self._keys: dict[int, str] = {}     # server id -> key, until the server closes the notification
+        self._tokens: dict[int, str] = {}   # server id -> activation token, until the action it came with
+        # Subscribed by the server's name, so only its current owner is heard: no other client can forge an action.
+        connection.signal_subscribe(_NAME, _INTERFACE, None, _PATH, None, Gio.DBusSignalFlags.NONE, self._on_signal)
+
+    def send(self, n: Notification) -> int | None:
+        """Show n and return the server's id for it, or None when the call failed. Blocks for at most 5 s."""
+        a = notify_args(n)
+        hints = {name: GLib.Variant(type_, value) for name, (type_, value) in a.hints.items()}
+        parameters = GLib.Variant("(susssasa{sv}i)", (a.app_name, a.replaces_id, a.app_icon, a.summary, a.body,
+                                                      a.actions, hints, a.expire_timeout))
+        try:
+            reply = self._connection.call_sync(_NAME, _PATH, _INTERFACE, "Notify", parameters, GLib.VariantType("(u)"),
+                                               Gio.DBusCallFlags.NONE, _NOTIFY_TIMEOUT_MS, None)
+        except GLib.Error as e:
+            # The error alone: the title and body can carry user data, such as an offer's title.
+            log.warning("Notify failed: %s: %s (%d)", e.domain, e.message, e.code)
+            return None
+        (id_,) = reply.unpack()
+        self._keys[id_] = n.key
+        return id_
+
+    def _on_signal(self, connection, sender, path, interface, signal, parameters) -> None:
+        if parameters.get_type_string() != _SIGNALS.get(signal):
+            return
+        id_, value = parameters.unpack()
+        if signal == "NotificationClosed":
+            self._keys.pop(id_, None)
+            self._tokens.pop(id_, None)
+        elif id_ in self._keys:   # one of ours, still open: not another client's, nor a closed one
+            if signal == "ActivationToken":
+                self._tokens[id_] = value
+            else:
+                self._invoke(self._keys[id_], value, self._tokens.pop(id_, None))
+
+    def _invoke(self, key: str, action_id: str, token: str | None) -> None:
+        if self._on_action is None:
+            return
+        try:
+            self._on_action(key, action_id, token)
+        except Exception:
+            # Logged here: GLib's signal dispatch would only print it to stderr.
+            log.exception("The %r action of a notification failed", action_id)
