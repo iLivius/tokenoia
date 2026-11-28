@@ -370,7 +370,7 @@ Tokenoia runs as three processes:
 - a threshold crossed: 80 % and 95 % per window, once per window cycle;
 - a limit reached;
 - an early reset, or a scheduled weekly reset;
-- a new credit;
+- a new credit. The first time Tokenoia reads the credits, one summary replaces the per-credit notices: how many are unused and when the next one expires;
 - a credit expiring, or a Claude offer expiring: 72 h, 24 h and 1 h before;
 - a data-source problem: once per problem, with a fix hint.
 
@@ -574,3 +574,7 @@ The user often runs Tokenoia on both machines at once, with the same accounts. E
 - The helper's binary is the newest of those runnable copies, so a leftover that nothing runs is never picked either (7.3).
 - Redeem eligibility follows the official Codex TUI's workspace-plan rule from PR #28154, replacing the earlier "not excluded by name alone" call (7.4).
 - Redeem over D-Bus stays off until the Phase 3 confirmation dialog exists. Attempts expire after 120 s and are re-checked against a fresh read before anything is spent (7.8).
+
+**From the user, 2026-11-28**
+- Tokenoia gives the kind of heads-up the Phase 0 Codex read gave: on its first credit read it sums up the unused credits (how many, and when the next one expires) in one notification, instead of staying silent until a credit nears expiry (7.6).
+- For the Phase 3 mockup round: selectable "masks" (themes or layouts, to confirm), transparency, bars, and gauges in a cruise-control style (7.7).

@@ -1675,7 +1675,7 @@ git add -A && git commit -m "feat: snapshot history and polling cadences"
 - **Early-reset candidate:** otherwise, the windows with `prev.resets_at` set and `cur.taken_at < prev.resets_at - 2 min` that fell by 10 points or more, or to `<= 1` from `>= 3` (Codex) or `>= 2` (Claude), form one candidate for this snapshot. A provider has at most one pending candidate: observations while it is pending, and the one that settles it, start no new one.
 - **Confirmation:** a later healthy observation where a dropped window is missing, or above its candidate value + 2, is a rebound and emits one `early-reset-glitch` (notify False). Otherwise the first healthy observation at least 60 s after the candidate emits one `early-reset` (notify True). It is labelled with the dropped WEEKLY window, or else the window with the largest drop, and `detail = {"classification": ..., "label": <label of the labelled window>, "windows": [{"key", "label", "from", "to"}, ...]}` lists every dropped window. A change of account or plan discards the candidate without an event.
 - **Classification:** `redeemed` when credits fell between the snapshot before the drop and the confirming one; `partial` when the dropped windows are all FIVE_HOUR, or all MODEL_WEEKLY; otherwise `global`.
-- **Credits:** each new credit whose status is `available` emits `new-credit`, with notify True, or False when `first_inventory` is set (the credits table was empty before this read).
+- **Credits:** each new credit whose status is `available` emits `new-credit`, with notify True, or False when `first_inventory` is set (the credits table was empty before this read). On the first inventory, when at least one new credit is available, the sentinel also emits one `credit-inventory` event (notify True) with `detail = {"count": <number of available new credits>, "next_expires_at": <to_iso of the earliest expires_at among them, or None>}`.
 - **Health:** before it stores an unhealthy snapshot, the Service sets `health.since` to `prev.health.since` when `prev` has the same code, otherwise to `cur.taken_at` (Task 17).
   - `source-problem` (notify True) fires once per episode `(code, since)`: at the episode's first read for `no-binary` and codes starting with `sign-in-` or `update-`; for other codes, at the first read where the same code has persisted for 2 consecutive reads or 15 min.
   - `source-recovered` (notify False) fires when `cur.health.ok` and `prev.health` was not. It uses `prev.health`'s code and since.
@@ -1683,7 +1683,7 @@ git add -A && git commit -m "feat: snapshot history and polling cadences"
 **Keys (pinned).** `p` is the provider value, `key` the window key, `cycle` the cycle of `cur`'s window and `prev_cycle` that of `prev`.
 - threshold `f"threshold:{p}:{key}:{cycle}:{t}"`; limit-reached `f"limit-reached:{p}:{key}:{cycle}"`; scheduled-reset `f"scheduled-reset:{p}:{key}:{prev_cycle}"`.
 - early-reset `f"early-reset:{p}:{to_iso(candidate.taken_at)}"`; early-reset-glitch `f"early-reset-glitch:{p}:{to_iso(candidate.taken_at)}"`; limit-change `f"limit-change:{p}:{to_iso(cur.taken_at)}"`.
-- new-credit `f"new-credit:{credit.id}"`; source-problem and source-recovered `f"{kind}:{p}:{code}:{to_iso(health.since)}"`.
+- new-credit `f"new-credit:{credit.id}"`; credit-inventory `f"credit-inventory:{p}"`; source-problem and source-recovered `f"{kind}:{p}:{code}:{to_iso(health.since)}"`.
 
 **Copy (pinned).** `P` is the provider's display name and `label` the window label. Every event's detail carries what `event_notification` needs: label, used, resets_at, and the credit's title and expiry.
 - threshold: title `f"{P} {label.lower()} limit at {round(used)} %"`, body `f"It resets {local} ({utc})."`. When `resets_at` is None, the body is `"No reset time reported."`.
@@ -1693,6 +1693,7 @@ git add -A && git commit -m "feat: snapshot history and polling cadences"
   - global: `"no credit was used, so this looks like a reset by Codex"` for Codex, and `"this looks like a reset by Claude, or a free reset you redeemed"` for Claude.
 - scheduled reset: title `f"{P} {label.lower()} limit is back"` when the ended cycle reached its limit, otherwise `f"{P} weekly limit has reset"`; body `f"You're at {round(cur)} % again."`.
 - new-credit: title `"New Codex reset credit"`, body `f"{title or 'A reset credit'} expires {local} ({utc})."`, or `"It doesn't expire."`.
+- credit-inventory: title `f"{count} unused Codex reset credits"` (`"1 unused Codex reset credit"` when count is 1); body `f"The next expires {local} ({utc})."` from next_expires_at (`f"It expires {local} ({utc})."` when count is 1), or `"None of them expire."` (`"It doesn't expire."` when count is 1) when next_expires_at is None.
 - source-problem: title `f"Tokenoia can't read {P} usage"`, body `health.message`.
 
 - [ ] **Step 1: Write the failing tests.** Helpers: `snap(provider, windows=[(key, kind, used, resets_at)], at, account="a", plan="plus", credits_available=None)`, healthy, with `data_as_of=at`; `bad(code, at, since=None)`, an unhealthy Codex snapshot with `windows=()` and `Health(False, code, "Codex usage is unavailable (HTTP 503).", since=since or at)`; `R = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)`; `WEEK = timedelta(days=7)`; `ok(at) = snap(CODEX, [], at)`; `T0 = datetime(2026, 11, 28, 10, 0, tzinfo=UTC)`. In the comments, `a → b → c` are readings 10 min apart from `T0`, weekly windows reset at `R` and 5-hour windows at `T0 + 3 h`, unless the comment gives other values; each step calls `observe(previous, current, prev_ok=<latest healthy reading so far>)`.
@@ -1735,7 +1736,7 @@ class SentinelTest(unittest.TestCase):
     def test_gap_past_resets_at_is_scheduled_not_early(self):   # Review Focus 1
         prev = snap(CODEX, [("codex:300", FIVE_HOUR, 80, T0 + timedelta(hours=2))], T0); cur = snap(CODEX, [("codex:300", FIVE_HOUR, 2, T0 + timedelta(hours=12))], T0 + timedelta(hours=10))
         self.assertEqual([e.kind for e in self.s.observe(prev, cur, prev_ok=prev)], ["scheduled-reset"])
-    def test_new_credit(self): ...                  # new_credits=[cr-1] (Task 3's credit, expiring 2026-12-02 20:30:53 UTC): one new-credit, notify True, key "new-credit:cr-1", body contains "(20:30 UTC)"; with first_inventory=True: notify False
+    def test_new_credit(self): ...                  # new_credits=[cr-1] (Task 3's credit, expiring 2026-12-02 20:30:53 UTC): one new-credit, notify True, key "new-credit:cr-1", body contains "(20:30 UTC)", and no credit-inventory event. With first_inventory=True and new_credits=[cr-1, cr-2 (available, expiring later)]: both new-credit events have notify False, plus one credit-inventory event, notify True, key "credit-inventory:codex", whose event_notification(e, BERLIN) has title "2 unused Codex reset credits" and body "The next expires Wed 02 Dec 21:30 (20:30 UTC)."
     def test_health_events(self): ...               # ok(T0) → bad("sign-in-codex", T0 + 1 min) → bad("sign-in-codex", T0 + 2 min, since=T0 + 1 min) → ok(T0 + 3 min): source-problem (notify True, key "source-problem:codex:sign-in-codex:2026-11-28T10:01:00Z"), then source-recovered (notify False)
     def test_flapping_problem_is_silent(self): ...  # ok(T0) → bad("unavailable", T0 + 2 min) → ok(T0 + 4 min) → bad("unavailable", T0 + 6 min): no event with notify True
     def test_problem_episodes(self): ...            # bad("unavailable", T0) → bad("unavailable", T0 + 10 min, since=T0): one source-problem, key "source-problem:codex:unavailable:2026-11-28T10:00:00Z"; a new Sentinel given that reading and bad("unavailable", T0 + 20 min, since=T0) returns []; the same two readings a day later: one more, key "source-problem:codex:unavailable:2026-11-29T10:00:00Z"
@@ -2178,6 +2179,7 @@ class ServiceFlowTest(unittest.IsolatedAsyncioTestCase):
         await self.svc.read_now(CODEX, with_credit_details=True); self.svc.tick()
         titles = [n.title for n in self.notifier.sent]
         self.assertIn("Codex reset credit expires in 23 h", titles); self.assertNotIn("New Codex reset credit", titles)   # first inventory
+        self.assertIn("1 unused Codex reset credit", titles)   # the first-inventory summary
     async def test_no_credit_reminder_while_count_is_zero(self): ...
         # the store holds cr-1 expiring in 23 h; the latest Codex snapshot has credits_available 0 and credits None → tick() sends no credit reminder
     async def test_spent_credit_dropped_before_reminder(self): ...
