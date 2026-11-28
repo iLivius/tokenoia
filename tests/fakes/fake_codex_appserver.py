@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""A scripted stand-in for codex app-server, for the tests. Standard library only.
+
+$FAKE_SCENARIO picks the behaviour (default ok). $FAKE_FIXTURE holds the account/rateLimits/read result, read again
+for every such request. $FAKE_LOG records, in order: START and ARGV <json of sys.argv[1:]> at each spawn; every
+received line verbatim; and for each request (a line with an id and a method) RECV <id> <time.monotonic()> on
+arrival and SENT <id> <time.monotonic()> once its answer is written. Like the real app-server, it sends a
+notification carrying a top-level emittedAtMs before each initialize result and before each signed-in account/read
+result. It exits on EOF.
+
+Scenarios:
+- ok: initialize, account/read and account/rateLimits/read succeed; any other method gets -32601;
+- reject-exclude: like ok, but a rateLimits/read carrying excludeResetCreditDetails gets -32602 naming that field;
+- garbage-then-silent: answers initialize, then writes one non-JSON line per later request and never answers it;
+- auth-401: like ok, but rateLimits/read gets -32603 with an HTTP 401 text that carries a URL and a body;
+- not-signed-in: account/read returns a null account, and rateLimits/read gets -32600 (authentication required);
+- no-method: answers initialize, then -32601 to every request;
+- server-request: like ok, but before answering an account/read it sends its own request, with that request's id, and
+  waits for the reply;
+- slow: like ok, with every answer written 0.2 s late from a timer thread while the main loop keeps reading;
+- exit-on-request: answers initialize, then exits 1 at the next request without answering it;
+- stubborn: like ok, but ignores EOF; on SIGTERM it logs SIGTERM and exits 0.
+"""
+import json
+import os
+import signal
+import sys
+import threading
+import time
+
+SCENARIO = os.environ.get("FAKE_SCENARIO", "ok")
+INITIALIZE = {"codexHome": "/tmp/codex", "platformFamily": "unix", "platformOs": "linux", "userAgent": "codex/0.164.0"}
+# Shaped like tests/fixtures/codex/account_read_plus_recorded.json.
+ACCOUNT = {"account": {"type": "chatgpt", "email": "user@example.com", "planType": "plus"}, "requiresOpenaiAuth": True}
+NO_ACCOUNT = {"account": None, "requiresOpenaiAuth": True}
+AUTH_401 = ("GET https://chatgpt.com/backend-api/wham/usage failed: 401; content-type=text/html; "
+            "body=<html>secret</html>")
+NOT_SIGNED_IN = "codex account authentication required to read rate limits"
+REJECT_EXCLUDE = "Invalid params: unknown field `excludeResetCreditDetails`"
+
+_lock = threading.Lock()   # the main loop and the timer threads share stdout and the log
+
+
+def log(text):
+    with _lock, open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as f:
+        f.write(text + "\n")
+
+
+def write(line):
+    with _lock:
+        sys.stdout.write(line + "\n")
+        sys.stdout.flush()
+
+
+def send(message):
+    write(json.dumps(message))
+
+
+def notify(method, params):
+    send({"method": method, "params": params, "emittedAtMs": int(time.time() * 1000)})
+
+
+def answer(request):
+    """Write the answer to request (a line with an id and a method) as the scenario says, then log SENT."""
+    id_, method, params = request["id"], request["method"], request.get("params") or {}
+    if method == "initialize":
+        notify("remoteControl/status/changed", {"status": "disabled"})
+        send({"id": id_, "result": INITIALIZE})
+    elif SCENARIO == "no-method" or method not in ("account/read", "account/rateLimits/read"):
+        send({"id": id_, "error": {"code": -32601, "message": "Method not found"}})
+    elif method == "account/read":
+        if SCENARIO == "not-signed-in":
+            send({"id": id_, "result": NO_ACCOUNT})
+        else:
+            notify("account/updated", {"authMode": "chatgpt", "planType": "plus"})
+            send({"id": id_, "result": ACCOUNT})
+    elif SCENARIO == "reject-exclude" and "excludeResetCreditDetails" in params:
+        send({"id": id_, "error": {"code": -32602, "message": REJECT_EXCLUDE}})
+    elif SCENARIO == "auth-401":
+        send({"id": id_, "error": {"code": -32603, "message": AUTH_401}})
+    elif SCENARIO == "not-signed-in":
+        send({"id": id_, "error": {"code": -32600, "message": NOT_SIGNED_IN}})
+    else:
+        with open(os.environ["FAKE_FIXTURE"], encoding="utf-8") as f:
+            send({"id": id_, "result": json.load(f)})
+    log(f"SENT {id_} {time.monotonic()}")
+
+
+def on_sigterm(signum, frame):
+    with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as f:   # without the lock, which the main loop may hold
+        f.write("SIGTERM\n")
+    os._exit(0)
+
+
+def main():
+    log("START")
+    log("ARGV " + json.dumps(sys.argv[1:]))
+    if SCENARIO == "stubborn":
+        signal.signal(signal.SIGTERM, on_sigterm)
+    waiting = None   # server-request: the account/read whose answer waits for the reply to the fake's own request
+    for raw in sys.stdin.buffer:
+        line = raw.decode("utf-8").rstrip("\n")
+        log(line)
+        message = json.loads(line)
+        if "method" not in message:   # a reply to the fake's own request
+            if waiting is not None and message.get("id") == waiting["id"]:
+                answer(waiting)
+                waiting = None
+            continue
+        if "id" not in message:   # a notification, such as initialized
+            continue
+        log(f"RECV {message['id']} {time.monotonic()}")
+        later = message["method"] != "initialize"
+        if SCENARIO == "garbage-then-silent" and later:
+            write("this line is not JSON")
+        elif SCENARIO == "exit-on-request" and later:
+            sys.exit(1)
+        elif SCENARIO == "server-request" and message["method"] == "account/read":
+            send({"id": message["id"], "method": "account/chatgptAuthTokens/refresh", "params": {}})
+            waiting = message
+        elif SCENARIO == "slow":
+            threading.Timer(0.2, answer, [message]).start()
+        else:
+            answer(message)
+    if SCENARIO == "stubborn":
+        while True:
+            signal.pause()
+
+
+if __name__ == "__main__":
+    main()
