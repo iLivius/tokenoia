@@ -18,7 +18,7 @@ from tokenoia.timeutil import format_local, format_utc, parse_iso, to_iso
 
 _LIMIT = 100        # the level of limit-reached
 _NEAR_ZERO = 1      # a window at 1 % or less is as good as reset
-_EARLY_MARGIN = timedelta(minutes=2)   # a drop closer than this to resets_at may be the scheduled reset itself
+_GUARD_BAND = timedelta(minutes=2)   # a drop read this close before resets_at, or later, is the scheduled reset
 _EARLY_DROP = 10    # a drop of this many points or more starts an early-reset candidate...
 _DROP_FROM = {Provider.CODEX: 3, Provider.CLAUDE: 2}   # ...and so does one to 1 % or less from at least this
 _CONFIRM_AFTER = timedelta(seconds=60)
@@ -55,6 +55,7 @@ class _Drop:
 class _Candidate:
     """A drop that a later read confirms as an early reset, or shows to be a glitch."""
     taken_at: datetime            # the read with the drop
+    data_as_of: datetime          # that read's data_as_of, which drops always have
     account: str | None
     plan: str | None
     credits_before: int | None    # credits_available of the read before the drop
@@ -111,8 +112,10 @@ class Sentinel:
         # Codex drift: at 1 % or less, a window's resets_at moves on every read. That is neither a reset nor a new
         # cycle.
         drift = pw is not None and pw.used_percent <= _NEAR_ZERO and cw.used_percent <= _NEAR_ZERO
-        if (pw is not None and not drift and pw.resets_at is not None and cur.taken_at >= pw.resets_at
-                and cw.used_percent < pw.used_percent):
+        # A scheduled reset: the window fell at its resets_at, or up to 2 min before it by our clock, which may run
+        # behind the server's.
+        if (pw is not None and not drift and pw.resets_at is not None
+                and cur.taken_at >= pw.resets_at - _GUARD_BAND and cw.used_percent < pw.used_percent):
             reached = pw.used_percent >= _LIMIT or prev_ok.extra.get("rate_limit_reached_type") is not None
             detail = {"label": cw.label, "used": cw.used_percent, "resets_at": _iso(cw.resets_at),
                       "limit_reached": reached}
@@ -136,24 +139,27 @@ class Sentinel:
                          cur: ProviderSnapshot) -> None:
         """Make the windows that fell well before their resets_at the provider's pending candidate, if any did."""
         drops = tuple(_Drop(cw.key, cw.kind, cw.label, pw.used_percent, cw.used_percent) for pw, cw in pairs
-                      if pw.resets_at is not None and cur.taken_at < pw.resets_at - _EARLY_MARGIN
+                      if pw.resets_at is not None and cur.taken_at < pw.resets_at - _GUARD_BAND
                       and (pw.used_percent - cw.used_percent >= _EARLY_DROP
                            or (cw.used_percent <= _NEAR_ZERO and pw.used_percent >= _DROP_FROM[cur.provider])))
         if drops:
-            self._pending[cur.provider] = _Candidate(cur.taken_at, cur.account, cur.plan, prev_ok.credits_available,
-                                                     drops)
+            self._pending[cur.provider] = _Candidate(cur.taken_at, cur.data_as_of, cur.account, cur.plan,
+                                                     prev_ok.credits_available, drops)
 
     def _settle(self, cur: ProviderSnapshot) -> list[Event]:
         """Settle the provider's pending candidate with the healthy read cur, when cur can.
 
-        A change of account or plan discards it. A dropped window that is missing, or back above its dropped value
-        + 2, makes it a glitch. Otherwise a read at least 60 s after the drop confirms it as an early reset.
+        A change of account or plan discards it. A read whose data is undated or older than the drop's neither confirms
+        nor rebounds it. Otherwise a dropped window that is missing, or back above its dropped value + 2, makes it a
+        glitch, and a read at least 60 s after the drop confirms it as an early reset.
         """
         c = self._pending.get(cur.provider)
         if c is None:
             return []
         if (cur.account, cur.plan) != (c.account, c.plan):
             del self._pending[cur.provider]
+            return []
+        if cur.data_as_of is None or cur.data_as_of < c.data_as_of:
             return []
         now = {w.key: w.used_percent for w in cur.windows}
         rebound = any(d.key not in now or now[d.key] > d.after + _REBOUND for d in c.drops)

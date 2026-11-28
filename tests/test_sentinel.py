@@ -173,6 +173,23 @@ class SentinelTest(unittest.TestCase):
         self.assertEqual([[e.key for e in step] for step in steps],
                          [[], [], ["early-reset:codex:2026-11-28T10:10:00Z"]])
 
+    def test_confirmation_needs_fresh_data(self):
+        # A read whose data is older than the drop's shows the old values: it is skipped, not a rebound, and a later
+        # fresh read confirms the early reset.
+        stale = replace(weekly(68, after(20)), data_as_of=T0)
+        steps = self.walk(weekly(68, T0), weekly(0, after(10)), stale, weekly(0, after(30)))
+        self.assertEqual([[(e.kind, e.key) for e in step] for step in steps],
+                         [[], [], [("early-reset", "early-reset:codex:2026-11-28T10:10:00Z")]])
+        self.assertEqual(steps[2][0].detail["windows"],
+                         [{"key": "codex:10080", "label": "Weekly", "from": 68, "to": 0}])
+        # Undated data is skipped too, even when it shows the dropped values; data as old as the drop's is not older.
+        for data_as_of, expected in ((None, [[], [], ["early-reset"]]), (after(10), [[], ["early-reset"], []])):
+            with self.subTest(data_as_of=data_as_of):
+                self.s = Sentinel()
+                steps = self.walk(weekly(68, T0), weekly(0, after(10)),
+                                  replace(weekly(0, after(20)), data_as_of=data_as_of), weekly(0, after(30)))
+                self.assertEqual([[e.kind for e in step] for step in steps], expected)
+
     def test_rebound_is_glitch(self):
         steps = self.walk(weekly(68, T0), weekly(0, after(10)), weekly(66, after(20)))
         events = [e for step in steps for e in step]
@@ -321,6 +338,20 @@ class SentinelTest(unittest.TestCase):
         later = snap(CODEX, [("codex:300", FIVE_HOUR, 2, T0 + timedelta(hours=12))],
                      T0 + timedelta(hours=10, minutes=10))
         self.assertEqual(self.s.observe(cur, later, prev_ok=cur), [])
+
+    def test_drop_in_guard_band_is_scheduled(self):
+        # Our clock may run behind the server's: a drop read up to 2 min before resets_at is the scheduled reset, and
+        # no early-reset candidate that the next read would confirm. Read earlier than that, it is a candidate.
+        scheduled = [("scheduled-reset", "scheduled-reset:codex:codex:10080:2026-12-03T12:00:00Z", True)]
+        band = timedelta(minutes=2)
+        for drop_at, expected in ((R - timedelta(minutes=1), [scheduled, []]), (R - band, [scheduled, []]),
+                                  (R - band - timedelta(seconds=1),
+                                   [[], [("early-reset", "early-reset:codex:2026-12-03T11:57:59Z", True)]])):
+            with self.subTest(drop_at=drop_at):
+                self.s = Sentinel()
+                steps = self.walk(weekly(90, R - timedelta(hours=1)), weekly(0, drop_at, R + WEEK),
+                                  weekly(0, drop_at + timedelta(minutes=10), R + WEEK))
+                self.assertEqual([[(e.kind, e.key, e.notify) for e in step] for step in steps], expected)
 
     def test_one_candidate_at_a_time(self):
         # The weekly window drops 30 s after the 5-hour one, while that candidate is pending: it starts no new one.
