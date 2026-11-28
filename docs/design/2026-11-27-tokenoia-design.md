@@ -247,7 +247,7 @@ Tokenoia runs as three processes:
 - Phase 0 measures its memory. If it is heavy, fall back to spawning on demand, at most every 15 min.
 
 **Choosing the binary**
-- Use the newest of: `claude` on PATH, `~/.local/share/claude/versions/*`, npm global installs, and the binaries bundled in the extension folders of VS Code, VS Code Insiders, VSCodium and Cursor.
+- Use the newest of the runnable copies listed under **Other installed copies** below. The editors whose extension folders are searched are VS Code, VS Code Insiders, VSCodium and Cursor.
 - **Version floor: 2.1.329** (the current release is 2.1.332). Below it, show "Update Claude Code" and don't start the helper. The floor covers:
   - `usage_report` (2.1.273);
   - the sign-out fix for several versions sharing one credential store (2.1.277);
@@ -571,5 +571,6 @@ The user often runs Tokenoia on both machines at once, with the same accounts. E
 **By Claude, from the build-plan review, 2026-11-28 (the user can override any of these)**
 - A Claude helper is never signalled during normal operation. It gets SIGTERM only at service shutdown, 30 s after its stdin closed, and the unit uses `KillMode=mixed` (7.3).
 - The older-copy warning counts only copies that can actually run. Leftovers that nothing runs are ignored (7.3).
+- The helper's binary is the newest of those runnable copies, so a leftover that nothing runs is never picked either (7.3).
 - Redeem eligibility follows the official Codex TUI's workspace-plan rule from PR #28154, replacing the earlier "not excluded by name alone" call (7.4).
 - Redeem over D-Bus stays off until the Phase 3 confirmation dialog exists. Attempts expire after 120 s and are re-checked against a fresh read before anything is spent (7.8).

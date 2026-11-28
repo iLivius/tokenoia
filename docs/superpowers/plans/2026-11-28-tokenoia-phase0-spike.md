@@ -103,7 +103,7 @@
 ## Fixtures to hand over to Phase 1
 
 - [ ] Claude, in `tests/fixtures/claude/`, all sanitized: `initialize_response.json`, `system_init_<flags>.jsonl`, `usage_report_max.jsonl` (the `usage_report` line), `usage_result.jsonl` (the `result` line after `/usage`) and `get_usage_max.json`. Add `lockout.txt` only if a rate limit appeared. Use your real plan name in the file names if it isn't Max. If S1 produced no `usage_report` line but S2 works, write `usage_report_max.jsonl` by hand in the documented `limits[]` shape (`kind`, `percent`, `resets_at`, `is_active`, and `scope.model.display_name` for `weekly_scoped`) from the `get_usage_max.json` numbers, and mark it synthetic in the Findings. If only the isolation fallback worked, Task 11's fake replays `system_init_isolation_fallback.jsonl`.
-- [ ] Codex, in `tests/fixtures/codex/`, sanitized: `ratelimits_<plan>.json` (on a Plus account `ratelimits_plus_recorded.json`, because Phase 1 Task 7 owns a synthetic `ratelimits_plus.json`), the full `result` of request id 3, and `account_read_<plan>.json`, the `result` of request id 1.
+- [ ] Codex, in `tests/fixtures/codex/`, sanitized: `ratelimits_<plan>_recorded.json`, the full `result` of request id 3, and `account_read_<plan>_recorded.json`, the `result` of request id 1. The `_recorded` suffix applies on every plan, because Phase 1 Task 7 owns synthetic fixtures under the plain names (such as `ratelimits_plus.json`, `ratelimits_free.json` and `ratelimits_business.json`).
 
 ## Findings (fill in)
 
@@ -125,4 +125,4 @@
 
 **Exit:**
 - If S1 or S2 works with isolation confirmed, Phase 1 proceeds as written. If S1 showed an `assistant` line, ship Task 11 with `usage_command` false as the default.
-- If S1 and S2 both fail, ask the user to confirm installing the add-on, then spike it (S6) before Phase 1's Tasks 10–11. If they decline, Claude shows as "unavailable", and Tokenoia still ships with Codex and the reminders (spec 7.3). Tasks 1–9 and 12–17 don't wait for this; until Task 11 exists, Task 15's `test_claude_on_glib_loop` carries `@unittest.skip("waiting for Task 11")`.
+- If S1 and S2 both fail, ask the user to confirm installing the add-on, then spike it (S6) before Phase 1's Tasks 10–11. If they decline, Claude shows as "unavailable", and Tokenoia still ships with Codex and the reminders (spec 7.3). Tasks 1–9 and 12–16 don't wait for this; until Task 11 exists, Task 15's `test_claude_on_glib_loop` skips itself.

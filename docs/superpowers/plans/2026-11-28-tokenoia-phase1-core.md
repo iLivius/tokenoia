@@ -29,8 +29,8 @@
 **Before you start:**
 - Work in the project repository the user chose.
 - Tasks 1–6 need nothing from Phase 0: start them now. Task 5 ships the reminder slice. Have it running well before 2026-12-07 22:00 UTC, when the 72 h reminder for the 10 December Claude reset is due.
-- Tasks 7–9 need only Phase 0 S4. Use synthetic fixtures until its recording exists, then swap the recording in.
-- Tasks 10–11 wait for S1–S3. Until Task 11 exists, skip Task 15's `test_claude_on_glib_loop`.
+- Tasks 7–9 need only Phase 0 S4. Use synthetic fixtures until its recording exists, then swap the recording in: its file name and values go into Task 7's `RECORDED` and `REC_*`.
+- Tasks 10–11 wait for S1–S3. Tasks 12–16 may run before them; Task 17 waits for Task 11. Until Task 11 exists, Task 15's `test_claude_on_glib_loop` skips itself (a `skipUnless` on the `tokenoia.providers.claude_provider` module).
 
 ## Global Constraints
 
@@ -79,7 +79,7 @@
   - samples and snapshots are kept 90 days, and thinned to one per hour after 7 days.
 
 **Copy, license, tests**
-- Copy: English, facts first (the numbers, local time and UTC, what to do). Day and month names are English regardless of the system locale. Phase 1 copy is plain; the wry voice (spec 7.7.5) arrives with the dashboard.
+- Copy: English, facts first (the numbers, the time, what to do). Expiry times (reminders, credit and offer lines) and reset times in event notifications state local time and UTC; status window rows and retry or lockout times may be local only. Day and month names are English regardless of the system locale. Phase 1 copy is plain; the wry voice (spec 7.7.5) arrives with the dashboard.
 - License: MIT.
 - Tests use `unittest` only. Unit tests never touch real accounts or the real session bus.
 - Never name a TestCase helper `run`: it shadows `TestCase.run`, so the class's tests never run.
@@ -147,7 +147,8 @@ class TimeutilTest(unittest.TestCase):
         self.assertEqual(format_local(dt, ZoneInfo("Europe/Berlin")), "Thu 10 Dec 23:00")
         self.assertEqual(format_utc(dt), "22:00 UTC")
         for delta, text in [(timedelta(days=3), "3 d"), (timedelta(days=2, hours=4, minutes=5), "2 d 4 h"),
-                            (timedelta(hours=1), "1 h"), (timedelta(hours=3, minutes=12), "3 h 12 min"),
+                            (timedelta(days=2, hours=15, minutes=30), "2 d 15 h"), (timedelta(hours=1), "1 h"),
+                            (timedelta(hours=3, minutes=12), "3 h 12 min"), (timedelta(hours=1, minutes=59, seconds=59), "1 h 59 min"),
                             (timedelta(minutes=45), "45 min"), (timedelta(seconds=30), "<1 min")]:
             self.assertEqual(format_countdown(delta), text)
     def test_fake_clock(self):
@@ -201,6 +202,7 @@ Expected: ERROR `ModuleNotFoundError: No module named 'tokenoia'`
     4. `make test`;
     5. `make test-integration`.
   - **`format_local`:** `tz=None` means the system local zone. Day and month names come from fixed English tables, never `strftime`.
+  - **Truncation:** dropped units are truncated (floored), never rounded: seconds in `to_iso`, `format_local` and `format_utc`, and every unit below the last one shown in `format_countdown`.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
@@ -417,16 +419,16 @@ class StoreNotifyTest(unittest.TestCase):          # setUp: self.path = Path(tmp
         self.store.sync_credits([c1, c2], T0)
         self.assertEqual(self.store.sync_credits([c1], T0, complete=False), ([], [])); self.assertEqual(self.store.list_credits(), [c1, c2])
     def test_notify_log_and_snooze(self):
-        db = sqlite3.connect(self.path)
-        self.store.record_sent(["k1", "k2"], T0); self.store.record_sent(["k3"], T0, shared=False)
-        self.assertEqual([self.store.is_sent(k) for k in ("k1", "k3", "k4")], [True, True, False])
-        self.assertEqual(db.execute("SELECT shared FROM notify_log WHERE key = 'k3'").fetchone(), (0,))
-        self.store.snooze("k1", T0 + timedelta(hours=1))
-        self.assertEqual(self.store.due_snoozes(T0 + timedelta(minutes=59)), [])
-        self.assertEqual(self.store.due_snoozes(T0 + timedelta(minutes=61)), ["k1"])
-        self.store.clear_snooze("k1", T0 + timedelta(minutes=61)); self.assertEqual(self.store.due_snoozes(T0 + timedelta(hours=2)), [])
-        self.assertEqual(db.execute("SELECT deleted FROM snoozes WHERE key = 'k1'").fetchone(), (1,))   # a tombstone, not a deleted row
-        self.store.snooze("k1", T0 + timedelta(hours=3)); self.assertEqual(self.store.due_snoozes(T0 + timedelta(hours=3, minutes=1)), ["k1"])
+        with closing(sqlite3.connect(self.path)) as db:
+            self.store.record_sent(["k1", "k2"], T0); self.store.record_sent(["k3"], T0, shared=False)
+            self.assertEqual([self.store.is_sent(k) for k in ("k1", "k3", "k4")], [True, True, False])
+            self.assertEqual(db.execute("SELECT shared FROM notify_log WHERE key = 'k3'").fetchone(), (0,))
+            self.store.snooze("k1", T0 + timedelta(hours=1))
+            self.assertEqual(self.store.due_snoozes(T0 + timedelta(minutes=59)), [])
+            self.assertEqual(self.store.due_snoozes(T0 + timedelta(minutes=61)), ["k1"])
+            self.store.clear_snooze("k1", T0 + timedelta(minutes=61)); self.assertEqual(self.store.due_snoozes(T0 + timedelta(hours=2)), [])
+            self.assertEqual(db.execute("SELECT deleted FROM snoozes WHERE key = 'k1'").fetchone(), (1,))   # a tombstone, not a deleted row
+            self.store.snooze("k1", T0 + timedelta(hours=3)); self.assertEqual(self.store.due_snoozes(T0 + timedelta(hours=3, minutes=1)), ["k1"])
 ```
 
 - [ ] **Step 2: Run the tests to verify they fail**
@@ -532,7 +534,7 @@ git add -A && git commit -m "feat: desktop notifications over D-Bus"
   - `run_service(env: Mapping[str, str] = os.environ) -> int`.
 
 **Config file keys (pinned).** A missing file means defaults. `~` is expanded. `interval_minutes` is clamped to at least 5. Invalid values raise `ConfigError` with a message that names the key.
-- `helper_mode`: Phase 0 S3 decides the default. Write `"long-lived"` now; if S3 picks `"on-demand"`, change the default and `test_defaults_when_missing` together.
+- `helper_mode`: Phase 0 S3 decides the default. Write `"long-lived"` now; if S3 picks `"on-demand"`, change the default and `test_defaults_when_missing` together. Any other test that depends on the helper mode passes it explicitly; only `test_defaults_when_missing` reads the default.
 - `redeem_enabled`: while it is false, Task 15 refuses redeem over D-Bus. Phase 3 turns it on together with the confirmation dialog.
 
 ```toml
@@ -553,7 +555,7 @@ redeem_enabled = false            # redeem over D-Bus; off until Phase 3
 ```
 
 **`tick()` (pinned).** It returns the notifications sent in this tick.
-1. **Snoozes.** For each key from `due_snoozes(now)`, rebuild that reminder from current data, with the current countdown. If its item is missing from `list_credits()` or `list_offers()`, has expired, or a smaller offset of the same item has been sent, call `clear_snooze(key, now)` and skip it. Otherwise deliver it (step 3), and call `clear_snooze(key, now)` once it has been sent or muted.
+1. **Snoozes.** For each key from `due_snoozes(now)`, rebuild that reminder from current data, with the current countdown: `due_reminders(store.list_credits(), store.list_offers(), now, lambda k: k != key, tz)`. Deliver it (step 3) only when the result holds a reminder with that key, and call `clear_snooze(key, now)` once it has been sent or muted. Otherwise call `clear_snooze(key, now)` and skip it: its item is missing from `list_credits()` or `list_offers()`, has expired, or a smaller offset of the same item has passed (the rebuild then returns nothing for the key).
 2. **Due reminders:** `due_reminders(store.list_credits(), store.list_offers(), now, store.is_sent, tz)`.
 3. **Delivery.**
    - With `mute_notifications` on: `record_sent(keys_to_record, now, shared=False)`, and nothing is sent.
@@ -635,6 +637,11 @@ class ServiceRemindersTest(unittest.TestCase):
         self.clock.advance(timedelta(minutes=59)); self.assertEqual(self.svc.tick(), [])
         self.clock.advance(timedelta(minutes=2)); self.assertEqual([x.title for x in self.svc.tick()], ["Claude offer expires in 2 d 22 h"])
         self.clock.advance(timedelta(minutes=1)); self.assertEqual(self.svc.tick(), [])   # the snooze was cleared
+    def test_snooze_superseded_by_smaller_offset(self):
+        self.clock.advance(timedelta(hours=48)); [n] = self.svc.tick(); self.assertEqual(n.key, "offer:a1b2c3d4:24h")   # EXP - 24 h
+        self.svc.on_action(n.key, "snooze-1h", None); self.clock.advance(timedelta(hours=23, minutes=10))   # EXP - 50 min: the snooze is due, and the 1 h offset has passed
+        self.assertEqual([(x.key, x.urgency) for x in self.svc.tick()], [("offer:a1b2c3d4:1h", Urgency.CRITICAL)])   # one reminder, not two
+        self.assertEqual(self.store.due_snoozes(self.clock.now()), [])   # the snooze was cleared
     def test_failed_send_retried_next_tick(self):
         self.notifier = FlakyNotifier(); self.make()
         self.assertEqual(self.svc.tick(), []); self.assertFalse(self.store.is_sent("offer:a1b2c3d4:72h"))
@@ -653,10 +660,11 @@ class ServiceRemindersTest(unittest.TestCase):
     def test_mute_records_without_sending(self):
         self.make(mute_notifications=True)
         self.assertEqual((self.svc.tick(), self.notifier.sent), ([], [])); self.assertTrue(self.store.is_sent("offer:a1b2c3d4:72h"))
-        self.assertEqual(sqlite3.connect(self.path).execute("SELECT shared FROM notify_log WHERE key = 'offer:a1b2c3d4:72h'").fetchone(), (0,))
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT shared FROM notify_log WHERE key = 'offer:a1b2c3d4:72h'").fetchone(), (0,))
 ```
 
-`itests/test_run_service.py` runs `python3 -m tokenoia service` as a child process. The child's env is `os.environ` with `HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_RUNTIME_DIR` pointing into a temp dir. Its `config.toml` sets `mute_notifications = true`, and `[claude] binary` and `[codex] binary` to `/bin/false`, so the test never starts a real CLI once Task 17 adds the providers and never calls `Notify`. (On Kubuntu, a `Notify` on the private bus D-Bus-activates `plasma_waitforname` and would block the loop for up to 5 s, past the SIGTERM budget.)
+`itests/test_run_service.py` runs `[sys.executable, "-m", "tokenoia", "service"]` as a child process. The child's env is `os.environ` with `HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_RUNTIME_DIR` pointing into a temp dir, and `PATH` set to an empty folder in that temp dir, so the child's binary scan (Task 17) finds no real copy; both configured binaries are absolute paths. Its `config.toml` sets `mute_notifications = true`, and `[claude] binary` and `[codex] binary` to `/bin/false`, so the test never starts a real CLI once Task 17 adds the providers and never calls `Notify`. (On Kubuntu, a `Notify` on the private bus D-Bus-activates `plasma_waitforname` and would block the loop for up to 5 s, past the SIGTERM budget.)
 - `test_second_instance_exits`: the test first owns `io.github.tokenoia` on a private connection (closed in tearDown). The child exits 1 within 10 s and prints `Tokenoia is already running.` to stderr.
 - `test_sigterm_exits_cleanly`: once `io.github.tokenoia` has an owner (polled with `NameHasOwner` for up to 5 s), the test sends SIGTERM. The child exits 0 within 5 s.
 
@@ -807,7 +815,7 @@ git add -A && git commit -m "feat: find claude and codex binaries with a version
   - `ratelimits_plus.json`: the values of the block below;
   - `ratelimits_free.json`: plan `free`, a weekly window in `primary`, `secondary` null and `rateLimitResetCredits` null;
   - `ratelimits_pro_no_5h.json`, `ratelimits_go_monthly.json`, `ratelimits_business.json` (with `usedPercent` 104, `spendControlReached: true` and an `individualLimit`), `ratelimits_details_null.json` and `ratelimits_by_limit_id.json`.
-- Keep the S4 recording as `ratelimits_<plan>.json`. On a Plus account, name it `ratelimits_plus_recorded.json` so it doesn't replace the synthetic file.
+- Keep the S4 recordings as `ratelimits_<plan>_recorded.json` and `account_read_<plan>_recorded.json`. The `_recorded` suffix applies on every plan, so a recording never replaces a synthetic fixture; the synthetic files keep the names above.
 - Test: `tests/test_codex_parse.py`
 
 ```json
@@ -874,12 +882,13 @@ class CodexParseTest(unittest.TestCase):          # parse(name) loads tests/fixt
         self.assertIs(parse("ratelimits_business.json").extra["spend_control_reached"], True)
         self.assertIn("individual_limit", parse("ratelimits_business.json").extra)
         self.assertNotIn("ordinary_usage_allowed", parse("ratelimits_plus.json").extra)
+    @unittest.skipUnless(Path("tests/fixtures/codex", RECORDED).exists(), "waiting for the Phase 0 S4 recording")
     def test_recorded_fixture(self):   # RECORDED and REC_* are read off the S4 recording and the Phase 0 Findings
-        s = parse(RECORDED)            # "ratelimits_<plan>.json", or "ratelimits_plus_recorded.json" on Plus
+        s = parse(RECORDED)            # "ratelimits_<plan>_recorded.json"
         self.assertEqual((s.plan, [w.key for w in s.windows], s.credits_available), (REC_PLAN, REC_KEYS, REC_AVAILABLE))
 ```
 
-Until the S4 recording exists, mark `test_recorded_fixture` with `@unittest.skip("waiting for the Phase 0 S4 recording")`.
+Until the S4 recording exists, `RECORDED` and `REC_*` hold placeholders and `test_recorded_fixture` skips. Once it exists, `RECORDED` is its file name and `REC_*` its values, and the test runs with no decorator to remove.
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
@@ -956,7 +965,7 @@ git add -A && git commit -m "feat: parse Codex rate limits and reset credits"
 - Log (`$FAKE_LOG`): at each spawn, a `START` line and an `ARGV <json of sys.argv[1:]>` line; every received line verbatim; and for each request (a line with an `id` and a `method`), `RECV <id> <time.monotonic()>` on arrival and `SENT <id> <time.monotonic()>` when its answer is written.
 - Delayed answers (`slow`, and Task 9's consume scenarios) are written from a timer thread while the main loop keeps reading.
 - `$FAKE_SCENARIO` selects the behaviour:
-  - `ok`: the initialize result is `{"codexHome": "/tmp/codex", "platformFamily": "unix", "platformOs": "linux", "userAgent": "codex/0.164.0"}`; account/read returns `{"account": {"type": "chatgpt", "email": "user@example.com", "planType": "plus"}, "requiresOpenaiAuth": true}`, shaped like the S4 `account_read_<plan>.json` recording; rateLimits/read returns the JSON in `$FAKE_FIXTURE`;
+  - `ok`: the initialize result is `{"codexHome": "/tmp/codex", "platformFamily": "unix", "platformOs": "linux", "userAgent": "codex/0.164.0"}`; account/read returns `{"account": {"type": "chatgpt", "email": "user@example.com", "planType": "plus"}, "requiresOpenaiAuth": true}`, shaped like the S4 `account_read_<plan>_recorded.json` recording; rateLimits/read returns the JSON in `$FAKE_FIXTURE`;
   - `reject-exclude`: like `ok`, but a rateLimits/read carrying `excludeResetCreditDetails` gets -32602 with a message naming that field;
   - `garbage-then-silent`: answers initialize normally, then writes one non-JSON line per later request and never answers it;
   - `auth-401`: rateLimits/read gets -32603 with the text `GET https://chatgpt.com/backend-api/wham/usage failed: 401; content-type=text/html; body=<html>secret</html>`;
@@ -1060,7 +1069,7 @@ git add -A && git commit -m "feat: codex app-server client and provider"
 **Interfaces:**
 - Consumes: `CodexProvider` with `read`, `check_account`, `last_account` and `last_bucket`, and `RpcError` (Task 8); `ProviderSnapshot`, `Credit`, `RedeemAttempt` and `WindowKind` (Task 2); `Store.list_credits` (Task 3); `Clock`, `format_local` and `format_utc` (Task 1).
 - Produces:
-  - `CodexProvider.consume(credit_id: str, idempotency_key: str, timeout: float = 15.0) -> str`: async. It sends `account/rateLimitResetCredit/consume {"creditId", "idempotencyKey"}` and returns `result["outcome"]`. A timeout raises `TimeoutError`; an error answer raises `RpcError`. `consume()` starts a child when none runs but never calls `maybe_restart()`, so the retry after a timeout reaches the same child, and `resume_pending()` can run before any read. `CodexProvider` runs `read`, `check_account`, `maybe_restart` and `consume` one at a time under one `asyncio.Lock` (read's own `maybe_restart` call uses the unlocked path), because the Redeemer calls it outside `Service.read_now`'s lock.
+  - `CodexProvider.consume(credit_id: str, idempotency_key: str, timeout: float = 15.0) -> str`: async. It sends `account/rateLimitResetCredit/consume {"creditId", "idempotencyKey"}` and returns `result["outcome"]`. A timeout raises `TimeoutError`; an error answer raises `RpcError`. `consume()` starts a child when none runs but never calls `maybe_restart()`, so the retry after a timeout reaches the same child, and `resume_pending()` can run before any read. `CodexProvider` runs `read`, `check_account`, `maybe_restart` and `consume` one at a time under one `asyncio.Lock`, because the Redeemer calls it outside `Service.read_now`'s lock. Only these public entry points take the provider lock (`asyncio.Lock` is not reentrant). The restart steps that `read()` and `check_account()` run internally use the unlocked path: their `maybe_restart` call and `check_account`'s fresh child after `sign-in-codex`; so does `consume`'s start when no child runs. The Service's own `maybe_restart()` before each read and its hourly `check_account()` take the lock.
   - `COVERED_KINDS: dict[str, frozenset[WindowKind]]`;
   - `is_workspace_managed(account: dict, bucket: dict) -> bool`;
   - `redeem_eligibility(snapshot: ProviderSnapshot, workspace_managed: bool) -> tuple[bool, str]`;
@@ -1210,6 +1219,9 @@ class RedeemTest(unittest.IsolatedAsyncioTestCase):
     async def test_unknown_attempt(self):
         r = await self.redeemer("consume-reset")
         with self.assertRaises(KeyError): await r.confirm("nope")
+    async def test_check_account_after_read_does_not_deadlock(self):
+        await self.redeemer("ok"); await self.provider.read(False)
+        self.assertTrue((await asyncio.wait_for(self.provider.check_account(), 5)).ok)   # its inner maybe_restart() takes no lock
 ```
 
 - [ ] **Step 2: Run the tests to verify they fail**
@@ -1357,7 +1369,7 @@ git add -A && git commit -m "feat: parse Claude usage reports"
 - Test: `tests/test_claude_helper.py`
 
 **Interfaces:**
-- Consumes: `parse_usage_report`, `parse_get_usage` and `account_from_initialize` (Task 10); `FoundBinary` and `CLAUDE_FLOOR` (Task 6); `Clock` and `format_local` (Task 1); `Health` and `ProviderSnapshot` (Task 2).
+- Consumes: `parse_usage_report`, `parse_get_usage` and `account_from_initialize` (Task 10); `FoundBinary`, `CLAUDE_FLOOR` and `child_env` (Task 6); `Clock`, `format_local` and `paths.claude_probe_dir` (Task 1); `Health` and `ProviderSnapshot` (Task 2).
 - Produces, in `claude_helper`:
   - `CLAUDE_FLAGS = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--safe-mode"]`;
   - `ISOLATION_FALLBACK_FLAGS`: the same flags without `"--safe-mode"`, followed by `["--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--settings", '{"disableAllHooks":true}']`;
@@ -1365,7 +1377,7 @@ git add -A && git commit -m "feat: parse Claude usage reports"
   - `HelperBusy(Exception)`;
   - `parse_lockout(text: str, now: datetime, tz: tzinfo | None = None) -> datetime | None`;
   - `classify_claude_error(text: str, now: datetime, tz: tzinfo | None = None) -> Health`;
-  - `ClaudeHelper(binary: Path, state: Path, env: Mapping[str, str], clock: Clock, tz: tzinfo | None = None, usage_timeout: float = 60.0)` with `async start() -> tuple[str | None, str | None]` (account key, plan), `async read_usage() -> ProviderSnapshot` (starts the child when needed), `async stop(timeout: float | None = None) -> bool` (None means `STOP_TIMEOUT`, read at call time; True once the child has exited), `async terminate() -> None`, and a `returncode: int | None` property. It uses `state/"claude-probe"` as its working directory, `state/"claude-helper.lock"` and `state/"claude-capabilities.json"`.
+  - `ClaudeHelper(binary: Path, state: Path, env: Mapping[str, str], clock: Clock, tz: tzinfo | None = None, usage_timeout: float = 60.0)` with `async start() -> tuple[str | None, str | None]` (account key, plan), `async read_usage() -> ProviderSnapshot` (starts the child when needed), `async stop(timeout: float | None = None) -> bool` (None means `STOP_TIMEOUT`, read at call time; True once the child has exited), `async terminate() -> None`, and a `returncode: int | None` property. Its working directory is `paths.claude_probe_dir(env)` (Task 1); it also uses `state/"claude-helper.lock"` and `state/"claude-capabilities.json"`.
 - Produces, in `claude_provider`: `ClaudeProvider(resolve_binary: Callable[[], FoundBinary | None], clock: Clock, mode: str, state: Path, env: Mapping[str, str], tz: tzinfo | None = None, helper_factory=ClaudeHelper)` with `async read() -> ProviderSnapshot` and `async close() -> None`. It calls `helper_factory` with the keywords `binary`, `state`, `env`, `clock` and `tz`.
 
 **Protocol (pinned).** These are the expected forms; follow the Phase 0 recordings (the init lines and `usage_result.jsonl`) where they differ.
@@ -1383,7 +1395,7 @@ git add -A && git commit -m "feat: parse Claude usage reports"
 
 **Lifecycle (pinned)**
 - The process is spawned with `start_new_session=True` (as in Task 8), so a Ctrl+C in a terminal running `tokenoia service` doesn't signal it. Its working directory is the probe folder, created empty.
-- The env is the given env minus `RUST_LOG`, `RUST_BACKTRACE`, `DEBUG` and `ANTHROPIC_LOG`. It carries `CLAUDE_CONFIG_DIR` when that is configured.
+- The env is `child_env(env)`; it keeps `CLAUDE_CONFIG_DIR`, which `run_service` adds when it is configured (Task 17).
 - stderr is drained into a 200-line ring buffer, which only the safe-mode check reads.
 - Logging: DEBUG lines name spawns, request kinds and health codes only (Global Constraints).
 - If the process exits at startup with stderr mentioning both `unknown option` and `--safe-mode`, respawn once with `ISOLATION_FALLBACK_FLAGS`.
@@ -1402,10 +1414,10 @@ git add -A && git commit -m "feat: parse Claude usage reports"
 
 **Provider (pinned)**
 - `read()` runs one at a time (an `asyncio.Lock`).
-- `resolve_binary` runs at every helper start and restart. It returns the newest Claude Code copy whatever its version, or None when none exists. Neither case below spawns anything:
+- `resolve_binary` runs at every helper start and restart, off the event loop: `found = await asyncio.to_thread(self.resolve_binary)`, because a scan or a `claude --version` probe can take up to 10 s. It stays a plain sync callable, so the tests' lambdas need no change. It returns the newest Claude Code copy whatever its version, or None when none exists. Neither case below spawns anything:
   - None: `Health(False, "no-binary", "Claude Code isn't installed, or Tokenoia can't find it.")`;
   - a version below `CLAUDE_FLOOR`, or unknown: `Health(False, "update-claude", "Update Claude Code to 2.1.329 or newer.")`.
-- A spawn failure calls `resolve_binary()` again and retries once; a second failure gives the `no-binary` health.
+- A spawn failure calls `resolve_binary()` again, through `asyncio.to_thread` as above, and retries once; a second failure gives the `no-binary` health.
 - `long-lived` mode keeps one helper and restarts it after 60 minutes or after any error. `on-demand` mode starts and stops a helper for each read.
 - While a `rate-limited` health's `retry_at` is in the future, `read()` returns that health and spawns nothing.
 - Unhealthy snapshots carry `windows = ()`. Those not built by a parser carry `data_as_of = None` and `source = "none"`; Task 17 keeps the last good `data_as_of`.
@@ -1430,6 +1442,8 @@ git add -A && git commit -m "feat: parse Claude usage reports"
 BERLIN = ZoneInfo("Europe/Berlin"); T0 = datetime(2026, 11, 28, 10, 0, tzinfo=UTC); LOCKOUT_TXT = Path("tests/fixtures/claude/lockout.txt")
 class ClaudeHelperTest(unittest.IsolatedAsyncioTestCase):
     # setUp writes {"usage_command": true} to claude-capabilities.json, so the /usage tests don't depend on the shipped default.
+    # The helpers' env is os.environ plus the FAKE_* variables and XDG_STATE_HOME=self.tmp, with any env= merged in; self.state = state_dir(that env),
+    # so claude_probe_dir(env) is self.state / "claude-probe" and no test touches the real state folder.
     # self.helper(scenario, env=None, **kw) and self.provider(scenario, mode="long-lived", resolve=None, first_binary=None) wire the fake with FakeClock(T0)
     # and BERLIN; the default resolver returns FoundBinary(FAKE_CLAUDE, (2, 1, 332), "path") and counts self.resolve_calls (with first_binary given, its first call returns FoundBinary(first_binary, (2, 1, 332), "path") instead). log_lines() (received JSON
     # lines), starts(), argvs(), cwd(), env_names(), log_text(), capabilities() and fixture_ids(name) read the fake log, the state folder and a fixture.
@@ -1519,8 +1533,8 @@ Expected: ERROR `ModuleNotFoundError`
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
-Run: `make test`
-Expected: PASS
+Run: `make test && make test-integration`
+Expected: PASS (once Task 15 exists, this runs its `test_claude_on_glib_loop`, which skips only while this task's `claude_provider` module is missing)
 
 - [ ] **Step 5: Commit**
 
@@ -1541,7 +1555,7 @@ git add -A && git commit -m "feat: headless Claude Code helper and provider"
   - `Cadence(claude: timedelta, codex_active: timedelta, codex_idle: timedelta, codex_details: timedelta)`;
   - `cadence_for(config: Config) -> Cadence`;
   - `manual_refresh_gap(config: Config) -> timedelta`;
-  - `Backoff(base: timedelta, cap: timedelta = timedelta(minutes=60))` with `failure() -> timedelta` and `reset() -> None`;
+  - `Backoff(base: timedelta, cap: timedelta = timedelta(minutes=60), initial: timedelta | None = None)` with `failure() -> timedelta` and `reset() -> None`;
   - `codex_is_active(samples: Sequence[tuple[datetime, float]], now: datetime) -> bool`.
 - Produces, in `model`: `snapshot_to_dict(s: ProviderSnapshot, include_account: bool = True) -> dict` and `snapshot_from_dict(d: dict) -> ProviderSnapshot`. Datetimes go through `to_iso`; enums are stored as their values. Every field round-trips (datetimes to whole seconds), including `source`, `Health.retry_at` and `Health.since`.
 - Produces, in `store`:
@@ -1557,7 +1571,7 @@ git add -A && git commit -m "feat: headless Claude Code helper and provider"
 - `manual_refresh_gap`: 2 min in `long-lived` mode, 15 min in `on-demand` mode (where every Claude read spawns a helper).
 
 **Other rules (pinned)**
-- `Backoff.failure()` doubles the delay, starting from `base` and capped at `cap`.
+- `Backoff.failure()` doubles the delay, starting from `base` and capped at `cap`. With `initial` (the delay of the last failure before a restart, which Task 17 reads off the stored snapshot), the delay starts from `initial` instead, so the first `failure()` returns `min(2 * initial, cap)`. `reset()` goes back to `base`.
 - Active: the latest change between two consecutive samples happened within the last 10 minutes.
 - Meta keys: `last_read_started:claude`, `last_read_started:codex` and `last_full_read:codex`, each holding a `to_iso` value. Task 17 writes them.
 - `prune(now)`:
@@ -1585,6 +1599,10 @@ class SchedulerTest(unittest.TestCase):
     def test_backoff(self):
         b = Backoff(timedelta(minutes=10))
         self.assertEqual([b.failure() for _ in range(4)], [timedelta(minutes=m) for m in (20, 40, 60, 60)])
+        b.reset(); self.assertEqual(b.failure(), timedelta(minutes=20))
+    def test_backoff_seeded_after_restart(self):
+        b = Backoff(timedelta(minutes=10), initial=timedelta(minutes=20))   # the delay of the last failure before the restart
+        self.assertEqual([b.failure(), b.failure()], [timedelta(minutes=40), timedelta(minutes=60)])
         b.reset(); self.assertEqual(b.failure(), timedelta(minutes=20))
     def test_codex_active(self):
         now = T0
@@ -1719,6 +1737,15 @@ class SentinelTest(unittest.TestCase):
     def test_health_events(self): ...               # ok(T0) → bad("sign-in-codex", T0 + 1 min) → bad("sign-in-codex", T0 + 2 min, since=T0 + 1 min) → ok(T0 + 3 min): source-problem (notify True, key "source-problem:codex:sign-in-codex:2026-11-28T10:01:00Z"), then source-recovered (notify False)
     def test_flapping_problem_is_silent(self): ...  # ok(T0) → bad("unavailable", T0 + 2 min) → ok(T0 + 4 min) → bad("unavailable", T0 + 6 min): no event with notify True
     def test_problem_episodes(self): ...            # bad("unavailable", T0) → bad("unavailable", T0 + 10 min, since=T0): one source-problem, key "source-problem:codex:unavailable:2026-11-28T10:00:00Z"; a new Sentinel given that reading and bad("unavailable", T0 + 20 min, since=T0) returns []; the same two readings a day later: one more, key "source-problem:codex:unavailable:2026-11-29T10:00:00Z"
+
+class StoreEventsTest(unittest.TestCase):          # setUp: self.store = Store(Path(tmpdir) / "t.db"); tearDown closes it
+    def test_add_and_list_events(self):
+        before = Event("new-credit", CODEX, None, T0 - timedelta(minutes=1), {"title": None, "expires_at": None}, "new-credit:cr-0", False)
+        e1 = Event("threshold", CODEX, "codex:10080", T0 + timedelta(minutes=1), {"label": "Weekly", "used": 81.0, "resets_at": "2026-12-03T12:00:00Z"},
+                   "threshold:codex:codex:10080:2026-12-03T12:00:00Z:80", True)
+        e2 = Event("new-credit", CODEX, None, T0 + timedelta(minutes=2), {"title": "Referral reset", "expires_at": "2026-12-02T20:30:53Z"}, "new-credit:cr-1", False)
+        for e in (e2, before, e1): self.store.add_event(e)
+        self.assertEqual(self.store.list_events(T0), [e1, e2])   # oldest first, every field equal (detail and notify included); the event before T0 is left out
 ```
 
 - [ ] **Step 2: Run the tests to verify they fail**
@@ -1756,7 +1783,7 @@ git add -A && git commit -m "feat: reset sentinel with confirmed early-reset det
   - `read_shared(path: Path) -> SharedDoc | None`: None when the file is missing or doesn't parse;
   - `write_shared(path: Path, doc: SharedDoc, machine_id: str) -> None`;
   - `should_notify(config: Config, doc: SharedDoc | None, now: datetime) -> bool`;
-  - `SharedSync(folder: Path, store: Store, machine_id: str, role: str, clock: Clock)` with `pull() -> int` (local items changed), `push() -> None` and `beat() -> None`;
+  - `SharedSync(folder: Path, store: Store, machine_id: str, role: str, clock: Clock)` with `pull() -> int` (local items changed), `push() -> None` and `beat() -> None`, and a read-only `doc: SharedDoc | None`: the last merged document (the file plus conflict copies plus this machine's heartbeat), updated by `pull()`, `push()` and `beat()`, and None until a file has been read or built;
   - in the store: `export_sync_items() -> list[SharedItem]` (offers and snoozes, each with their tombstones, plus the sent keys recorded with `shared=True`) and `apply_sync_item(item: SharedItem) -> bool` (applies only when newer, and honours tombstones);
   - in the service: `Service.__init__` gains a keyword-only `shared: SharedSync | None = None`.
 
@@ -1785,7 +1812,7 @@ git add -A && git commit -m "feat: reset sentinel with confirmed early-reset det
   - secondary with a shared folder → True only when there is no primary heartbeat, or the newest one is more than 15 minutes old.
 - **Gating, for every notification:**
   - with `mute_notifications`, send nothing and record the keys with `shared=False`, so they never reach the file;
-  - otherwise, when `should_notify` is False (another machine is primary), send nothing, record nothing and push nothing. Each later tick evaluates the notification again, so the secondary takes over once the primary's heartbeat is stale.
+  - otherwise, when `should_notify(config, shared.doc if shared else None, now)` is False (another machine is primary), send nothing, record nothing and push nothing. Each later tick evaluates the notification again, so the secondary takes over once the primary's heartbeat is stale.
 - The Service runs every shared-folder step through `shared` and builds nothing itself. `run_service` builds `SharedSync(config.shared_folder, store, machine_id, config.role, clock)` when `shared_folder` is set. `ServiceSharedTest` passes `shared=SharedSync(self.dir, self.store, "m1", role, self.clock)` together with `Config(role=role, shared_folder=self.dir)`, and `test_primary_holds_after_startup` calls that object's `pull()`.
 - **Service, when `shared_folder` is set:**
   - at construction, `pull()`. A primary then holds notifications until 2 min after construction, gated as above. Task 17 repeats both steps after a detected resume;
@@ -1921,14 +1948,16 @@ class StateDocTest(unittest.TestCase):
 - `test_get_snapshot`: `GetSnapshot` returns the stub's document.
 - `test_refresh_returns_tuple`: the stub returns `(False, 75)`, and so does the call.
 - `test_invalid_provider`: `Refresh("gemini")` returns `InvalidArgs`.
-- `test_signals`: after `emit_snapshot_changed(doc)`, a subscriber receives `SnapshotChanged` carrying that JSON.
+- `test_get_history`: the stub's `get_history` returns `[(datetime(2026, 11, 28, 10, 0, tzinfo=UTC), 47.0)]`. `GetHistory("codex", "codex:10080", 1795860000)` returns the JSON `[["2026-11-28T10:00:00Z", 47.0]]`, and the stub received `("codex", "codex:10080", datetime(2026, 11, 28, 10, 0, tzinfo=UTC))`: `since` is an aware datetime. `GetHistory("gemini", "codex:10080", 1795860000)` returns `InvalidArgs`.
+- `test_mark_offer_used`: the stub's `mark_offer_used` returns True for `"a1b2c3d4"` and False for any other id; `MarkOfferUsed("a1b2c3d4")` returns True and `MarkOfferUsed("deadbeef")` returns False.
+- `test_signals`: after `emit_snapshot_changed(doc)`, a subscriber receives `SnapshotChanged` carrying that JSON; after `emit_event(event)`, it receives `EventRaised` carrying that event as JSON.
 - `test_redeem_not_supported`: the stub's redeem handlers raise `NotImplementedError`; `RequestRedeem` and `ConfirmRedeem` both fail with `io.github.tokenoia.Error.NotSupported`.
 - `test_confirm_redeem_async`: the stub's `confirm_redeem` sleeps 0.1 s, then returns `{"outcome": "reset", "message": "Reset done. Your Codex limits are back."}`; the call, with a 60 s timeout, returns that JSON.
 - `test_confirm_unknown_attempt_error`: the stub raises `KeyError`; the caller gets a `GLib.Error` naming `io.github.tokenoia.Error.UnknownAttempt`.
 
 `itests/test_glib_loop.py` runs each body under `asyncio.run(..., loop_factory=lambda: GLibEventLoop(GLib.MainContext.default()))`, the production loop:
 - `test_codex_on_glib_loop`: `CodexProvider` over the fake app-server (scenario `ok`, `ratelimits_plus.json`) returns a healthy `read(True)` with plan `plus`, then closes. An `AppServerClient` started and stopped on the same loop has `returncode == 0`.
-- `test_claude_on_glib_loop`: `ClaudeProvider` (long-lived) over the fake claude (scenario `ok`) returns a healthy `read()`, then closes. A `ClaudeHelper` started and stopped on the same loop has `returncode == 0`.
+- `test_claude_on_glib_loop`: `ClaudeProvider` (long-lived) over the fake claude (scenario `ok`) returns a healthy `read()`, then closes. A `ClaudeHelper` started and stopped on the same loop has `returncode == 0`. It carries `@unittest.skipUnless(importlib.util.find_spec("tokenoia.providers.claude_provider"), "needs Task 11")` and imports `ClaudeProvider` and `ClaudeHelper` inside the test, so the file loads before Task 11 exists and the test runs once it does.
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
@@ -1960,7 +1989,7 @@ git add -A && git commit -m "feat: state document and D-Bus API"
 - Produces:
   - `format_status(doc: dict, now: datetime, tz: tzinfo | None = None) -> str`;
   - the subcommands `status [--json]` and `refresh [claude|codex]`;
-  - a new keyword on `main`, `bus_call: Callable[[str, tuple], object] | None = None`. It calls a method on `io.github.tokenoia.Service1` and raises `ConnectionError` when the service isn't on the bus. Tests inject a stub. It returns the reply unpacked like the stubs: the single value for one-value replies (`GetSnapshot` → `str`) and the tuple otherwise (`Refresh` → `(bool, int)`). It builds the argument Variant from the method's input signature in `INTROSPECTION_XML`.
+  - a new keyword on `main`, `bus_call: Callable[[str, tuple], object] | None = None`. It calls a method on `io.github.tokenoia.Service1` and raises `ConnectionError` when the service isn't on the bus or hasn't registered its API yet: for the D-Bus errors `ServiceUnknown` and `NameHasNoOwner`, and also `UnknownMethod`, `UnknownObject` and `UnknownInterface` (all `org.freedesktop.DBus.Error.*`). Tests inject a stub. It returns the reply unpacked like the stubs: the single value for one-value replies (`GetSnapshot` → `str`) and the tuple otherwise (`Refresh` → `(bool, int)`). It builds the argument Variant from the method's input signature in `INTROSPECTION_XML`.
 
 **Output (pinned).** Built from `tests/fixtures/state_doc.json` with `now = 2026-11-28T10:05Z` and `tz = Europe/Berlin`:
 
@@ -1977,12 +2006,12 @@ Offers
 ```
 
 **Formatting rules (pinned)**
-- A provider header is `f"{P} ({plan}) · as of {format_countdown(now - data_as_of)} ago"`. A `null` `data_as_of` gives `f"{P} ({plan}) · age unknown (may be up to 60 min old)"`.
+- A provider header is `f"{P} ({plan}) · as of {format_countdown(now - data_as_of)} ago"`. A `null` `data_as_of` gives `f"{P} ({plan}) · age unknown (may be up to 60 min old)"`. A `null` plan drops ` ({plan})` from both forms.
 - The label column is padded to 12 characters. The percentage is `round(min(used, 100))`, right-aligned in 3: values above 100 display as 100, while the raw value stays in the document.
-- A window whose `resets_at` is in the past prints `"window ended; the next one starts with your next message"` in place of `"resets …"`.
+- A window whose `resets_at` is in the past prints `"window ended; the next one starts with your next message"` in place of `"resets …"`. A window whose `resets_at` is `null` prints `"no reset time reported"` in place of `"resets …"`, and never counts as ended.
 - An unhealthy provider prints `f"{P}: {health.message}"`; a `null` provider prints `f"{P}: no data yet"`.
 - Warnings print last, as `f"Note: {message}"`.
-- When D-Bus is unavailable, read `state.json` and print `f"(Tokenoia isn't running; showing data saved {format_countdown(now - generated_at)} ago)"` first.
+- When `bus_call` raises `ConnectionError` (the service isn't on the bus, or hasn't registered its API yet), `status` and `status --json` fall back to `state.json`. `status` then prints `f"(Tokenoia isn't running; showing data saved {format_countdown(now - generated_at)} ago)"` first.
 - `status --json` prints only the document: the one from D-Bus, or `state.json` with `"stale": true` added. It never prints the line above.
 - When neither is available, both forms exit 1 with `"Tokenoia isn't running and has no saved data. Start it with: systemctl --user start tokenoia"`.
 - `refresh claude|codex` prints `f"Refreshing {P}…"` when accepted, otherwise `f"{P} can't be refreshed yet; try again in {n} s."`. The service refuses during the manual-refresh gap, a lockout or a backoff. `refresh` with no argument does Claude, then Codex, one line each.
@@ -2003,6 +2032,14 @@ class CliStatusTest(unittest.TestCase):   # cli(*argv, **kw) calls main with Fak
     def test_age_unknown(self):
         out = format_status(doc_with(claude_data_as_of=None), NOW, BERLIN)
         self.assertEqual(out.splitlines()[0], "Claude (max) · age unknown (may be up to 60 min old)")
+    def test_null_resets_at(self):
+        out = format_status(doc_with(codex_windows=[{"key": "codex:300", "kind": "5h", "label": "5-hour", "used_percent": 22.0,
+                                                     "resets_at": None, "duration_minutes": 300, "is_headline": True}]), NOW, BERLIN)
+        self.assertIn("  5-hour        22 %   no reset time reported", out); self.assertNotIn("window ended", out)
+    def test_null_plan(self):
+        self.assertEqual(format_status(doc_with(claude_plan=None), NOW, BERLIN).splitlines()[0], "Claude · as of 3 min ago")
+        self.assertEqual(format_status(doc_with(claude_plan=None, claude_data_as_of=None), NOW, BERLIN).splitlines()[0],
+                         "Claude · age unknown (may be up to 60 min old)")
     def test_json_mode(self):
         code, out, _ = self.cli("status", "--json", bus_call=lambda m, a: json.dumps(DOC)); self.assertEqual(json.loads(out), DOC)
     def test_json_fallback_is_stale(self):
@@ -2028,7 +2065,7 @@ class CliStatusTest(unittest.TestCase):   # cli(*argv, **kw) calls main with Fak
 - [ ] **Step 2: Run the tests to verify they fail**
 
 Run: `PYTHONPATH=src python3 -m unittest tests.test_cli_status -v`
-Expected: FAIL (`status` is not a known subcommand)
+Expected: ERROR `ImportError: cannot import name 'format_status' from 'tokenoia.cli'`
 
 - [ ] **Step 3: Implement `format_status`, `status`, `refresh` and the fixture document**
 
@@ -2054,7 +2091,7 @@ git add -A && git commit -m "feat: tokenoia status and refresh"
 - Produces:
   - `Service.__init__` gains keyword-only `claude: ClaudeProvider | None = None`, `codex: CodexProvider | None = None`, `redeemer: Redeemer | None = None`, `api: DBusApi | None = None`, `monotonic: Callable[[], float] = time.monotonic` and `binaries: Callable[[], list[FoundBinary]] | None = None`. None means no scan; `run_service` passes `lambda: find_claude_binaries(Path.home(), env["PATH"])`;
   - `Service.__init__` also gains keyword-only `state_json: Path | None = None` (None writes no file; the tests pass `self.state_json`) and `machine_id: str = ""` (used by `mark_offer_used`);
-  - `run_service` (Task 5) now also builds, in order: `ClaudeProvider(..., env=env | {"CLAUDE_CONFIG_DIR": str(config.claude_config_dir)})` when that is set (plain `env` otherwise), `CodexProvider(..., codex_home=config.codex_home, client_version=__version__)`, the `Redeemer`, and with a shared folder the `SharedSync`. It passes `state_json=state_json_path(env)` and `machine_id=machine_id(fallback=state_dir(env) / "machine-id")`, registers `DBusApi(connection, service)`, assigns `service.api`, then awaits `service.start()` before the 60 s tick loop;
+  - `run_service` (Task 5) now also builds, in order: `ClaudeProvider(..., state=state_dir(env), env=env | {"CLAUDE_CONFIG_DIR": str(config.claude_config_dir)})` when that is set (plain `env` otherwise), `CodexProvider(..., codex_home=config.codex_home, client_version=__version__)`, the `Redeemer`, and with a shared folder the `SharedSync`. It passes `state_json=state_json_path(env)` and `machine_id=machine_id(fallback=state_dir(env) / "machine-id")`, registers `DBusApi(connection, service)`, assigns `service.api`, then awaits `service.start()` before the 60 s tick loop;
   - `async Service.start() -> None`: runs `store.prune(now)` and `redeemer.resume_pending()`, then starts the read loops;
   - `async Service.close() -> None` (a no-op since Task 5): stops the loops, then awaits `claude.close()` and `codex.close()` together;
   - `async Service.read_now(provider: Provider, with_credit_details: bool = False) -> ProviderSnapshot`;
@@ -2064,15 +2101,15 @@ git add -A && git commit -m "feat: tokenoia status and refresh"
 **Flow per read (pinned)**
 1. `read_now` holds a per-provider `asyncio.Lock`. A call that finds a read in flight awaits it. It returns that snapshot when the in-flight read was a full read or the call doesn't need credit details; otherwise it then runs its own full read.
 2. Before reading: `prev = store.latest_snapshot(p)`, `prev_ok = store.latest_snapshot(p, healthy_only=True)`, and `set_meta(f"last_read_started:{p}", to_iso(now))`.
-3. Read from the provider. An unhealthy result is stored with `windows=()` and the `data_as_of` of `prev_ok` (None without one). Its `health.since` is `prev.health.since` when `prev` has the same code, otherwise its own `taken_at`. Then `store.add_snapshot(snap)`.
+3. Read from the provider. An unhealthy result is stored with `windows=()` and the `data_as_of` of `prev_ok` (None without one). Its `health.since` is `prev.health.since` when `prev` has the same code, otherwise its own `taken_at`. A failed Claude read whose health has no `retry_at` of its own is stored with `health.retry_at = now + d`, where `d` is the delay this failure's `Backoff.failure()` returns (Scheduling, below), so the backoff deadline survives a restart. Then `store.add_snapshot(snap)`.
 4. Codex, only when `snap.credits is not None`: `first_inventory = store.credits_count() == 0`, then `new, _ = store.sync_credits(snap.credits, now, complete=snap.credits_available is None or sum(c.status == "available" for c in snap.credits) >= snap.credits_available)`. Otherwise `new = ()` and `first_inventory = False`. After every healthy read made with `with_credit_details=True`, set `last_full_read:codex` to `to_iso(now)`, even when `snap.credits` is None.
 5. `events = sentinel.observe(prev, snap, new, prev_ok, first_inventory)`, and `store.add_event` for each.
 6. Each event's `event_notification`, when not None, passes the delivery gate below.
 7. `write_state_json` with `build_state({p: store.latest_snapshot(p) for p in Provider}, store.list_credits(), store.list_offers(), self.warnings(), config.role, now)`, then `api.emit_snapshot_changed(doc)` and `api.emit_event` for each event.
 
 **Delivery gate (pinned).** Reminders and event notifications pass the same gate:
-- a key already sent is dropped;
-- mute, `should_notify` and the startup hold work as in Task 14, and quiet hours as in Task 5;
+- a key already sent is dropped, except a due snooze that Task 5's tick step 1 re-delivers; that re-delivery still passes mute, `should_notify`, the startup hold and quiet hours, and its snooze is cleared once it has been sent or muted;
+- mute, `should_notify(config, shared.doc if shared else None, now)` and the startup hold work as in Task 14, and quiet hours as in Task 5;
 - otherwise `notifier.send(n)`. The keys are recorded only when it returned an id; after a None, the next tick retries.
 - An event notification that wasn't sent waits in Task 5's held dict, keyed by notification key, and is retried at each tick. It is dropped once its key is sent (here, or on the other machine through the shared folder), or when it expires: 6 h after the event, or at its window's `resets_at` in the snapshot that raised it, whichever comes first.
 
@@ -2087,7 +2124,7 @@ git add -A && git commit -m "feat: tokenoia status and refresh"
 - Each read loop sleeps until its next read is due on the wall clock, or until `tick()` wakes it, and then checks again. The next read is due one interval after the end of the latest read, manual or scheduled.
 - Claude:
   - the first read is due at `max(now, last_read_started:claude + cadence.claude, the latest stored Claude snapshot's health.retry_at)`;
-  - then every `cadence.claude`, never before a `retry_at`, with `Backoff(cadence.claude)` on errors.
+  - then every `cadence.claude`, never before a `retry_at`, with `Backoff(cadence.claude)` on errors. At startup, when the latest stored Claude snapshot has a `health.retry_at`, that backoff is seeded from it: `Backoff(cadence.claude, initial=retry_at - taken_at)` (Task 12).
 - Codex:
   - `check_account()` at startup and hourly. While it returns `sign-in-codex`, no `account/rateLimits/read` is made. The account is checked again hourly (the provider restarts its child first), or at once on `Refresh("codex")`;
   - a full read (with credit details) at startup, when `last_full_read:codex` is 30 min old, at once when a routine read's `credits_available` and that of `prev_ok` are both known and differ, before credit reminders (above), and on `Refresh("codex")`;
@@ -2098,7 +2135,7 @@ git add -A && git commit -m "feat: tokenoia status and refresh"
 **Binaries (pinned)**
 - The Service scans with `binaries` at the first tick, then hourly, and caches the list. Scans run in `asyncio.to_thread`, because `cached_run_version` may run `claude --version` for up to 10 s. Otherwise `tick()` only reads the cache. While a scan is in flight, `tick()` starts no other. The old-copy notification goes out, through the delivery gate, at the first tick after the scan result is cached.
 - The providers resolve their binary at every helper or app-server start. A configured `claude_binary` or `codex_binary` replaces discovery; the Claude floor still applies, with the version from `cached_run_version`. Otherwise Claude's resolver returns `pick_claude(cached)`, or, when that is None, the newest remaining copy in the cached list (unknown versions count as oldest), or None when the list is empty, so Task 11 reports `update-claude` rather than `no-binary` when only old copies exist. Codex calls `find_codex_binary`.
-- A Claude resolve scans first when no scan has run yet, or when the file the resolver last returned is missing or not executable (the rescan after a spawn failure).
+- A Claude resolve scans first when no scan has run yet, or when the file the resolver last returned is missing or not executable (the rescan after a spawn failure). The tick's scan and any resolver-triggered scan share one `threading.Lock` (the resolver runs in a worker thread, Task 11): a resolver that finds a scan in flight waits for it and uses its list instead of starting another.
 
 **Refresh handler (pinned)**
 - `refresh("claude")` returns `(False, seconds_left)` while a Claude `retry_at` or backoff is in the future, or within `manual_refresh_gap(config)` of the last Claude read start. `refresh("codex")` returns it within 2 min of the last Codex read start. `seconds_left` is the longest of these waits, rounded up to whole seconds.
@@ -2119,7 +2156,8 @@ git add -A && git commit -m "feat: tokenoia status and refresh"
 
 - [ ] **Step 1: Write the failing tests.** Helpers:
   - fake providers whose `read()` returns queued snapshots (`queue(*snaps, delay=0)`; an empty queue repeats the last one, or a healthy default) and counts `reads`, plus `detail_reads` for Codex. `close()` sets `closed`, and the Codex fake also answers `check_account()` and `maybe_restart()`;
-  - `RecordingNotifier` with `fail_next: int` (that many sends return None), `FakeClock`, a fake `monotonic` with `advance(seconds)`, and a stub API;
+  - a test-local `RecordingNotifier` subclass in `tests/test_service_flow.py` with `fail_next: int` (that many sends return None and record nothing; `notifier.py` is untouched), `FakeClock`, a fake `monotonic` with `advance(seconds)`, and a stub API;
+  - setUp builds `self.svc` from these with `claude_helper_mode="long-lived"` set explicitly in its `Config` (Task 5: only `test_defaults_when_missing` reads the default);
   - `self.make(...)` builds a second Service from config fields and keywords (`shared_primary_age` writes a primary heartbeat that old into a shared folder);
   - `wait_until(predicate, timeout=2.0)` polls every 10 ms; `asyncTearDown` awaits `svc.close()`.
 
@@ -2157,11 +2195,14 @@ class ServiceFlowTest(unittest.IsolatedAsyncioTestCase):
         self.store.set_meta("last_read_started:claude", to_iso(self.clock.now() - timedelta(minutes=3)))
         await self.svc.start(); self.svc.tick(); await asyncio.sleep(0.1); self.assertEqual(self.claude.reads, 0)
         self.clock.advance(timedelta(minutes=7)); self.svc.tick(); await wait_until(lambda: self.claude.reads == 1)
-    async def test_failed_send_retried_next_tick(self):
-        self.store.add_offer(offer(self.clock.now() + timedelta(hours=72))); self.notifier.fail_next = 1
-        self.assertEqual(self.svc.tick(), []); self.assertFalse(self.store.is_sent("offer:a1b2c3d4:72h"))
-        self.clock.advance(timedelta(minutes=1)); self.assertEqual([n.key for n in self.svc.tick()], ["offer:a1b2c3d4:72h"])
-        self.assertEqual(self.svc.tick(), [])
+    async def test_failed_event_send_retried_next_tick(self):
+        self.notifier.fail_next = 1; self.codex.queue(snap_weekly(70), snap_weekly(81))
+        with mock.patch.object(self.store, "record_sent", wraps=self.store.record_sent) as record:
+            await self.svc.read_now(CODEX); await self.svc.read_now(CODEX); self.assertEqual(self.notifier.sent, [])
+            self.clock.advance(timedelta(minutes=1)); self.assertEqual([n.title for n in self.svc.tick()], ["Codex weekly limit at 81 %"])
+            self.clock.advance(timedelta(minutes=1)); self.assertEqual(self.svc.tick(), [])
+        [e] = self.store.list_events(T0 - timedelta(days=1))
+        self.assertEqual([list(c.args[0]) for c in record.call_args_list], [[e.key]])   # the key is recorded once, after the send that worked
     async def test_held_event_expires_with_its_window(self): ...
         # quiet hours 22:30-07:30, tz Berlin, clock at 02:00: two reads take 5h 70 → 81 % (resets 03:00) and weekly 70 → 85 % (resets in 5 d);
         # ticking every minute until 07:31 sends exactly one notification, "Codex weekly limit at 85 %"
@@ -2187,7 +2228,7 @@ class ServiceFlowTest(unittest.IsolatedAsyncioTestCase):
 - [ ] **Step 2: Run the tests to verify they fail**
 
 Run: `PYTHONPATH=src python3 -m unittest tests.test_service_flow -v`
-Expected: FAIL (`Service` has no `read_now`)
+Expected: ERROR in setUp: `TypeError: Service.__init__() got an unexpected keyword argument` (one of the new keywords)
 
 - [ ] **Step 3: Implement the wiring in `service.py` and the README sections**
 
@@ -2208,9 +2249,9 @@ Expected:
 - exactly one `codex app-server` is a child of the service: `pgrep -P "$(systemctl --user show -p MainPID --value tokenoia)" -fa codex` prints one line;
 - `journalctl --user -u tokenoia --since -10min` shows no tracebacks.
 
-Then run `systemctl --user restart tokenoia` once more and wait 30 s:
+Then record `providers.claude.taken_at` from `tokenoia status --json` (`tokenoia status --json | python3 -c 'import json, sys; print(json.load(sys.stdin)["providers"]["claude"]["taken_at"])'`), run `systemctl --user restart tokenoia` once more and wait 30 s:
 - `journalctl --user -u tokenoia --since -2min | grep -c SIGKILL` prints 0;
-- `tokenoia status` shows the Claude "as of" age still counting from before the restart: the restart made no extra Claude read.
+- `providers.claude.taken_at` from `tokenoia status --json` is unchanged: the restart made no extra Claude read.
 
 After an hour, `tokenoia status` shows no `rate-limited` health.
 
