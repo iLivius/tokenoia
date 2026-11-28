@@ -40,19 +40,13 @@ _RESETS_TEXT = {_FIVE_HOUR_AND_WEEKLY: "your 5-hour and weekly limits", _WEEKLY:
                 _MONTHLY: "your monthly limit"}
 _MIN_USED_PERCENT = 20   # some covered limit must be at least this used
 
-# Who may redeem: the rule as prose, read on 2026-11-28 from openai/codex PR #28154 ("feat(tui): add rate-limit reset
-# redemption to /usage", merged 2026-06-16) and the plan-type helper it calls, as on openai/codex main that day. The
-# code below is written from this prose, not from theirs (design 6).
-# - The Codex TUI offered a redeem only to a ChatGPT sign-in whose plan type is not a workspace plan. No rate-limit
-#   field took part.
-# - The workspace plans are the team plans (team and the two self-serve business plans), the business plans (business,
-#   ent26 and the two enterprise CBP plans), enterprise, the education plans (edu, edu plus and edu pro) and the
-#   science plans (sci and sci plus). Any other plan type isn't, including one the client doesn't know, which it
-#   reads as "unknown".
-# Tokenoia reads the plan type from account/read's account object, or from the main rate-limit bucket when the account
-# has none; a missing plan type isn't a workspace plan either. A missing ChatGPT sign-in shows up as the read's
-# sign-in-codex health. openai/codex PR #28793 (merged 2026-06-22) has since dropped the plan-type condition: the TUI
-# now offers a redeem to every ChatGPT sign-in. Tokenoia keeps the stricter rule above, as its plan pins it.
+# Who may redeem: Tokenoia follows today's Codex, as read on 2026-11-28 from openai/codex PR #28793 (merged 2026-06-22),
+# which dropped the workspace-plan condition PR #28154 ("feat(tui): add rate-limit reset redemption to /usage", merged
+# 2026-06-16) had added. #28154's exclusion of workspace plans is gone: the TUI now offers a redeem to every ChatGPT
+# sign-in, so a workspace plan no longer blocks one here. The code below is written from this prose, not from theirs
+# (design 6, 7.4).
+# is_workspace_managed still classifies plan types, but nothing gates on it. A missing ChatGPT sign-in shows up as the
+# read's sign-in-codex health.
 _WORKSPACE_PLANS = frozenset({
     "team", "self_serve_business_prolite", "self_serve_business_usage_based",
     "business", "ent26", "enterprise_cbp_automation", "enterprise_cbp_usage_based",
@@ -75,7 +69,6 @@ _OUTCOMES = ("reset", "nothingToReset", "noCredit", "alreadyRedeemed")
 _NOT_CHECKED = "Tokenoia hasn't checked your Codex account yet."
 _CREDIT_GONE = "That reset credit isn't available any more."
 _UNDER_20 = "Your usage doesn't need a reset yet: every covered limit is under 20 % used."
-_WORKSPACE_MANAGED = "Redeeming isn't available for workspace-managed accounts."
 
 
 def is_workspace_managed(account: dict, bucket: dict) -> bool:
@@ -93,11 +86,9 @@ def is_workspace_managed(account: dict, bucket: dict) -> bool:
 def redeem_eligibility(snapshot: ProviderSnapshot, workspace_managed: bool) -> tuple[bool, str]:
     """Return (True, "") when a credit may be redeemed now, otherwise (False, the reason to show).
 
-    One may when the account isn't workspace-managed and some main-bucket window of a kind the plan's redemption covers
-    is at least 20 % used.
+    One may when some main-bucket window of a kind the plan's redemption covers is at least 20 % used. A workspace plan
+    doesn't block: workspace_managed is accepted for the callers' sake and ignored.
     """
-    if workspace_managed:
-        return False, _WORKSPACE_MANAGED
     main = [w for w in snapshot.windows if w.key.startswith("codex:")]   # the parser's keys for the main bucket
     covered = COVERED_KINDS.get(snapshot.plan)
     if covered is None:

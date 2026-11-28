@@ -130,8 +130,7 @@ class RedeemTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(redeem_eligibility(snap("pro", [("weekly", 30)]), False)[0])
         self.assertTrue(redeem_eligibility(snap("go", [("monthly", 50)]), False)[0])
         self.assertTrue(redeem_eligibility(snap("free", [("weekly", 30)]), False)[0])
-        self.assertEqual(redeem_eligibility(snap("plus", [("5h", 90)]), True),
-                         (False, "Redeeming isn't available for workspace-managed accounts."))
+        self.assertEqual(redeem_eligibility(snap("business", [("5h", 90)]), True), (True, ""))
 
     def test_workspace_plans_are_managed(self):
         for plan in ("team", "self_serve_business_prolite", "self_serve_business_usage_based", "business", "ent26",
@@ -163,11 +162,11 @@ class RedeemTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "^That reset credit isn't available any more.$"):
             await r.request("cr-9")
 
-    async def test_request_refuses_workspace_account(self):
+    async def test_request_accepts_workspace_account(self):
         r = await self.redeemer("consume-reset")
         self.provider.last_account = {"type": "chatgpt", "planType": "business"}
-        with self.assertRaisesRegex(ValueError, "^Redeeming isn't available for workspace-managed accounts.$"):
-            await r.request("cr-1")
+        s = await r.request("cr-1")
+        self.assertEqual(self.store.get_redeem_attempt(s.attempt_id).state, "requested")
 
     async def test_request_falls_back_to_store_unless_count_is_zero(self):
         r = await self.redeemer("consume-reset")
@@ -348,9 +347,6 @@ class RedeemTest(unittest.IsolatedAsyncioTestCase):
     async def test_confirm_rechecks_account_and_health(self):
         r = await self.redeemer("consume-reset")
         s = await r.request("cr-1")
-        self.provider.last_account = {"type": "chatgpt", "planType": "team"}
-        self.assertEqual(await r.confirm(s.attempt_id),
-                         ("not-eligible", "Redeeming isn't available for workspace-managed accounts."))
         self.provider.last_account = None
         self.assertEqual(await r.confirm(s.attempt_id),
                          ("not-eligible", "Tokenoia hasn't checked your Codex account yet."))
