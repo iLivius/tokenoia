@@ -301,7 +301,7 @@ Tokenoia runs as three processes:
 - A credit in `redeeming` status is neither available nor spent.
 
 **Redeem (guarded, manual only)**
-- Enabled only when a covered window is at least 20 % used and the account may redeem. For the second condition, Tokenoia follows the official Codex TUI (openai/codex PR #28154): it offers redemption only to ChatGPT sign-ins on non-workspace plans. Team, business (including self-serve business), enterprise, edu and sci plans count as workspace plans. The implementer confirms this reading against the PR.
+- Enabled only when a covered window is at least 20 % used and the account may redeem. For the second condition, Tokenoia follows the official Codex TUI. Since openai/codex PR #28793 (merged 2026-06-22) it offers redemption to every ChatGPT sign-in; the earlier workspace-plan exclusion of PR #28154 is gone, and OpenAI's servers decide what a workspace account may redeem.
 - An in-app confirmation (never a notification button) states which allowances will reset, the credit's expiry, that the action can't be undone, and that the weekly date may move.
 - Call `account/rateLimitResetCredit/consume {creditId, idempotencyKey}` with a UUID that is persisted per attempt.
 - Use a 15 s client timeout (the server gives up at 10 s). On a timeout, retry once with the same key.
@@ -578,3 +578,11 @@ The user often runs Tokenoia on both machines at once, with the same accounts. E
 **From the user, 2026-11-28**
 - Tokenoia gives the kind of heads-up the Phase 0 Codex read gave: on its first credit read it sums up the unused credits (how many, and when the next one expires) in one notification, instead of staying silent until a credit nears expiry (7.6).
 - For the Phase 3 mockup round: selectable "masks" (themes or layouts, to confirm), transparency, bars, and gauges in a cruise-control style (7.7).
+- Redeem eligibility follows today's official Codex TUI (PR #28793): any ChatGPT sign-in may redeem, with the 20 % rule and the confirmation unchanged. This replaces the workspace-plan rule from PR #28154 (7.4).
+- Each provider can be switched off in the config (`enabled = false` under `[claude]` or `[codex]`): a switched-off provider is never started, read or reported, not even with a one-time notice.
+- `tokenoia login claude` runs the Claude sign-in through the copy Tokenoia found, including the one bundled in an editor extension, so machines with only VS Code need no terminal step beyond that command (a dashboard button in Phase 3).
+- Claude helper mode: long-lived (the user accepted about 200 MB of memory for fresher readings).
+- After the first sketch: the Cockpit and Bars looks are the favourites; the even-pace marker gets a visible label; a Conky-style desktop widget comes in Phases 2–3, KDE first (GNOME later through the optional extension).
+- The design round starts now, alongside the rest of Phase 1, instead of waiting for Phase 3.
+- The .deb starts Tokenoia at login for every user by default, with a one-command opt-out (7.10).
+- The LICENSE copyright holder is the user's own name, as in their git settings.

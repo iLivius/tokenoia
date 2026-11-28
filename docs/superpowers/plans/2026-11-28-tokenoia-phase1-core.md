@@ -1092,6 +1092,8 @@ git add -A && git commit -m "feat: codex app-server client and provider"
   - `"Redeeming isn't available for workspace-managed accounts."`.
 
 **Workspace-managed accounts (pinned; clean-room, from openai/codex PR #28154)**
+> Superseded 2026-11-28 by the user's decision (spec 7.4 and decisions log): Tokenoia follows openai/codex PR #28793, so a workspace plan no longer blocks a redeem; is_workspace_managed stays as a helper but doesn't gate eligibility. The follow-up commit changes the code and tests.
+
 - The Codex TUI offers a redeem only to a ChatGPT sign-in whose plan type isn't a workspace plan. No rate-limit field takes part.
 - Workspace plans are the team, self-serve business, business, enterprise, education and science plan types. `test_workspace_plans_are_managed` lists them.
 - `is_workspace_managed` reads `account["planType"]`, where `account` is the account object from `account/read`, or `bucket["planType"]` when the account has none. A missing or `"unknown"` plan type counts as not managed.
@@ -2084,6 +2086,10 @@ git add -A && git commit -m "feat: tokenoia status and refresh"
 ```
 
 ### Task 17: Service wiring and end-to-end run
+
+> **Added 2026-11-28 (user decisions; spec decisions log):**
+> - `[claude] enabled` and `[codex] enabled` (bool, default true; Config fields `claude_enabled`, `codex_enabled`). A switched-off provider is never built, read, checked or notified about; the state document leaves its key out of `providers`, and `tokenoia status` skips it.
+> - `tokenoia login claude`: runs `<claude> auth login` attached to the user's terminal, with child_env, using pick_claude's copy, or else the newest copy found (any copy can sign in). With no copy at all it exits 1 with a hint naming where Claude Code can come from.
 
 **Files:**
 - Modify: `src/tokenoia/service.py`, `README.md` (prerequisites, install, two-machine setup, and what Tokenoia does with credentials)
