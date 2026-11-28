@@ -20,10 +20,10 @@ class FixturesSanitizedTest(unittest.TestCase):
         for p in files:
             text = p.read_text(errors="replace")
             with self.subTest(fixture=str(p.relative_to(FIXTURES))):
-                self.assertEqual(set(EMAIL.findall(text)) - {"user@example.com"}, set())
-                self.assertEqual(re.findall(r"eyJ|\bsk-|/home/", text), [])
-                self.assertEqual([u for u in UUID.findall(text) if not PLACEHOLDER_UUID.fullmatch(u)], [])
-                # Report the line numbers only: a failure must not print the value it caught.
+                # Failures list line numbers only: a failure must never print the value it caught.
+                self.assertEqual(_lines_matching(EMAIL, text, allowed={"user@example.com"}), [])
+                self.assertEqual(_lines_matching(re.compile(r"eyJ|\bsk-|/home/"), text), [])
+                self.assertEqual(_lines_matching(UUID, text, allowed=PLACEHOLDER_UUID), [])
                 self.assertEqual(_lines_matching(CODEX_CREDIT_ID, text), [])
 
     def test_codex_credit_id_patterns(self):
@@ -40,8 +40,16 @@ class FixturesSanitizedTest(unittest.TestCase):
         self.assertTrue(PLACEHOLDER_UUID.fullmatch("00000000-0000-0000-0000-000000000001"))
 
     def test_guard_failure_does_not_echo_the_value(self):
+        text = "ok\nmail bob@corp.example\nuser@example.com\nid_123e4567-e89b-12d3-a456-426614174000\n00000000-0000-0000-0000-000000000001"
+        self.assertEqual(_lines_matching(EMAIL, text, allowed={"user@example.com"}), [2])
+        self.assertEqual(_lines_matching(UUID, text, allowed=PLACEHOLDER_UUID), [4])
         self.assertEqual(_lines_matching(CODEX_CREDIT_ID, f"a\nRateLimitResetCredit_{'0' * 32}\nb"), [2])
 
 
-def _lines_matching(pattern, text):
-    return [n for n, line in enumerate(text.splitlines(), 1) if pattern.search(line)]
+def _lines_matching(pattern, text, allowed=()):
+    """Return the numbers of the lines with a match that is neither in allowed nor a full match of it."""
+    def flagged(match):
+        if isinstance(allowed, re.Pattern):
+            return not allowed.fullmatch(match.group())
+        return match.group() not in allowed
+    return [n for n, line in enumerate(text.splitlines(), 1) if any(flagged(m) for m in pattern.finditer(line))]
