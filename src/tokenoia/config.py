@@ -56,13 +56,19 @@ class Config:
     mute_notifications: bool = False
     quiet_hours: QuietHours | None = None
     thresholds: tuple[int, ...] = (80, 95)
+    claude_enabled: bool = True   # false switches Claude off: never started, read, checked or notified about
     claude_interval_minutes: int = 10
     claude_helper_mode: str = "long-lived"
     claude_binary: Path | None = None
     claude_config_dir: Path | None = None
+    codex_enabled: bool = True    # the same for Codex
     codex_binary: Path | None = None
     codex_home: Path | None = None
     codex_redeem_enabled: bool = False
+
+    def enabled(self, provider: str) -> bool:
+        """Return whether the provider, "claude" or "codex" (a model.Provider), is switched on."""
+        return {"claude": self.claude_enabled, "codex": self.codex_enabled}[provider]
 
 
 def load_config(path: Path) -> Config:
@@ -139,10 +145,12 @@ _KEYS: tuple[tuple[str | None, str, str, Callable[[Any, str], Any]], ...] = (
     (None, "mute_notifications", "mute_notifications", _bool),
     (None, "quiet_hours", "quiet_hours", _quiet_hours),
     (None, "thresholds", "thresholds", _thresholds),
+    ("claude", "enabled", "claude_enabled", _bool),
     ("claude", "interval_minutes", "claude_interval_minutes", _interval),
     ("claude", "helper_mode", "claude_helper_mode", partial(_choice, choices=HELPER_MODES)),
     ("claude", "binary", "claude_binary", _path),
     ("claude", "config_dir", "claude_config_dir", _path),
+    ("codex", "enabled", "codex_enabled", _bool),
     ("codex", "binary", "codex_binary", _path),
     ("codex", "home", "codex_home", _path),
     ("codex", "redeem_enabled", "codex_redeem_enabled", _bool),

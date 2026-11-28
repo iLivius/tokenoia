@@ -75,6 +75,14 @@ class StateDocTest(unittest.TestCase):
         doc = build_state({}, [CR1], [], [], "primary", T0)
         self.assertEqual(doc["providers"], {"claude": None, "codex": None})
 
+    def test_switched_off_provider_left_out(self):
+        doc = build_state({Provider.CLAUDE: S_CLAUDE, Provider.CODEX: S_CODEX}, [CR1], [], [], "primary", T0,
+                          providers=[Provider.CLAUDE])
+        self.assertEqual(list(doc["providers"]), ["claude"])
+        doc = build_state({}, [], [], [], "primary", T0, providers=[Provider.CODEX])
+        self.assertEqual(doc["providers"], {"codex": None})
+        self.assertEqual(build_state({}, [], [], [], "primary", T0, providers=())["providers"], {})
+
     def test_write_state_json_atomic(self):
         write_state_json(self.path, {"version": 1}); self.assertEqual(json.loads(self.path.read_text()), {"version": 1})
         self.assertEqual(list(self.path.parent.glob("*.tmp")), [])

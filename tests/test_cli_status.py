@@ -8,7 +8,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from tokenoia.cli import format_status, main
-from tokenoia.paths import state_json_path
+from tokenoia.paths import config_path, state_json_path
 from tokenoia.state_doc import write_state_json
 from tokenoia.timeutil import FakeClock
 
@@ -68,6 +68,18 @@ class CliStatusTest(unittest.TestCase):
 
     def test_format_status_fixture(self):
         self.assertEqual(format_status(DOC, NOW, BERLIN), EXPECTED)
+
+    def test_switched_off_provider_skipped(self):
+        doc = doc_with()
+        del doc["providers"]["codex"]
+        self.assertEqual(format_status(doc, NOW, BERLIN), EXPECTED.replace(
+            "Codex (plus) · as of 1 min ago\n"
+            "  5-hour        22 %   resets Thu 03 Dec 13:00\n"
+            "  Weekly        47 %   resets Mon 07 Dec 20:00\n"
+            "  Reset credits: 2 available, next expires Wed 02 Dec 21:30 (20:30 UTC)\n", ""))
+        doc["providers"] = {}
+        self.assertEqual(format_status(doc, NOW, BERLIN),
+                         "Offers\n  [a1b2c3d4] Claude: Free full reset · expires Thu 10 Dec 23:00 (22:00 UTC)\n")
 
     def test_unhealthy_and_missing(self):
         out = format_status(doc_with(codex=None, claude_health={
@@ -169,6 +181,26 @@ class CliStatusTest(unittest.TestCase):
         self.assertEqual((code, out), (1, ""))
         self.assertEqual(err, "Tokenoia isn't running. Start it with: systemctl --user start tokenoia\n")
         self.assertFalse(self.state_json.exists())
+
+    def write_config(self, text):
+        path = config_path(self.env)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def test_refresh_skips_a_switched_off_provider(self):
+        self.write_config("[codex]\nenabled = false\n")
+        calls = []
+        code, out, _ = self.cli("refresh", bus_call=lambda m, a: calls.append(a) or (True, 0))
+        self.assertEqual((code, out, calls), (0, "Refreshing Claude…\n", [("claude",)]))
+        code, out, _ = self.cli("refresh", "codex", bus_call=lambda m, a: calls.append(a) or (True, 0))
+        self.assertEqual((code, out, calls), (0, "Codex is switched off in Tokenoia's config.\n", [("claude",)]))
+
+    def test_refresh_with_an_invalid_config(self):
+        path = self.write_config('role = "boss"\n')
+        code, out, err = self.cli("refresh", bus_call=lambda m, a: self.fail("the service was called"))
+        self.assertEqual((code, out), (2, ""))
+        self.assertEqual(err, f'{path}: role must be "primary" or "secondary"\n')
 
 
 if __name__ == "__main__":

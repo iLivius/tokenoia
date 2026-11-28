@@ -5,7 +5,7 @@ The service writes it to state.json, which the CLI reads while the service is do
 """
 import json
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -17,28 +17,32 @@ VERSION = 1
 
 
 def build_state(snapshots: Mapping[Provider, ProviderSnapshot | None], credits: Sequence[Credit],
-                offers: Sequence[Offer], warnings: Sequence[dict], role: str, now: datetime) -> dict:
+                offers: Sequence[Offer], warnings: Sequence[dict], role: str, now: datetime, *,
+                providers: Collection[Provider] = tuple(Provider)) -> dict:
     """Return the state document.
 
-    A provider with no snapshot yet, or none in snapshots, is None. credits is the store's list (store.list_credits()):
-    it replaces the Codex snapshot's own credits, while credits_available stays the snapshot's.
+    It covers providers, the ones switched on; a switched-off provider has no key at all. A provider with no snapshot
+    yet, or none in snapshots, is None. credits is the store's list (store.list_credits()): it replaces the Codex
+    snapshot's own credits, while credits_available stays the snapshot's.
     """
-    providers = {}
+    sections = {}
     for provider in Provider:
+        if provider not in providers:
+            continue
         snapshot = snapshots.get(provider)
         if snapshot is None:
-            providers[provider.value] = None
+            sections[provider.value] = None
             continue
         if provider is Provider.CODEX:
             snapshot = replace(snapshot, credits=tuple(credits))
         section = snapshot_to_dict(snapshot, include_account=False)
         del section["provider"]   # the key it is filed under
-        providers[provider.value] = section
+        sections[provider.value] = section
     return {
         "version": VERSION,
         "generated_at": to_iso(now),
         "role": role,
-        "providers": providers,
+        "providers": sections,
         "offers": [{"id": o.id, "provider": o.provider.value, "title": o.title, "expires_at": to_iso(o.expires_at),
                     "link": o.link, "used": o.used} for o in offers],
         "warnings": [dict(w) for w in warnings],

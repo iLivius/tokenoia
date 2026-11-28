@@ -8,8 +8,8 @@ from unittest import mock
 
 from tokenoia.providers import binaries
 from tokenoia.providers.binaries import (CLAUDE_FLOOR, FoundBinary, cached_run_version, child_env, find_claude_binaries,
-                                         find_codex_binary, npm_prefixes, older_claude_copies, parse_version,
-                                         pick_claude, run_version)
+                                         find_codex_binary, newest_copy, npm_prefixes, older_claude_copies,
+                                         parse_version, pick_claude, run_version)
 
 PKG = ".npm-global/lib/node_modules/@anthropic-ai/claude-code"
 
@@ -132,6 +132,13 @@ class BinariesTest(unittest.TestCase):
         self.assertEqual(pick_claude(found), found[2])   # of equal versions, the copy found first
         self.assertEqual(older_claude_copies(found), [found[1]])
         self.assertIsNone(pick_claude(found[:2]))
+
+    def test_newest_copy_whatever_its_version(self):
+        found = [FoundBinary(Path("/a"), None, "path"), FoundBinary(Path("/b"), (2, 1, 226), "vscode"),
+                 FoundBinary(Path("/c"), (2, 1, 226), "npm")]
+        self.assertIs(newest_copy(found), found[1])   # unknown counts as oldest; of equal versions, the first found
+        self.assertIs(newest_copy(found[:1]), found[0])
+        self.assertIsNone(newest_copy([]))
 
     def test_native_versions_ignored_when_path_has_claude(self):
         self.mk(".local/share/claude/versions/2.1.333")   # newer, but nothing runs it

@@ -1,28 +1,36 @@
 """The tokenoia command.
 
-Exit codes: 0 for success; 1 for an unknown offer id, when the service is already running, or when status and refresh
-can't get an answer; 2 for invalid input (argparse's usage errors and an invalid config file included).
+Exit codes: 0 for success; 1 for an unknown offer id, when the service is already running, when status and refresh
+can't get an answer, or when login finds no Claude Code or can't start it; 2 for invalid input (argparse's usage
+errors and an invalid config file included). login otherwise exits with the status of Claude Code's own sign-in.
 """
 import argparse
 import json
 import os
+import signal
+import subprocess
 import sys
-from collections.abc import Callable, Mapping
-from contextlib import closing, redirect_stderr, redirect_stdout
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 from datetime import datetime, tzinfo
+from pathlib import Path
 from typing import TextIO
 from uuid import uuid4
 
+from tokenoia.config import Config, ConfigError, load_config
 from tokenoia.identity import machine_id
 from tokenoia.model import Offer, Provider
-from tokenoia.paths import db_path, state_dir, state_json_path
+from tokenoia.paths import config_path, db_path, state_dir, state_json_path
+from tokenoia.providers.binaries import child_env, find_claude_binaries, newest_copy, pick_claude
 from tokenoia.store import Store
 from tokenoia.timeutil import Clock, SystemClock, format_countdown, format_local, format_utc, parse_iso
 
 EXPIRY_ERROR = "The expiry must be a future date and time, e.g. 2026-12-10T22:00Z"
 TITLE_ERROR = "The title must not be empty"
 NOT_RUNNING_HINT = "Start it with: systemctl --user start tokenoia"
+NO_CLAUDE_HINT = ("Tokenoia found no Claude Code. Install Claude Code (the claude command) or the Claude Code extension "
+                  "for VS Code, then run tokenoia login claude again.")
 BUS_TIMEOUT_MS = 10_000
 _NO_SERVICE_ERRORS = frozenset(f"org.freedesktop.DBus.Error.{name}" for name in (
     "ServiceUnknown", "NameHasNoOwner", "UnknownMethod", "UnknownObject", "UnknownInterface"))
@@ -83,6 +91,9 @@ def _parser() -> argparse.ArgumentParser:
     refresh = commands.add_parser("refresh", help="ask the service to read the limits now")
     refresh.add_argument("provider", nargs="?", choices=[p.value for p in Provider], help="both when left out")
     refresh.set_defaults(handler=_refresh)
+    login = commands.add_parser("login", help="sign in to Claude Code, through the copy Tokenoia uses")
+    login.add_argument("provider", choices=[Provider.CLAUDE.value])
+    login.set_defaults(handler=_login)
 
     service = commands.add_parser("service", help="run the service (the systemd user unit starts it)")
     service.set_defaults(handler=_service)
@@ -141,6 +152,8 @@ def format_status(doc: dict, now: datetime, tz: tzinfo | None = None) -> str:
     """Format the state document for the terminal, one block per provider, then offers and warnings."""
     lines = []
     for provider in Provider:
+        if provider.value not in doc["providers"]:   # switched off in the config
+            continue
         name = provider.display
         section = doc["providers"][provider.value]
         if section is None:
@@ -222,7 +235,14 @@ def _fetch_state(ctx: _Context) -> tuple[dict | None, bool]:
 
 
 def _refresh(args: argparse.Namespace, ctx: _Context) -> int:
-    providers = [Provider(args.provider)] if args.provider else list(Provider)
+    config = _load_config(ctx)
+    if config is None:
+        return 2
+    enabled = [p for p in Provider if config.enabled(p)]
+    if args.provider and Provider(args.provider) not in enabled:
+        print(f"{Provider(args.provider).display} is switched off in Tokenoia's config.", file=ctx.out)
+        return 0
+    providers = [Provider(args.provider)] if args.provider else enabled
     try:
         for provider in providers:
             accepted, retry_after = ctx.bus_call("Refresh", (provider.value,))
@@ -237,6 +257,68 @@ def _refresh(args: argparse.Namespace, ctx: _Context) -> int:
         print(f"Tokenoia refresh failed: {_one_line(e)}", file=ctx.err)
         return 1
     return 0
+
+
+def _login(args: argparse.Namespace, ctx: _Context) -> int:
+    """Run <claude> auth login attached to this terminal and return its exit status.
+
+    The copy is the configured [claude] binary, else the one the service's helper would use, else the newest copy found:
+    any copy can sign in. The child inherits stdin, stdout and stderr, and is never signalled from here.
+    """
+    config = _load_config(ctx)
+    if config is None:
+        return 2
+    binary = _claude_for_login(config, ctx.env)
+    if binary is None:
+        print(NO_CLAUDE_HINT, file=ctx.err)
+        return 1
+    print(f"Running {binary} auth login", file=ctx.out)
+    ctx.out.flush()   # before the child writes to the same terminal
+    ctx.err.flush()
+    with _ctrl_c_to_child_only():
+        try:
+            child = subprocess.Popen([str(binary), "auth", "login"], env=child_env(ctx.env))
+        except OSError as e:
+            print(f"Claude Code at {binary} can't be started: {e.strerror or type(e).__name__}", file=ctx.err)
+            return 1
+        status = child.wait()
+    return status if status >= 0 else 128 - status   # killed by signal N: 128 + N, as shells report it
+
+
+def _claude_for_login(config: Config, env: Mapping[str, str]) -> Path | None:
+    if config.claude_binary is not None:
+        return config.claude_binary
+    found = find_claude_binaries(Path(env.get("HOME") or Path.home()), env.get("PATH", ""))
+    chosen = pick_claude(found) or newest_copy(found)
+    return chosen.path if chosen is not None else None
+
+
+@contextmanager
+def _ctrl_c_to_child_only() -> Iterator[None]:
+    """Ignore SIGINT in this process meanwhile, as a shell does while its foreground job runs.
+
+    A Ctrl+C reaches the whole foreground process group, the child included, which handles it as it likes. A handler
+    that does nothing, rather than SIG_IGN, lets the child start with SIGINT's default action: exec resets handlers,
+    but keeps ignored signals ignored.
+    """
+    try:
+        previous = signal.signal(signal.SIGINT, lambda signum, frame: None)
+    except ValueError:   # not the main thread, where no signal arrives anyway
+        yield
+        return
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
+def _load_config(ctx: _Context) -> Config | None:
+    """Return the config, or None after printing why it is invalid."""
+    try:
+        return load_config(config_path(ctx.env))
+    except ConfigError as e:
+        print(e, file=ctx.err)
+        return None
 
 
 def _one_line(e: Exception) -> str:

@@ -6,6 +6,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from tokenoia.config import Config, ConfigError, QuietHours, load_config
+from tokenoia.model import Provider
 
 BERLIN = ZoneInfo("Europe/Berlin")
 
@@ -30,6 +31,14 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(
             (c.role, c.thresholds, c.claude_interval_minutes, c.claude_helper_mode, c.codex_redeem_enabled),
             ("primary", (80, 95), 10, "long-lived", False))   # helper mode: the Phase 0 S3 decision
+
+    def test_providers_switch_off(self):
+        self.assertEqual((Config().claude_enabled, Config().codex_enabled), (True, True))
+        c = load_config(self.write("[claude]\nenabled = false\n"))
+        self.assertEqual((c.claude_enabled, c.codex_enabled), (False, True))
+        self.assertEqual((c.enabled(Provider.CLAUDE), c.enabled(Provider.CODEX)), (False, True))
+        c = load_config(self.write("[codex]\nenabled = false\n"))
+        self.assertEqual((c.claude_enabled, c.codex_enabled), (True, False))
 
     def test_interval_clamped(self):
         self.assertEqual(load_config(self.write("[claude]\ninterval_minutes = 2\n")).claude_interval_minutes, 5)
@@ -57,21 +66,23 @@ mute_notifications = true
 quiet_hours = "01:00-06:15"
 thresholds = [95, 50, 95]
 [claude]
+enabled = false
 interval_minutes = 15
 helper_mode = "on-demand"
 binary = "/opt/claude/bin/claude"
 config_dir = "~/.claude-work"
 [codex]
+enabled = false
 binary = "/usr/local/bin/codex"
 home = "/srv/codex"
 redeem_enabled = true
 """))
         self.assertEqual(c, Config(
             role="secondary", shared_folder=Path.home() / "Sync" / "tokenoia", mute_notifications=True,
-            quiet_hours=QuietHours(time(1, 0), time(6, 15)), thresholds=(50, 95), claude_interval_minutes=15,
-            claude_helper_mode="on-demand", claude_binary=Path("/opt/claude/bin/claude"),
-            claude_config_dir=Path.home() / ".claude-work", codex_binary=Path("/usr/local/bin/codex"),
-            codex_home=Path("/srv/codex"), codex_redeem_enabled=True))
+            quiet_hours=QuietHours(time(1, 0), time(6, 15)), thresholds=(50, 95), claude_enabled=False,
+            claude_interval_minutes=15, claude_helper_mode="on-demand", claude_binary=Path("/opt/claude/bin/claude"),
+            claude_config_dir=Path.home() / ".claude-work", codex_enabled=False,
+            codex_binary=Path("/usr/local/bin/codex"), codex_home=Path("/srv/codex"), codex_redeem_enabled=True))
 
     def test_empty_path_means_unset(self):
         path = self.write('shared_folder = ""\n[claude]\nbinary = ""\nconfig_dir = ""\n'
@@ -110,6 +121,8 @@ redeem_enabled = true
         for text, key in (('mute_notifications = "yes"\n', "mute_notifications"),
                           ('[claude]\nhelper_mode = "sometimes"\n', "claude.helper_mode"),
                           ("[codex]\nredeem_enabled = 1\n", "codex.redeem_enabled"),
+                          ('[claude]\nenabled = "no"\n', "claude.enabled"),
+                          ("[codex]\nenabled = 0\n", "codex.enabled"),
                           ('claude = "long-lived"\n', "claude"),
                           ("codex = 1\n", "codex")):
             path = self.write(text)

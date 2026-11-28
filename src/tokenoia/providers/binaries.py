@@ -148,6 +148,12 @@ def pick_claude(found: list[FoundBinary], floor: tuple[int, ...] = CLAUDE_FLOOR)
                default=None)
 
 
+def newest_copy(found: list[FoundBinary]) -> FoundBinary | None:
+    """Return the copy with the highest version, whatever it is, or None. Unknown versions count as oldest; of equal
+    versions, the copy found first wins."""
+    return max(found, key=lambda b: (b.version is not None, b.version or ()), default=None)
+
+
 def older_claude_copies(found: list[FoundBinary], floor: tuple[int, ...] = CLAUDE_FLOOR) -> list[FoundBinary]:
     """Return the copies whose known version is below floor, in the order found."""
     return [b for b in found if b.version is not None and b.version < floor]
