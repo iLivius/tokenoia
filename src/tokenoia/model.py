@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 
+from tokenoia.timeutil import parse_iso, to_iso
+
 
 class Provider(StrEnum):
     CLAUDE = "claude"
@@ -121,3 +123,60 @@ class RedeemAttempt:
     outcome: str | None
     created_at: datetime
     updated_at: datetime
+
+
+def snapshot_to_dict(s: ProviderSnapshot, include_account: bool = True) -> dict:
+    """Return the snapshot as JSON-ready data. Times are to_iso text, so they lose their sub-second part.
+
+    include_account=False leaves out the account hash, for the shared folder.
+    """
+    d = {
+        "provider": s.provider.value,
+        "taken_at": to_iso(s.taken_at),
+        "data_as_of": _iso_or_none(s.data_as_of),
+        "plan": s.plan,
+        "windows": [{"key": w.key, "kind": w.kind.value, "label": w.label, "used_percent": w.used_percent,
+                     "resets_at": _iso_or_none(w.resets_at), "duration_minutes": w.duration_minutes,
+                     "is_headline": w.is_headline} for w in s.windows],
+        "credits": None if s.credits is None else [
+            {"id": c.id, "title": c.title, "description": c.description, "granted_at": to_iso(c.granted_at),
+             "expires_at": _iso_or_none(c.expires_at), "status": c.status, "reset_type": c.reset_type}
+            for c in s.credits],
+        "credits_available": s.credits_available,
+        "extra": s.extra,
+        "health": {"ok": s.health.ok, "code": s.health.code, "message": s.health.message,
+                   "retry_at": _iso_or_none(s.health.retry_at), "since": _iso_or_none(s.health.since)},
+        "source": s.source,
+    }
+    if include_account:
+        d["account"] = s.account
+    return d
+
+
+def snapshot_from_dict(d: dict) -> ProviderSnapshot:
+    """Rebuild a snapshot from snapshot_to_dict data. Unknown keys are ignored; a missing account reads as None."""
+    h = d["health"]
+    return ProviderSnapshot(
+        provider=Provider(d["provider"]),
+        taken_at=parse_iso(d["taken_at"]),
+        data_as_of=_parse_or_none(d["data_as_of"]),
+        account=d.get("account"),
+        plan=d["plan"],
+        windows=tuple(Window(w["key"], WindowKind(w["kind"]), w["label"], w["used_percent"],
+                             _parse_or_none(w["resets_at"]), w["duration_minutes"], w["is_headline"])
+                      for w in d["windows"]),
+        credits=None if d["credits"] is None else tuple(
+            Credit(c["id"], c["title"], c["description"], parse_iso(c["granted_at"]), _parse_or_none(c["expires_at"]),
+                   c["status"], c["reset_type"]) for c in d["credits"]),
+        credits_available=d["credits_available"],
+        extra=d["extra"],
+        health=Health(h["ok"], h["code"], h["message"], _parse_or_none(h["retry_at"]), _parse_or_none(h["since"])),
+        source=d["source"])
+
+
+def _iso_or_none(dt: datetime | None) -> str | None:
+    return None if dt is None else to_iso(dt)
+
+
+def _parse_or_none(s: str | None) -> datetime | None:
+    return None if s is None else parse_iso(s)

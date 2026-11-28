@@ -7,15 +7,17 @@ first open of a new database too: the one step there that SQLite won't wait in, 
 
 Times are stored as to_iso text (UTC, whole seconds), which sorts in time order.
 """
+import json
 import sqlite3
 import time
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
-from tokenoia.model import Credit, Offer, Provider, RedeemAttempt
+from tokenoia.model import (Credit, Offer, Provider, ProviderSnapshot, RedeemAttempt, snapshot_from_dict,
+                            snapshot_to_dict)
 from tokenoia.timeutil import parse_iso, to_iso
 
 _BUSY_TIMEOUT_MS = 5000   # how long a statement waits for another connection's lock
@@ -75,6 +77,31 @@ MIGRATIONS = [
         outcome TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
+    );
+    """,
+    # 4: snapshot history, the chart samples and meta. A snapshot row holds the snapshot JSON; healthy is 1 when the
+    # read was ok. A sample is one window's used percent from a healthy read. meta holds small facts such as when a
+    # read last started.
+    """
+    CREATE TABLE snapshots (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        provider TEXT NOT NULL,
+        taken_at TEXT NOT NULL,
+        healthy INTEGER NOT NULL,
+        data TEXT NOT NULL
+    );
+    CREATE INDEX snapshots_by_provider ON snapshots (provider, taken_at, id);
+    CREATE TABLE samples (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        provider TEXT NOT NULL,
+        window_key TEXT NOT NULL,
+        taken_at TEXT NOT NULL,
+        used_percent REAL NOT NULL
+    );
+    CREATE INDEX samples_by_window ON samples (provider, window_key, taken_at, id);
+    CREATE TABLE meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
     );
     """,
 ]
@@ -224,6 +251,64 @@ class Store:
         rows = self._db.execute(
             f"SELECT {_ATTEMPT_COLUMNS} FROM redeem_attempts WHERE state = ? ORDER BY created_at, attempt_id", (state,))
         return [_attempt(row) for row in rows]
+
+    def add_snapshot(self, s: ProviderSnapshot) -> None:
+        """Store the snapshot, and one sample per window when the read was healthy."""
+        taken_at = to_iso(s.taken_at)
+        data = json.dumps(snapshot_to_dict(s))
+        with self._transaction():
+            self._db.execute("INSERT INTO snapshots (provider, taken_at, healthy, data) VALUES (?, ?, ?, ?)",
+                             (s.provider.value, taken_at, s.health.ok, data))
+            if s.health.ok:
+                self._db.executemany(
+                    "INSERT INTO samples (provider, window_key, taken_at, used_percent) VALUES (?, ?, ?, ?)",
+                    [(s.provider.value, w.key, taken_at, w.used_percent) for w in s.windows])
+
+    def latest_snapshot(self, provider: Provider, healthy_only: bool = False) -> ProviderSnapshot | None:
+        """Return the newest snapshot (the later insert wins a tie), or the newest healthy one, or None."""
+        row = self._db.execute(
+            "SELECT data FROM snapshots WHERE provider = ? AND (healthy = 1 OR NOT ?) "
+            "ORDER BY taken_at DESC, id DESC LIMIT 1", (provider.value, healthy_only)).fetchone()
+        return snapshot_from_dict(json.loads(row[0])) if row else None
+
+    def history(self, provider: Provider, window_key: str, since: datetime) -> list[tuple[datetime, float]]:
+        """Return the samples of the window taken at or after since, oldest first."""
+        rows = self._db.execute(
+            "SELECT taken_at, used_percent FROM samples WHERE provider = ? AND window_key = ? AND taken_at >= ? "
+            "ORDER BY taken_at, id", (provider.value, window_key, to_iso(since)))
+        return [(parse_iso(taken_at), percent) for taken_at, percent in rows]
+
+    def get_meta(self, key: str) -> str | None:
+        row = self._db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def set_meta(self, key: str, value: str) -> None:
+        self._db.execute("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                         (key, value))
+
+    def prune(self, now: datetime) -> None:
+        """Thin out the history: nothing older than 90 days, and one per hour past 7 days.
+
+        Of the samples between 7 and 90 days old, the last of each provider, window and UTC hour stays; of the
+        snapshots past 7 days, the last of each provider and UTC hour. A provider's latest snapshot always stays.
+        """
+        cut90, cut7 = to_iso(now - timedelta(days=90)), to_iso(now - timedelta(days=7))
+        with self._transaction():
+            self._db.execute("DELETE FROM samples WHERE taken_at < ?", (cut90,))
+            self._db.execute(
+                "DELETE FROM samples WHERE taken_at < ? AND EXISTS (SELECT 1 FROM samples n WHERE "
+                "n.provider = samples.provider AND n.window_key = samples.window_key AND n.taken_at < ? "
+                "AND substr(n.taken_at, 1, 13) = substr(samples.taken_at, 1, 13) "
+                "AND (n.taken_at, n.id) > (samples.taken_at, samples.id))", (cut7, cut7))
+            # latest holds each provider's newest snapshot, which no rule may delete.
+            latest = ("id NOT IN (SELECT (SELECT l.id FROM snapshots l WHERE l.provider = p.provider "
+                      "ORDER BY l.taken_at DESC, l.id DESC LIMIT 1) FROM (SELECT DISTINCT provider FROM snapshots) p)")
+            self._db.execute(f"DELETE FROM snapshots WHERE taken_at < ? AND {latest}", (cut90,))
+            self._db.execute(
+                f"DELETE FROM snapshots WHERE taken_at < ? AND {latest} AND EXISTS (SELECT 1 FROM snapshots n WHERE "
+                "n.provider = snapshots.provider AND n.taken_at < ? "
+                "AND substr(n.taken_at, 1, 13) = substr(snapshots.taken_at, 1, 13) "
+                "AND (n.taken_at, n.id) > (snapshots.taken_at, snapshots.id))", (cut7, cut7))
 
     def _use_wal(self) -> None:
         # To switch a new database, still in rollback-journal mode, to WAL, SQLite reads its header and then takes

@@ -574,7 +574,7 @@ class RedeemStoreTest(unittest.TestCase):
             store.save_redeem_attempt(RedeemAttempt("at-1", "cr-1", KEY, "requested", None, T0, T0))
             self.assertEqual((store.list_credits(), store.get_redeem_attempt("at-1").idempotency_key), ([CR1], KEY))
         with closing(sqlite3.connect(path)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (3,))
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (len(MIGRATIONS),))
 
     def test_round_trip_and_states(self):
         a = RedeemAttempt("at-1", "cr-1", KEY, "requested", None, T0, T0)
