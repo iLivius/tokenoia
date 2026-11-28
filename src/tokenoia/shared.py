@@ -106,17 +106,19 @@ def write_shared(path: Path, doc: SharedDoc, machine_id: str) -> None:
         raise
 
 
-def should_notify(config: Config, doc: SharedDoc | None, now: datetime) -> bool:
+def should_notify(config: Config, doc: SharedDoc | None, now: datetime, *, machine_id: str | None = None) -> bool:
     """Return whether this machine shows notifications now.
 
     Never while muted. A primary always does, and so does a secondary without a shared folder. A secondary with one
-    does only when no primary heartbeat is in doc, or the newest one is more than HEARTBEAT_STALE old.
+    does only when no primary heartbeat is in doc, or the newest one is more than HEARTBEAT_STALE old. The heartbeats
+    of machine_id, this machine, don't count: one switched from primary to secondary never waits on its own.
     """
     if config.mute_notifications:
         return False
     if config.role == "primary" or config.shared_folder is None:
         return True
-    beats = [at for role, at in (doc.heartbeats.values() if doc is not None else ()) if role == "primary"]
+    heartbeats = doc.heartbeats.items() if doc is not None else ()
+    beats = [at for machine, (role, at) in heartbeats if role == "primary" and machine != machine_id]
     return not beats or now - max(beats) > HEARTBEAT_STALE
 
 
@@ -125,15 +127,20 @@ class SharedSync:
 
     doc is the last merged document: the file, its conflict copies and this machine's heartbeat. It is None until a
     file has been read or built.
+
+    A muted machine (muted, from mute_notifications) sends no heartbeat: beat() only pushes. Mute silences this
+    machine, not the other one too, which a primary heartbeat would gate.
     """
 
-    def __init__(self, folder: Path, store: "Store", machine_id: str, role: str, clock: Clock) -> None:
+    def __init__(self, folder: Path, store: "Store", machine_id: str, role: str, clock: Clock, *,
+                 muted: bool = False) -> None:
         self._folder = folder
         self._path = folder / SHARED_FILE
         self._store = store
         self._machine_id = machine_id
         self._role = role
         self._clock = clock
+        self._muted = muted
         self._heartbeat: tuple[str, datetime] | None = None   # this machine's last heartbeat
         self._copy_heartbeats: dict[str, tuple[str, datetime]] = {}   # those of the conflict copies last pulled
         self._doc: SharedDoc | None = None
@@ -142,6 +149,10 @@ class SharedSync:
     @property
     def doc(self) -> SharedDoc | None:
         return self._doc
+
+    @property
+    def machine_id(self) -> str:
+        return self._machine_id
 
     def pull(self) -> int:
         """Apply the file and its conflict copies to the store, then push(). Return how many local items changed.
@@ -190,8 +201,9 @@ class SharedSync:
             log.warning("The shared file can't be written: %s", e.strerror)
 
     def beat(self) -> None:
-        """Record this machine's heartbeat, with its role and the current time, and push() it."""
-        self._heartbeat = (self._role, self._clock.now())
+        """Record this machine's heartbeat, with its role and the current time, and push() it. Muted, only push()."""
+        if not self._muted:
+            self._heartbeat = (self._role, self._clock.now())
         self.push()
 
     def _local(self) -> SharedDoc:

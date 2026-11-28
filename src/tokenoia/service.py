@@ -146,7 +146,8 @@ class Service:
             if now < self._hold_until:
                 return True
             self._hold_until = None
-        return not should_notify(replace(self._config, mute_notifications=False), self._shared.doc, now)
+        return not should_notify(replace(self._config, mute_notifications=False), self._shared.doc, now,
+                                 machine_id=self._shared.machine_id)
 
     def _rebuild_snoozed(self, key: str, credits: list[Credit], offers: list[Offer], now: datetime) -> Reminder | None:
         """Rebuild the snoozed reminder with this key from current data, with the current countdown.
@@ -245,7 +246,7 @@ async def _main(env: Mapping[str, str]) -> int:
         shared = None
         if config.shared_folder is not None:
             shared = SharedSync(config.shared_folder, store, machine_id(fallback=state_dir(env) / "machine-id"),
-                                config.role, clock)
+                                config.role, clock, muted=config.mute_notifications)
         # Built on the loop's thread, so the notifier's actions arrive on the default main context, which the loop
         # runs. They can only come for a notification the service sent, so service is set by then.
         notifier = DBusNotifier(connection, lambda key, action_id, token: service.on_action(key, action_id, token))

@@ -174,6 +174,20 @@ class SharedTest(unittest.TestCase):
         self.assertTrue(should_notify(Config(role="secondary", shared_folder=self.dir), doc_with_primary(T0 - timedelta(minutes=16)), T0))
         self.assertFalse(should_notify(Config(mute_notifications=True), None, T0))
 
+    def test_should_notify_ignores_own_heartbeats(self):
+        secondary = Config(role="secondary", shared_folder=self.dir)
+        own = doc(heartbeats={"m1": ("primary", T0 - timedelta(minutes=1))})
+        self.assertFalse(should_notify(secondary, own, T0))
+        self.assertTrue(should_notify(secondary, own, T0, machine_id="m1"))
+        both = doc(heartbeats={"m1": ("primary", T0), "m2": ("primary", T0 - timedelta(minutes=1))})
+        self.assertFalse(should_notify(secondary, both, T0, machine_id="m1"))
+
+    def test_muted_machine_sends_no_heartbeat(self):
+        sync = SharedSync(self.dir, self.store, "m1", "primary", self.clock, muted=True)
+        sync.beat()
+        self.assertEqual(read_shared(self.path).heartbeats, {})
+        self.assertEqual(sync.doc.heartbeats, {})
+
     def test_should_notify_edges(self):
         secondary = Config(role="secondary", shared_folder=self.dir)
         self.assertTrue(should_notify(secondary, None, T0))
@@ -314,7 +328,7 @@ class SharedTest(unittest.TestCase):
 class ServiceSharedTest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        db_dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.db_dir = db_dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.path = self.dir / SHARED_FILE
         self.store = Store(db_dir / "t.db")
         self.addCleanup(self.store.close)
@@ -323,7 +337,8 @@ class ServiceSharedTest(unittest.TestCase):
         self.clock = FakeClock(EXP - timedelta(hours=72))
 
     def make(self, role, **config):
-        self.shared = SharedSync(self.dir, self.store, "m1", role, self.clock)
+        self.shared = SharedSync(self.dir, self.store, "m1", role, self.clock,
+                                 muted=config.get("mute_notifications", False))
         self.svc = Service(Config(role=role, shared_folder=self.dir, **config), self.store, self.notifier, self.clock,
                            BERLIN, shared=self.shared)
 
@@ -364,6 +379,30 @@ class ServiceSharedTest(unittest.TestCase):
         self.assertEqual(self.svc.tick(), [])
         self.clock.advance(timedelta(seconds=1))
         self.assertEqual([n.key for n in self.svc.tick()], ["offer:a1b2c3d4:72h"])
+
+    def test_muted_primary_leaves_notifying_to_the_secondary(self):
+        self.make("primary", mute_notifications=True)
+        self.svc.tick()
+        self.clock.advance(HEARTBEAT_EVERY)
+        self.svc.tick()   # a beat is due: a muted primary sends none
+        self.assertEqual(read_shared(self.path).heartbeats, {})
+        store_b = Store(self.db_dir / "m2.db")
+        self.addCleanup(store_b.close)
+        shared_b = SharedSync(self.dir, store_b, "m2", "secondary", self.clock)
+        svc_b = Service(Config(role="secondary", shared_folder=self.dir), store_b, self.notifier, self.clock, BERLIN,
+                        shared=shared_b)   # its construction pulls the offer from the file
+        self.assertEqual([n.key for n in svc_b.tick()], ["offer:a1b2c3d4:72h"])
+
+    def test_switched_to_secondary_ignores_own_old_heartbeat(self):
+        self.make("primary")
+        self.clock.advance(timedelta(minutes=2))
+        self.svc.tick()   # the hold is over: the 72 h reminder goes out, and the heartbeat is in the file
+        self.store.add_offer(replace(OFFER, id="b2", expires_at=self.clock.now() + timedelta(hours=24)))
+        self.clock.advance(timedelta(minutes=1))
+        self.make("secondary")   # the same machine, restarted as secondary: its primary heartbeat is a minute old
+        own_beat = ("primary", self.clock.now() - timedelta(minutes=1))
+        self.assertEqual(read_shared(self.path).heartbeats, {"m1": own_beat})
+        self.assertEqual([n.key for n in self.svc.tick()], ["offer:b2:24h"])
 
     def test_construction_pulls(self):
         self.add_remote(offer_item(id="x1", machine_id="m2"))
