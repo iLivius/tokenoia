@@ -16,7 +16,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from tokenoia.model import (Credit, Offer, Provider, ProviderSnapshot, RedeemAttempt, snapshot_from_dict,
+from tokenoia.model import (Credit, Event, Offer, Provider, ProviderSnapshot, RedeemAttempt, snapshot_from_dict,
                             snapshot_to_dict)
 from tokenoia.timeutil import parse_iso, to_iso
 
@@ -104,11 +104,27 @@ MIGRATIONS = [
         value TEXT NOT NULL
     );
     """,
+    # 5: the sentinel's events. detail holds the event's detail as JSON, with times as to_iso text. key names the event,
+    # so an event observed again after a restart is stored once.
+    """
+    CREATE TABLE events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        window_key TEXT,
+        at TEXT NOT NULL,
+        detail TEXT NOT NULL,
+        key TEXT NOT NULL UNIQUE,
+        notify INTEGER NOT NULL
+    );
+    CREATE INDEX events_by_time ON events (at, id);
+    """,
 ]
 
 _OFFER_COLUMNS = "id, provider, title, expires_at, link, used, updated_at, machine_id, source"
 _CREDIT_COLUMNS = "id, title, description, granted_at, expires_at, status, reset_type"
 _ATTEMPT_COLUMNS = "attempt_id, credit_id, idempotency_key, state, outcome, created_at, updated_at"
+_EVENT_COLUMNS = "kind, provider, window_key, at, detail, key, notify"
 
 
 class Store:
@@ -278,6 +294,17 @@ class Store:
             "ORDER BY taken_at, id", (provider.value, window_key, to_iso(since)))
         return [(parse_iso(taken_at), percent) for taken_at, percent in rows]
 
+    def add_event(self, e: Event) -> None:
+        """Store the event, unless an event with the same key is stored already."""
+        self._db.execute(
+            f"INSERT INTO events ({_EVENT_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (key) DO NOTHING",
+            (e.kind, e.provider.value, e.window_key, to_iso(e.at), json.dumps(e.detail), e.key, e.notify))
+
+    def list_events(self, since: datetime) -> list[Event]:
+        """Return the events at or after since, oldest first; events at the same time in the order they were added."""
+        rows = self._db.execute(f"SELECT {_EVENT_COLUMNS} FROM events WHERE at >= ? ORDER BY at, id", (to_iso(since),))
+        return [_event(row) for row in rows]
+
     def get_meta(self, key: str) -> str | None:
         row = self._db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
         return row[0] if row else None
@@ -375,3 +402,8 @@ def _attempt(row: tuple) -> RedeemAttempt:
     attempt_id, credit_id, idempotency_key, state, outcome, created_at, updated_at = row
     return RedeemAttempt(attempt_id, credit_id, idempotency_key, state, outcome, parse_iso(created_at),
                          parse_iso(updated_at))
+
+
+def _event(row: tuple) -> Event:
+    kind, provider, window_key, at, detail, key, notify = row
+    return Event(kind, Provider(provider), window_key, parse_iso(at), json.loads(detail), key, bool(notify))
