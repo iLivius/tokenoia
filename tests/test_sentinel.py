@@ -182,8 +182,9 @@ class SentinelTest(unittest.TestCase):
                          [[], [], [("early-reset", "early-reset:codex:2026-11-28T10:10:00Z")]])
         self.assertEqual(steps[2][0].detail["windows"],
                          [{"key": "codex:10080", "label": "Weekly", "from": 68, "to": 0}])
-        # Undated data is skipped too, even when it shows the dropped values; data as old as the drop's is not older.
-        for data_as_of, expected in ((None, [[], [], ["early-reset"]]), (after(10), [[], ["early-reset"], []])):
+        # Undated data is skipped too, even when it shows the dropped values, and so is data as old as the drop's: the
+        # same server data again. The candidate stays pending until the fresh read.
+        for data_as_of, expected in ((None, [[], [], ["early-reset"]]), (after(10), [[], [], ["early-reset"]])):
             with self.subTest(data_as_of=data_as_of):
                 self.s = Sentinel()
                 steps = self.walk(weekly(68, T0), weekly(0, after(10)),

@@ -149,9 +149,10 @@ class Sentinel:
     def _settle(self, cur: ProviderSnapshot) -> list[Event]:
         """Settle the provider's pending candidate with the healthy read cur, when cur can.
 
-        A change of account or plan discards it. A read whose data is undated or older than the drop's neither confirms
-        nor rebounds it. Otherwise a dropped window that is missing, or back above its dropped value + 2, makes it a
-        glitch, and a read at least 60 s after the drop confirms it as an early reset.
+        A change of account or plan discards it. A read whose data is undated, or no newer than the drop's (then it is
+        the same server data), neither confirms nor rebounds it. Otherwise a dropped window that is missing, or back
+        above its dropped value + 2, makes it a glitch, and a read at least 60 s after the drop confirms it as an early
+        reset.
         """
         c = self._pending.get(cur.provider)
         if c is None:
@@ -159,7 +160,7 @@ class Sentinel:
         if (cur.account, cur.plan) != (c.account, c.plan):
             del self._pending[cur.provider]
             return []
-        if cur.data_as_of is None or cur.data_as_of < c.data_as_of:
+        if cur.data_as_of is None or cur.data_as_of <= c.data_as_of:
             return []
         now = {w.key: w.used_percent for w in cur.windows}
         rebound = any(d.key not in now or now[d.key] > d.after + _REBOUND for d in c.drops)
