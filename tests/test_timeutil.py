@@ -1,3 +1,5 @@
+import os
+import time
 import unittest
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -59,6 +61,27 @@ class TimeutilTest(unittest.TestCase):
         for dt in (parse_iso("2026-12-10T23:00+01:00"), from_epoch(0), FakeClock(berlin).now(), SystemClock().now()):
             with self.subTest(dt=dt):
                 self.assertEqual(dt.utcoffset(), timedelta(0))
+
+    def test_system_zone_change_seen_without_restart(self):
+        # The service runs for days, but glibc reads the local zone once and re-reads TZ or /etc/localtime only
+        # in tzset(). With tz=None, format_local must follow a new zone (the user flew to New York) by itself,
+        # so this test never calls tzset() except to restore the zone afterwards.
+        old_tz = os.environ.get("TZ")
+
+        def restore_zone():
+            if old_tz is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = old_tz
+            time.tzset()
+
+        self.addCleanup(restore_zone)
+        dt = datetime(2026, 12, 10, 22, 0, tzinfo=UTC)
+        for zone, text in [("Europe/Berlin", "Thu 10 Dec 23:00"), ("America/New_York", "Thu 10 Dec 17:00"),
+                           ("Asia/Tokyo", "Fri 11 Dec 07:00")]:
+            os.environ["TZ"] = zone
+            with self.subTest(zone=zone):
+                self.assertEqual(format_local(dt), text)
 
     def test_naive_datetimes_rejected(self):
         naive = datetime(2026, 12, 10, 22, 0)

@@ -3,6 +3,7 @@
 Every datetime here is aware. A naive one raises ValueError instead of being read in a guessed zone,
 and every datetime returned is in UTC. Formatting drops units it doesn't show (truncates, never rounds).
 """
+import time
 from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Protocol
 
@@ -49,7 +50,14 @@ def to_iso(dt: datetime) -> str:
 
 
 def format_local(dt: datetime, tz: tzinfo | None = None) -> str:
-    """Format like "Thu 10 Dec 23:00" in tz, or in the system's local zone when tz is None."""
+    """Format like "Thu 10 Dec 23:00" in tz, or in the system's local zone when tz is None.
+
+    The system zone is looked up again on every call, so a long-running process follows a zone change.
+    """
+    if tz is None:
+        # astimezone() goes through glibc's localtime_r, which keeps the zone it loaded first until tzset()
+        # re-reads TZ or /etc/localtime. When neither changed, tzset() costs a stat() of /etc/localtime.
+        time.tzset()
     t = _as_utc(dt).astimezone(tz)
     return f"{_DAYS[t.weekday()]} {t.day:02d} {_MONTHS[t.month - 1]} {t.hour:02d}:{t.minute:02d}"
 
