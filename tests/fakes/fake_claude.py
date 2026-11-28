@@ -28,10 +28,15 @@ Scenarios:
 - signed-out: the initialize reply's account block has no sign-in (no subscriptionType, no email), and get_usage
   answers like get_usage_unavailable.json;
 - malformed: /usage's report has a row without a kind, and get_usage a utilization that isn't a number;
+- no-limits: get_usage answers like get_usage_free_nulls.json (no window), and /usage's report has no rows;
+- no-plan-limits: signed in, but get_usage answers like get_usage_unavailable.json (rate_limits_available false);
+- exit-after-read: like ok, but exits 0 right after its first usage answer;
 - no-safe-mode: when --safe-mode is among its arguments, exits 1 with "error: unknown option '--safe-mode'" on stderr;
   otherwise like ok;
 - slow-exit: like ok, but on EOF sleeps 1 s, then exits 0;
-- stubborn: like ok, but ignores EOF; on SIGTERM it logs SIGTERM and exits 0.
+- stubborn: like ok, but ignores EOF; on SIGTERM it logs SIGTERM and exits 0;
+- ignores-sigterm: like stubborn, but on SIGTERM it logs SIGTERM and keeps running; it exits 0 once the file
+  $FAKE_LOG.release exists.
 """
 import atexit
 import json
@@ -102,10 +107,14 @@ def on_control_request(message):
             send({"type": "control_response", "response": {"subtype": "error", "request_id": request_id,
                                                            "error": LOCKOUT}})
             return
-        envelope = fixture("get_usage_unavailable.json" if SCENARIO == "signed-out" else "get_usage_max.json")
+        recorded = {"signed-out": "get_usage_unavailable.json", "no-plan-limits": "get_usage_unavailable.json",
+                    "no-limits": "get_usage_free_nulls.json"}
+        envelope = fixture(recorded.get(SCENARIO, "get_usage_max.json"))
         if SCENARIO == "malformed":
             envelope["response"]["response"]["rate_limits"]["seven_day"]["utilization"] = "most of it"
         answer(request_id, envelope)
+        if SCENARIO == "exit-after-read":
+            sys.exit(0)
 
 
 def on_user_message(first):
@@ -131,13 +140,18 @@ def on_user_message(first):
         line["usage_report"] = None
     elif SCENARIO == "malformed":
         del line["usage_report"]["rate_limits"]["limits"][0]["kind"]
+    elif SCENARIO == "no-limits":
+        line["usage_report"]["rate_limits"]["limits"] = []
     send(line)
     send(result("API Error: 429 Too Many Requests") if SCENARIO == "null-report" else fixture("usage_result.jsonl"))
+    if SCENARIO == "exit-after-read":
+        sys.exit(0)
 
 
 def on_sigterm(signum, frame):
     log("SIGTERM")
-    os._exit(0)
+    if SCENARIO != "ignores-sigterm":
+        os._exit(0)
 
 
 def main():
@@ -167,6 +181,10 @@ def main():
     elif SCENARIO == "stubborn":
         while True:
             signal.pause()
+    elif SCENARIO == "ignores-sigterm":
+        release = Path(os.environ["FAKE_LOG"] + ".release")
+        while not release.exists():
+            time.sleep(0.05)
 
 
 if __name__ == "__main__":

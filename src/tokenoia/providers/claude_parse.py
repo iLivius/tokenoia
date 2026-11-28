@@ -10,8 +10,9 @@ from tokenoia.model import HEALTH_OK, Health, Provider, ProviderSnapshot, Window
 from tokenoia.timeutil import parse_iso
 
 _UNAVAILABLE = Health(False, "unavailable", "Claude Code couldn't fetch your usage right now.")
-_NO_SIGN_IN_LIMITS = Health(False, "unavailable", "Plan limits aren't available for this sign-in (API key or cloud provider).")
-_NO_LIMITS = Health(False, "no-limits", "Claude reports no usage limits for this plan.")
+# Parsed answers that stay unhealthy as long as the account does: a helper restart wouldn't change them (Task 11).
+NO_SIGN_IN_LIMITS = Health(False, "unavailable", "Plan limits aren't available for this sign-in (API key or cloud provider).")
+NO_LIMITS = Health(False, "no-limits", "Claude reports no usage limits for this plan.")
 _FIVE_HOURS, _WEEK = 300, 10080
 # Keys of the account block that could hold a stable account id. The recording (Claude Ultra, 2.1.332) has none of them.
 _ACCOUNT_ID_FIELDS = ("accountUuid", "account_uuid", "accountId", "account_id", "uuid", "id")
@@ -46,7 +47,7 @@ def parse_get_usage(resp: dict, account: str | None, taken_at: datetime) -> Prov
     plan = resp.get("subscription_type")
     rate_limits = resp.get("rate_limits")
     if resp.get("rate_limits_available") is False:
-        return _snapshot(taken_at, taken_at, account, plan, [], {}, "get_usage", _NO_SIGN_IN_LIMITS)
+        return _snapshot(taken_at, taken_at, account, plan, [], {}, "get_usage", NO_SIGN_IN_LIMITS)
     if not rate_limits:
         return _snapshot(taken_at, taken_at, account, plan, [], {}, "get_usage", _UNAVAILABLE)
     windows: dict[str, Window] = {}
@@ -128,7 +129,7 @@ def _snapshot(taken_at, data_as_of, account, plan, windows, extra, source, healt
     if not ordered_already:
         windows = _ordered(windows)
     if health is None:
-        health = HEALTH_OK if windows else _NO_LIMITS
+        health = HEALTH_OK if windows else NO_LIMITS
     return ProviderSnapshot(provider=Provider.CLAUDE, taken_at=taken_at, data_as_of=data_as_of, account=account,
                             plan=plan, windows=tuple(windows), credits=None, credits_available=None, extra=extra,
                             health=health, source=source)

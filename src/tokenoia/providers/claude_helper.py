@@ -45,6 +45,7 @@ DEFAULT_CAPABILITIES = {"usage_command": False}
 
 # Read at call time, so tests can shorten them.
 STOP_TIMEOUT = 30.0              # seconds stop() waits by default for the child to exit once its stdin is closed
+TERM_TIMEOUT = 10.0              # seconds terminate() waits after SIGTERM
 START_TIMEOUT = 30.0             # seconds start() waits for the initialize reply (Phase 0: 0.8 to 1.5 s)
 STREAM_LIMIT = 4 * 1024 * 1024   # bytes: a longer line from the child is dropped
 
@@ -100,24 +101,48 @@ def classify_claude_error(text: str, now: datetime, tz: tzinfo | None = None) ->
     return _recognised_error(text, now, tz) or _UNAVAILABLE
 
 
-def read_capabilities(state: Path) -> dict[str, bool]:
-    """Return usage_command and isolation_ok from the capabilities file in state.
+@dataclass(frozen=True)
+class Capabilities:
+    """What the capabilities file in state says, with the defaults filled in."""
+    usage_command: bool                         # /usage first (get_usage as its fallback), or get_usage only
+    isolation_ok: bool                          # false once Claude Code loaded plugins, MCP servers or hooks
+    isolation_version: tuple[int, ...] | None   # the Claude Code version that failed isolation, when recorded
 
-    A missing key (or file), or one that isn't true or false, means DEFAULT_CAPABILITIES["usage_command"] and an
-    isolation_ok of true.
+
+def read_capabilities(state: Path) -> Capabilities:
+    """Return what the capabilities file in state says.
+
+    A missing key (or file), or one of the wrong type, means DEFAULT_CAPABILITIES["usage_command"], an isolation_ok of
+    true and no isolation_version.
     """
     data = _load_json_object(state / CAPABILITIES_FILE)
-    defaults = {"usage_command": DEFAULT_CAPABILITIES["usage_command"], "isolation_ok": True}
-    return {key: data[key] if isinstance(data.get(key), bool) else default for key, default in defaults.items()}
+    usage_command, isolation_ok, version = (data.get(key) for key in ("usage_command", "isolation_ok",
+                                                                       "isolation_version"))
+    valid_version = isinstance(version, list) and all(type(part) is int for part in version)
+    return Capabilities(
+        usage_command=usage_command if isinstance(usage_command, bool) else DEFAULT_CAPABILITIES["usage_command"],
+        isolation_ok=isolation_ok if isinstance(isolation_ok, bool) else True,
+        isolation_version=tuple(version) if valid_version else None)
 
 
-def write_capabilities(state: Path, **changes: bool) -> None:
-    """Merge changes into the capabilities file in state, keeping its other keys. The file is replaced whole."""
+def write_capabilities(state: Path, **changes: object) -> None:
+    """Merge changes into the capabilities file in state, keeping its other keys; a change to None removes its key.
+
+    The file is replaced whole. One that can't be written is logged and left as it was.
+    """
     path = state / CAPABILITIES_FILE
-    data = _load_json_object(path) | changes
+    data = _load_json_object(path)
+    for key, value in changes.items():
+        if value is None:
+            data.pop(key, None)
+        else:
+            data[key] = value
     temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(data, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(temporary, path)
+    try:
+        temporary.write_text(json.dumps(data, sort_keys=True) + "\n", encoding="utf-8")
+        os.replace(temporary, path)
+    except OSError as e:
+        log.warning("The Claude capabilities file can't be written (%s)", type(e).__name__)
 
 
 def unhealthy_snapshot(health: Health, taken_at: datetime) -> ProviderSnapshot:
@@ -159,7 +184,7 @@ class ClaudeHelper:
     The child runs in the probe folder (paths.claude_probe_dir), with child_env(env) and a session of its own. From its
     spawn until it has exited, the helper holds an exclusive flock on state/claude-helper.lock, so no two helpers run
     at once, in this process or another. The usage method follows the capabilities file in state, read at each read.
-    stop() never signals the child; terminate() sends SIGTERM and is for service shutdown only. Nothing ever sends
+    stop() never signals the child; terminate() sends SIGTERM and is for service shutdown only. Nothing here sends
     SIGKILL.
     """
 
@@ -244,7 +269,7 @@ class ClaudeHelper:
             if not self._signed_in:
                 log.debug("Claude Code isn't signed in")
                 return self._unhealthy(_SIGN_IN)
-            if read_capabilities(self._state)["usage_command"]:
+            if read_capabilities(self._state).usage_command:
                 snapshot = await self._read_with_command()
             else:
                 snapshot = await self._read_with_get_usage()
@@ -266,17 +291,20 @@ class ClaudeHelper:
         return self._proc.returncode is not None
 
     async def terminate(self) -> None:
-        """Send the child SIGTERM, then wait for it to exit, however long that takes. Never SIGKILL.
+        """Send the child SIGTERM, then wait up to TERM_TIMEOUT seconds (read now) for it to exit.
 
         Only ClaudeProvider.close() calls it, at service shutdown and after stop(). A child that has already exited
-        gets no signal.
+        gets no signal. It never sends SIGKILL: a child that outlives the wait is left running, with a warning, and
+        keeps the lock until it exits.
         """
         if self._proc is None or self._proc.returncode is not None:
             return
         log.debug("Sending SIGTERM to Claude Code")
         with contextlib.suppress(ProcessLookupError):
             self._proc.terminate()
-        await asyncio.wait([self._reaper])
+        await asyncio.wait([self._reaper], timeout=TERM_TIMEOUT)
+        if self._proc.returncode is None:
+            log.warning("Claude Code still runs %g s after SIGTERM", TERM_TIMEOUT)
 
     async def _spawn(self, flags: list[str]) -> None:
         """Take the lock, then spawn the child with flags and start reading its output.
@@ -375,7 +403,7 @@ class ClaudeHelper:
             self._turn = None
             if turn.model_turn:
                 log.info("Claude Code ran a model turn for /usage: usage reads use get_usage from now on")
-                self._save_capabilities(usage_command=False)
+                write_capabilities(self._state, usage_command=False)
         taken_at = self._clock.now()
         if turn.report is not None:
             try:
@@ -462,7 +490,7 @@ class ClaudeHelper:
             return
         self._broken = ISOLATION_FAILED
         log.warning("Claude Code loaded plugins, MCP servers or hooks for the usage check, so Tokenoia stopped it")
-        self._save_capabilities(isolation_ok=False)
+        write_capabilities(self._state, isolation_ok=False)
         self._close_stdin()
 
     def _break(self, health: Health) -> None:
@@ -486,12 +514,6 @@ class ClaudeHelper:
 
     def _unhealthy(self, health: Health, taken_at: datetime | None = None) -> ProviderSnapshot:
         return unhealthy_snapshot(health, taken_at or self._clock.now())
-
-    def _save_capabilities(self, **changes: bool) -> None:
-        try:
-            write_capabilities(self._state, **changes)
-        except OSError as e:
-            log.warning("The Claude capabilities file can't be written (%s)", type(e).__name__)
 
     def _close_stdin(self) -> None:
         if self._proc is not None and not self._stdin_closed:

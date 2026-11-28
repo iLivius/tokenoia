@@ -71,7 +71,7 @@ class ClaudeHelperTest(unittest.IsolatedAsyncioTestCase):
         self.helpers.append(h)
         return h
 
-    def provider(self, scenario, mode="long-lived", resolve=None, first_binary=None):
+    def provider(self, scenario, mode="long-lived", resolve=None, first_binary=None, factory=None):
         """A ClaudeProvider over the fake. The default resolver counts its calls; with first_binary, its first call
         returns that path instead of the fake."""
         def default_resolve():
@@ -79,9 +79,18 @@ class ClaudeHelperTest(unittest.IsolatedAsyncioTestCase):
             if first_binary is not None and self.resolve_calls == 1:
                 return FoundBinary(first_binary, (2, 1, 332), "path")
             return FoundBinary(FAKE_CLAUDE, (2, 1, 332), "path")
-        p = ClaudeProvider(resolve or default_resolve, self.clock, mode, self.state, self.env(scenario), BERLIN)
+        p = ClaudeProvider(resolve or default_resolve, self.clock, mode, self.state, self.env(scenario), BERLIN,
+                           helper_factory=factory or ClaudeHelper)
         self.providers.append(p)
         return p
+
+    @staticmethod
+    def capturing(created, **options):
+        """A helper_factory that keeps each helper it makes in created; options go to ClaudeHelper."""
+        def factory(**kw):
+            created.append(ClaudeHelper(**kw, **options))
+            return created[-1]
+        return factory
 
     def write_capabilities(self, data):
         (self.state / "claude-capabilities.json").write_text(json.dumps(data))
@@ -285,7 +294,7 @@ class ClaudeHelperTest(unittest.IsolatedAsyncioTestCase):
         with self.assertLogs(HELPER_LOG, "WARNING") as logs:
             s = await p.read()
         self.assertEqual(s.health, ISOLATION)
-        self.assertEqual(self.capabilities(), {"isolation_ok": False})
+        self.assertEqual(self.capabilities(), {"isolation_ok": False, "isolation_version": [2, 1, 332]})
         self.assertNotIn("get_usage", self.log_text())
         self.assertEqual((await p.read()).health, ISOLATION)
         self.assertEqual(self.starts(), 1)
@@ -299,9 +308,35 @@ class ClaudeHelperTest(unittest.IsolatedAsyncioTestCase):
         self.assertIs(self.capabilities()["isolation_ok"], False)
 
     async def test_isolation_off_spawns_nothing(self):
-        self.write_capabilities({"usage_command": True, "isolation_ok": False})
-        self.assertEqual((await self.provider("ok").read()).health, ISOLATION)
-        self.assertEqual((self.starts(), self.resolve_calls), (0, 0))
+        self.write_capabilities({"usage_command": True, "isolation_ok": False, "isolation_version": [2, 1, 332]})
+        self.assertEqual((await self.provider("ok").read()).health, ISOLATION)   # the same version resolves
+        self.assertEqual((self.starts(), self.resolve_calls), (0, 1))
+
+    async def test_isolation_cleared_after_an_update(self):
+        self.write_capabilities({"usage_command": True, "isolation_ok": False, "isolation_version": [2, 1, 332]})
+        s = await self.provider("ok", resolve=lambda: FoundBinary(FAKE_CLAUDE, (2, 1, 333), "path")).read()
+        self.assertEqual((s.health.ok, self.starts()), (True, 1))
+        self.assertEqual(self.capabilities(), {"usage_command": True})   # the record is gone
+
+    async def test_isolation_checked_once_per_version(self):
+        version = [(2, 1, 332)]
+        p = self.provider("leaky-init", resolve=lambda: FoundBinary(FAKE_CLAUDE, version[0], "path"))
+        with self.assertLogs(HELPER_LOG, "WARNING"):
+            await p.read()
+        self.assertEqual(self.capabilities()["isolation_version"], [2, 1, 332])
+        self.assertEqual((await p.read()).health, ISOLATION)
+        self.assertEqual(self.starts(), 1)
+        version[0] = (2, 1, 333)   # an update: checked once more, and it fails again
+        with self.assertLogs(HELPER_LOG, "WARNING"):
+            self.assertEqual((await p.read()).health, ISOLATION)
+        self.assertEqual((self.starts(), self.capabilities()["isolation_version"]), (2, [2, 1, 333]))
+        await p.read()
+        self.assertEqual(self.starts(), 2)
+
+    async def test_isolation_without_a_recorded_version_is_checked_again(self):
+        self.write_capabilities({"usage_command": True, "isolation_ok": False})   # written by a helper alone
+        self.assertTrue((await self.provider("ok").read()).health.ok)
+        self.assertEqual(self.starts(), 1)
 
     # Errors and lockouts
 
@@ -424,6 +459,25 @@ class ClaudeHelperTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(logs.records), 1)
         self.assertNotIn("@", logs.output[0])
 
+    async def test_terminate_waits_at_most_term_timeout(self):
+        created = []
+        p = self.provider("ignores-sigterm", factory=self.capturing(created))   # ignores EOF and SIGTERM
+        await p.read()
+        loop = asyncio.get_running_loop()
+        with (patch("tokenoia.providers.claude_helper.STOP_TIMEOUT", 0.2),
+              patch("tokenoia.providers.claude_helper.TERM_TIMEOUT", 0.3)):
+            began = loop.time()
+            with self.assertLogs(HELPER_LOG, "WARNING") as logs:
+                await p.close()
+            took = loop.time() - began
+        self.assertTrue(0.45 <= took < 3, took)   # stop() waited 0.2 s, then 0.3 s after SIGTERM
+        self.assertIn("SIGTERM", self.log_text().splitlines())
+        self.assertEqual(logs.output, [f"WARNING:{HELPER_LOG}:Claude Code still runs 0.3 s after SIGTERM"])
+        self.assertIsNone(created[0].returncode)   # left running: never SIGKILLed
+        Path(f"{self.log}.release").touch()        # ends the child cleanly: it exits on its own
+        self.assertTrue(await created[0].stop(timeout=5))
+        self.assertEqual(created[0].returncode, 0)
+
     async def test_single_instance(self):
         a, b = self.helper("ok"), self.helper("ok")
         await a.start()
@@ -454,6 +508,35 @@ class ClaudeHelperTest(unittest.IsolatedAsyncioTestCase):
         await p.read()
         self.assertEqual(self.starts(), 1)
         self.clock.advance(timedelta(minutes=2))
+        self.assertTrue((await p.read()).health.ok)
+        self.assertEqual(self.starts(), 2)
+
+    async def test_lasting_answers_keep_the_helper(self):
+        self.default_capabilities()
+        for scenario, health in (("no-limits", "no-limits"), ("no-plan-limits", "unavailable")):
+            with self.subTest(scenario):
+                starts = self.starts()
+                p = self.provider(scenario)
+                a, b = await p.read(), await p.read()
+                self.assertEqual((a.health.code, b.health.code), (health, health))
+                self.assertEqual(self.starts() - starts, 1)   # one helper for both reads
+                await p.close()
+
+    async def test_errors_and_sign_in_restart_the_helper(self):
+        for scenario in ("error-result", "signed-out", "silent"):   # an error result, no sign-in, no answer
+            with self.subTest(scenario):
+                starts = self.starts()
+                p = self.provider(scenario, factory=self.capturing([], usage_timeout=0.3))
+                await p.read()
+                await p.read()
+                self.assertEqual(self.starts() - starts, 2)
+                await p.close()
+
+    async def test_child_exit_restarts_the_helper(self):
+        created = []
+        p = self.provider("exit-after-read", factory=self.capturing(created))
+        await p.read()
+        await self.wait_until(lambda: created[0].returncode is not None)
         self.assertTrue((await p.read()).health.ok)
         self.assertEqual(self.starts(), 2)
 
