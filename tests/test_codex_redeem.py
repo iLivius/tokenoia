@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from tokenoia.model import HEALTH_OK, Credit, Provider, ProviderSnapshot, RedeemAttempt, Window, WindowKind
+from tokenoia.model import HEALTH_OK, Credit, Health, Provider, ProviderSnapshot, RedeemAttempt, Window, WindowKind
 from tokenoia.providers.binaries import FoundBinary
 from tokenoia.providers.codex_appserver import RpcError
 from tokenoia.providers.codex_provider import CodexProvider
@@ -30,6 +30,8 @@ BERLIN = ZoneInfo("Europe/Berlin")
 CONSUME = "account/rateLimitResetCredit/consume"
 # The cr-1 credit of ratelimits_plus.json.
 CR1 = Credit("cr-1", None, None, from_epoch(1794000000), from_epoch(1796243453), "available", "codexRateLimits")
+UNKNOWN_MESSAGE = "Tokenoia couldn't confirm whether the reset worked. Check Codex before trying again."
+CLOSED = Health(False, "unavailable", "Tokenoia is shutting down, so it no longer reads Codex.")
 _MINUTES = {WindowKind.FIVE_HOUR: 300, WindowKind.WEEKLY: 10080, WindowKind.MONTHLY: 43200}
 
 
@@ -51,6 +53,7 @@ class RedeemTest(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.store.close)
         shutil.copyfile(FIXTURE, self.fixture)
         self.providers = []
+        self.binary = FAKE   # what the providers' binary resolver finds; None for no codex binary
 
     async def asyncTearDown(self):
         for provider in self.providers:   # every child exits before the test's event loop closes
@@ -59,7 +62,8 @@ class RedeemTest(unittest.IsolatedAsyncioTestCase):
     def make_provider(self, scenario):
         """A CodexProvider over the fake, which reads a copy of ratelimits_plus.json."""
         env = {**os.environ, "FAKE_SCENARIO": scenario, "FAKE_LOG": str(self.log), "FAKE_FIXTURE": str(self.fixture)}
-        provider = CodexProvider(lambda: FoundBinary(FAKE, None, "path"), self.clock, None, "0.1.0", env=env)
+        provider = CodexProvider(lambda: None if self.binary is None else FoundBinary(self.binary, None, "path"),
+                                 self.clock, None, "0.1.0", env=env)
         self.providers.append(provider)
         return provider
 
@@ -94,6 +98,13 @@ class RedeemTest(unittest.IsolatedAsyncioTestCase):
     def consumes(self):
         """The params of each consume the fake received."""
         return [json.loads(line)["params"] for line in self.received() if CONSUME in line]
+
+    def reads(self):
+        """How many account/rateLimits/read requests the fake received."""
+        return sum("account/rateLimits/read" in line for line in self.received())
+
+    def state(self, attempt_id):
+        return self.store.get_redeem_attempt(attempt_id).state
 
     def log_after(self, text):
         """The lines the fake received after the first one that contains text."""
@@ -288,21 +299,26 @@ class RedeemTest(unittest.IsolatedAsyncioTestCase):
     async def test_states_saved_before_sends(self):
         r = await self.redeemer("consume-reset")
         s = await r.request("cr-1")
-        seen = []   # (call, the attempt's stored state when the call was made)
+        seen = []   # (step, the attempt's stored state then)
         read, consume = self.provider.read, self.provider.consume
 
         async def recording_read(with_credit_details):
-            seen.append(("read", self.store.get_redeem_attempt(s.attempt_id).state))
+            seen.append(("read", self.state(s.attempt_id)))
             return await read(with_credit_details)
 
-        async def recording_consume(*args):
-            seen.append(("consume", self.store.get_redeem_attempt(s.attempt_id).state))
-            return await consume(*args)
+        async def recording_consume(*args, before_send=None):
+            def hook():
+                before_send()
+                seen.append(("consume written", self.state(s.attempt_id)))   # the next step writes the request
+            seen.append(("consume", self.state(s.attempt_id)))
+            return await consume(*args, before_send=hook if before_send else None)
 
         self.provider.read, self.provider.consume = recording_read, recording_consume
         await r.confirm(s.attempt_id)
-        # The fresh read before anything is sent, confirming saved before the consume, done saved before the re-read.
-        self.assertEqual(seen, [("read", "requested"), ("consume", "confirming"), ("read", "done")])
+        # The fresh read before anything is sent; confirming saved under the provider lock just before the consume is
+        # written, not before; done saved before the re-read.
+        self.assertEqual(seen, [("read", "requested"), ("consume", "requested"), ("consume written", "confirming"),
+                                ("read", "done")])
         self.assertEqual(self.store.credits_count(), 0)   # the Redeemer writes only redeem attempts
 
     async def test_attempt_expires_after_ttl(self):
@@ -443,6 +459,101 @@ class RedeemTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await read).health.ok)
         lines = self.log_text().splitlines()
         self.assertEqual((lines.count("START"), lines.count("EXIT")), (2, 2))   # close() stopped the new child too
+
+    async def test_calls_after_close_start_no_child(self):
+        await self.redeemer("ok", checked=False)
+        await self.provider.read(False)
+        await self.provider.close()
+        s = await self.provider.read(True)
+        self.assertEqual((s.health, s.windows), (CLOSED, ()))
+        self.assertEqual(await self.provider.check_account(), CLOSED)
+        await self.provider.maybe_restart()
+        hook = []
+        with self.assertRaisesRegex(ConnectionError, "^Tokenoia is shutting down"):
+            await self.provider.consume("cr-1", KEY, before_send=lambda: hook.append("ran"))
+        self.assertEqual((hook, self.consumes(), self.starts()), ([], [], 1))
+        idle = self.make_provider("ok")   # closed before it ever started a child
+        await idle.close()
+        self.assertEqual((await idle.read(False)).health, CLOSED)
+        self.assertEqual(self.starts(), 1)
+
+    async def test_confirm_after_close_sends_nothing(self):
+        r = await self.redeemer("slow")   # every answer 0.2 s late
+        s = await r.request("cr-1")
+        confirm = asyncio.create_task(r.confirm(s.attempt_id))
+        await self.wait_until(lambda: self.reads() == 2)   # confirm's fresh read holds the provider lock
+        await self.provider.close()   # next in line for the lock, ahead of the consume
+        self.assertEqual(await confirm, ("not-eligible", CLOSED.message))
+        self.assertEqual((self.state(s.attempt_id), self.consumes()), ("requested", []))
+        lines = self.log_text().splitlines()
+        self.assertEqual((lines.count("START"), lines.count("EXIT")), (1, 1))   # no child started after close()
+
+    async def test_retry_after_close_sends_nothing_more(self):
+        r = await self.redeemer("consume-silent", consume_timeout=0.5)
+        s = await r.request("cr-1")
+        confirm = asyncio.create_task(r.confirm(s.attempt_id))
+        await self.wait_until(lambda: len(self.consumes()) == 1)   # the first send holds the provider lock
+        await self.provider.close()   # next in line for the lock once the first send times out, ahead of the retry
+        self.assertEqual(await confirm, ("unknown", UNKNOWN_MESSAGE))   # the first send may have gone through
+        self.assertEqual((self.state(s.attempt_id), len(self.consumes())), ("unknown", 1))
+        lines = self.log_text().splitlines()
+        self.assertEqual((lines.count("START"), lines.count("EXIT")), (1, 1))
+
+    async def test_cancel_while_waiting_for_the_provider_leaves_requested(self):
+        r = await self.redeemer("slow")   # every answer 0.2 s late
+        s = await r.request("cr-1")
+        confirm = asyncio.create_task(r.confirm(s.attempt_id))
+        await self.wait_until(lambda: self.reads() == 2)   # confirm's fresh read holds the provider lock
+        other = asyncio.create_task(self.provider.read(False))   # next in line for the lock, ahead of the consume
+        await self.wait_until(lambda: self.reads() == 3)   # it has the lock, and the consume waits behind it
+        confirm.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await confirm
+        await other
+        self.assertEqual((self.state(s.attempt_id), self.consumes()), ("requested", []))   # it expires
+
+    async def test_failed_start_before_the_send_leaves_requested(self):
+        r = await self.redeemer("slow")   # every answer 0.2 s late
+        s = await r.request("cr-1")
+        confirm = asyncio.create_task(r.confirm(s.attempt_id))
+        await self.wait_until(lambda: self.reads() == 2)   # confirm's fresh read holds the provider lock
+        # Next in line for the lock, ahead of the consume: a restart (the child is past 60 minutes) that finds no codex
+        # binary any more, so the consume finds no child and can't start one.
+        self.clock.advance(timedelta(minutes=61))
+        self.binary = None
+        restart = asyncio.create_task(self.provider.maybe_restart())
+        self.assertEqual(await confirm, ("not-eligible", "Codex isn't installed, or Tokenoia can't find it."))
+        await restart
+        self.assertEqual((self.state(s.attempt_id), self.consumes()), ("requested", []))   # it expires
+
+    async def test_resent_nothing_to_reset_or_no_credit_is_unknown(self):
+        # The earlier send may have spent the credit: on the retry after a timeout, and in resume_pending().
+        for scenario in ("silent-first-nothing", "silent-first-no-credit"):
+            r = await self.redeemer(scenario, consume_timeout=0.2)
+            s = await r.request("cr-1")
+            self.assertEqual(await r.confirm(s.attempt_id), ("unknown", UNKNOWN_MESSAGE), scenario)
+            self.assertEqual(self.store.get_redeem_attempt(s.attempt_id).outcome, "unknown")
+        for n, scenario in enumerate(("consume-nothing", "consume-no-credit")):
+            r = await self.redeemer(scenario, checked=False)
+            self.store.save_redeem_attempt(RedeemAttempt(f"at-{n}", "cr-1", KEY, "confirming", None, T0, T0))
+            await r.resume_pending()
+            a = self.store.get_redeem_attempt(f"at-{n}")
+            self.assertEqual((a.state, a.outcome), ("unknown", "unknown"), scenario)
+        self.assertEqual(len(self.consumes()), 6)   # two per confirm, one per resumed attempt
+
+    async def test_no_credit_first_try(self):
+        r = await self.redeemer("consume-no-credit")
+        s = await r.request("cr-1")
+        self.assertEqual(await r.confirm(s.attempt_id), ("noCredit", "No resets available."))
+        self.assertEqual(self.state(s.attempt_id), "done")
+
+    async def test_attempt_from_the_future_is_expired(self):
+        r = await self.redeemer("consume-reset")
+        s = await r.request("cr-1")
+        self.clock.advance(timedelta(seconds=-1))   # the wall clock went back
+        with self.assertRaises(KeyError):
+            await r.confirm(s.attempt_id)
+        self.assertEqual((self.consumes(), self.state(s.attempt_id)), ([], "requested"))
 
 
 class RedeemStoreTest(unittest.TestCase):

@@ -23,7 +23,8 @@ Scenarios:
 - stubborn: like ok, but ignores EOF; on SIGTERM it logs SIGTERM and exits 0.
 
 The consume scenarios answer every method but account/rateLimitResetCredit/consume like ok. A consume gets:
-- consume-reset, consume-nothing, consume-already: the outcome reset, nothingToReset or alreadyRedeemed;
+- consume-reset, consume-nothing, consume-already, consume-no-credit: the outcome reset, nothingToReset,
+  alreadyRedeemed or noCredit;
 - consume-silent: no answer, ever;
 - consume-odd: the outcome partial, which the schema doesn't have;
 - slow-first-consume: for the first, reset from a 1 s timer thread while the main loop keeps reading; for any later
@@ -31,7 +32,9 @@ The consume scenarios answer every method but account/rateLimitResetCredit/consu
 - consume-exit: no answer; the fake exits 1 instead;
 - late-first-consume: for the first, nothingToReset 1.1 s late; for any later one, alreadyRedeemed 0.6 s late; both
   from timer threads, so that a client which retries after a 0.8 s timeout gets the first answer while it waits for
-  the retry's.
+  the retry's;
+- silent-first-nothing, silent-first-no-credit: for the first, no answer, ever; for any later one, nothingToReset or
+  noCredit at once.
 """
 import atexit
 import json
@@ -56,10 +59,12 @@ REJECTIONS = {
 }
 CONSUME = "account/rateLimitResetCredit/consume"
 CONSUME_OUTCOMES = {"consume-reset": "reset", "consume-nothing": "nothingToReset", "consume-already": "alreadyRedeemed",
-                    "consume-odd": "partial"}
-# (delay in seconds, outcome) for the first consume and for any later one; delay 0 answers at once.
+                    "consume-no-credit": "noCredit", "consume-odd": "partial"}
+# (delay in seconds, outcome) for the first consume and for any later one; delay 0 answers at once, None never.
 CONSUME_TIMING = {"slow-first-consume": ((1.0, "reset"), (0, "alreadyRedeemed")),
-                  "late-first-consume": ((1.1, "nothingToReset"), (0.6, "alreadyRedeemed"))}
+                  "late-first-consume": ((1.1, "nothingToReset"), (0.6, "alreadyRedeemed")),
+                  "silent-first-nothing": ((None, None), (0, "nothingToReset")),
+                  "silent-first-no-credit": ((None, None), (0, "noCredit"))}
 CONSUME_SCENARIOS = {*CONSUME_OUTCOMES, *CONSUME_TIMING, "consume-silent", "consume-exit"}
 
 _lock = threading.Lock()   # the main loop and the timer threads share stdout and the log
@@ -150,7 +155,7 @@ def main():
                 delay, outcome = CONSUME_TIMING[SCENARIO][0 if consumes == 1 else 1]
                 if delay:
                     threading.Timer(delay, answer, [message, outcome]).start()
-                else:
+                elif delay == 0:
                     answer(message, outcome)
             # consume-silent: never answered
         elif SCENARIO == "garbage-then-silent" and later:

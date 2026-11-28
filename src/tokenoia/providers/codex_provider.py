@@ -23,6 +23,7 @@ _UPDATE = Health(False, "update-codex", "Update Codex: this version doesn't repo
 _NO_ANSWER = Health(False, "unavailable",
                     "Codex didn't answer. Tokenoia will keep retrying; run tokenoia status for details.")
 _NO_BINARY = Health(False, "no-binary", "Codex isn't installed, or Tokenoia can't find it.")
+_CLOSED = Health(False, "unavailable", "Tokenoia is shutting down, so it no longer reads Codex.")
 
 
 def _usage_unavailable(reason: str) -> Health:
@@ -66,7 +67,7 @@ class CodexProvider:
     The public entry points (read, check_account, maybe_restart, consume and close) run one at a time under one
     asyncio.Lock, since the Redeemer calls the provider outside the service's read lock. Each only takes the lock and
     delegates to a private helper that takes none; the restarts those helpers run inside stay on that unlocked path,
-    because asyncio.Lock is not reentrant.
+    because asyncio.Lock is not reentrant. close() is final: no child starts after it.
     """
 
     def __init__(self, resolve_binary: Callable[[], FoundBinary | None], clock: Clock, codex_home: Path | None,
@@ -91,6 +92,7 @@ class CodexProvider:
         self._account_health: Health | None = None    # the latest check_account() result
         self._exclude_supported = True                # until the app-server rejects excludeResetCreditDetails
         self._lock = asyncio.Lock()                   # the public entry points run one at a time
+        self._closed = False                          # set by close(), after which no child starts
 
     async def read(self, with_credit_details: bool) -> ProviderSnapshot:
         """Read the rate limits, and the reset credits' details when with_credit_details is set.
@@ -116,22 +118,28 @@ class CodexProvider:
             with contextlib.suppress(_Unhealthy):
                 await self._maybe_restart()
 
-    async def consume(self, credit_id: str, idempotency_key: str, timeout: float = 15.0) -> str:
+    async def consume(self, credit_id: str, idempotency_key: str, timeout: float = 15.0, *,
+                      before_send: Callable[[], None] | None = None) -> str:
         """Redeem the reset credit credit_id (account/rateLimitResetCredit/consume) and return the answer's outcome:
         reset, nothingToReset, noCredit or alreadyRedeemed by the schema, or "" when the answer has no outcome.
 
-        No answer within timeout seconds raises TimeoutError, an error answer RpcError, and a failed send (no child can
-        start, or it exits before answering) ConnectionError. It starts a child when none runs, but never restarts a
-        running one, and a timeout doesn't make a restart due, so a retry with the same key reaches the same child.
+        No answer within timeout seconds raises TimeoutError, an error answer RpcError, and a failed send
+        ConnectionError: no child can start, the provider is closed, or the child exits before answering. It starts a
+        child when none runs, but never restarts a running one, and a timeout doesn't make a restart due, so a retry
+        with the same key reaches the same child.
+
+        before_send runs under the lock once a running child is assured, just before the request is written. When it
+        hasn't run, nothing was written; when it raises, nothing is written either.
         """
         async with self._lock:
-            return await self._consume(credit_id, idempotency_key, timeout)
+            return await self._consume(credit_id, idempotency_key, timeout, before_send)
 
     async def close(self) -> None:
         """Stop every child for service shutdown (AppServerClient.close()), one whose start or stop was cancelled too.
 
-        It waits for a call in progress to end, so a call can't start a child behind it; the service cancels its calls
-        first, so a hung one doesn't hold it up.
+        It is final: no child starts after it. read() and check_account() then answer unhealthy at once, maybe_restart()
+        does nothing, and consume() raises ConnectionError before anything is written. It waits for a call in progress
+        to end; the service cancels its calls first, so a hung one doesn't hold it up.
         """
         async with self._lock:
             await self._close()
@@ -212,12 +220,15 @@ class CodexProvider:
             self._restart_reason = health
         return health
 
-    async def _consume(self, credit_id: str, idempotency_key: str, timeout: float) -> str:
+    async def _consume(self, credit_id: str, idempotency_key: str, timeout: float,
+                       before_send: Callable[[], None] | None) -> str:
         method = "account/rateLimitResetCredit/consume"
         try:
             client = await self._running_client()
-        except _Unhealthy as e:
-            raise ConnectionError(f"no Codex app-server could start ({e.health.code})") from None
+        except _Unhealthy as e:   # nothing is written: no child can start, or the provider is closed
+            raise ConnectionError(e.health.message) from None
+        if before_send is not None:
+            before_send()
         self._restart_reason = None
         try:
             result = await client.call(method, {"creditId": credit_id, "idempotencyKey": idempotency_key}, timeout)
@@ -280,7 +291,9 @@ class CodexProvider:
         self._client = await self._start()
 
     async def _start(self) -> AppServerClient:
-        """Start a child and return its client. Raises _Unhealthy when none can start."""
+        """Start a child and return its client. Raises _Unhealthy when none can start, and always after close()."""
+        if self._closed:   # every child start comes through here
+            raise _Unhealthy(_CLOSED)
         # _client is None here, so a child left after dropping those that exited (or never spawned) is an old one
         # that still runs: no new child starts until it has exited.
         self._children = {child: health for child, health in self._children.items() if child.running}
@@ -322,6 +335,7 @@ class CodexProvider:
         raise _Unhealthy(health)
 
     async def _close(self) -> None:
+        self._closed = True
         children, self._children, self._client = list(self._children), {}, None
         await asyncio.gather(*(child.close() for child in children))
 

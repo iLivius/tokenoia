@@ -2,8 +2,9 @@
 
 request() checks the credit and the account against a fresh full read and stores an attempt with a new idempotency
 key. confirm() checks it all again against another fresh read, and only then sends account/rateLimitResetCredit/consume
-with that key. The attempt is saved as confirming before the first send and again with its outcome, so an interruption
-in between leaves it confirming, and resume_pending() settles it at the next start with the same key.
+with that key. The attempt is saved as confirming under the provider's lock just before the first send is written, and
+again with its outcome, so an interruption in between leaves it confirming, and resume_pending() settles it at the next
+start with the same key. An attempt whose consume never went out stays requested, and expires.
 
 Logs carry attempt ids, states, outcomes and error codes only: never a credit's id or title, an idempotency key or
 account data.
@@ -106,6 +107,14 @@ def redeem_eligibility(snapshot: ProviderSnapshot, workspace_managed: bool) -> t
     return False, _UNDER_20
 
 
+class _NotSent(Exception):
+    """The first consume of an attempt wasn't written, so the attempt is still requested. reason tells the user why."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
 @dataclass(frozen=True)
 class RedeemSummary:
     """What the confirmation of a requested attempt shows: the credit, its expiry and the limits a redemption resets."""
@@ -149,10 +158,11 @@ class Redeemer:
     async def confirm(self, attempt_id: str) -> tuple[str, str]:
         """Redeem the credit of a requested attempt, and return (outcome, message).
 
-        Every check of request() runs again first, against a fresh full read. When one fails, it returns
-        ("not-eligible", reason), sends nothing and leaves the attempt to expire. An attempt that has ended returns its
-        stored outcome and sends nothing. An unknown attempt id, or an attempt requested more than ATTEMPT_TTL ago,
-        raises KeyError.
+        Every check of request() runs again first, against a fresh full read. When one fails, or the consume can't go
+        out (no codex app-server can start, or the provider is closed), it returns ("not-eligible", reason), sends
+        nothing and leaves the attempt to expire. An attempt that has ended returns its stored outcome and sends
+        nothing. An unknown attempt id raises KeyError, and so does an attempt requested more than ATTEMPT_TTL ago, or
+        after now (the wall clock went back).
         """
         async with self._lock:
             attempt = self._store.get_redeem_attempt(attempt_id)
@@ -163,21 +173,25 @@ class Redeemer:
                 # next start, and until then it isn't known whether the reset worked.
                 outcome = attempt.outcome or _UNKNOWN
                 return outcome, OUTCOME_MESSAGES[outcome]
-            if self._clock.now() - attempt.created_at > ATTEMPT_TTL:
+            age = self._clock.now() - attempt.created_at
+            if age > ATTEMPT_TTL or age < timedelta(0):
                 raise KeyError(attempt_id)
             credit, reason = self._check(await self._provider.read(with_credit_details=True), attempt.credit_id)
             if credit is None:
                 log.info("Redeem attempt %s: not eligible any more", attempt_id)
                 return "not-eligible", reason
-            attempt = self._saved(attempt, "confirming")
-            log.info("Redeem attempt %s: confirming", attempt_id)
-            outcome = await self._consume(attempt, resumed=False)
+            try:
+                outcome = await self._consume(attempt, resumed=False)
+            except _NotSent as e:
+                log.info("Redeem attempt %s: not sent", attempt_id)
+                return "not-eligible", e.reason
             await self._settle(attempt, outcome)
             return outcome, OUTCOME_MESSAGES[outcome]
 
     async def resume_pending(self) -> None:
         """Settle the attempts an interruption (a crash, a shutdown) left confirming: send consume once more, with each
-        one's key. A known outcome makes the attempt done, alreadyRedeemed counting as reset; anything else, unknown.
+        one's key. reset or alreadyRedeemed makes the attempt done, as reset. Anything else makes it unknown,
+        nothingToReset and noCredit included, since the earlier send may have spent the credit.
         """
         async with self._lock:
             for attempt in self._store.list_redeem_attempts("confirming"):
@@ -205,15 +219,29 @@ class Redeemer:
         """Send consume for attempt, with its stored key, and return the outcome to store: one of the schema's four, or
         unknown.
 
-        For confirm() (resumed False), a timeout gets one retry, and alreadyRedeemed on that retry counts as reset. For
-        resume_pending() (resumed True), it sends once, and alreadyRedeemed counts as reset, since the key may have gone
-        out before. Anything else gives unknown, with no retry: a second timeout, an error answer, a failed send, or an
+        For confirm() (resumed False), the attempt is saved as confirming under the provider's lock, just before the
+        first send is written. When that send can't go out (no child can start, or the provider is closed), it raises
+        _NotSent and the attempt stays requested. A timeout gets one retry. For resume_pending() (resumed True), the
+        attempt is already confirming, and it sends once.
+
+        On a resend (the retry, or any send from resume_pending(), since the key may have gone out before),
+        alreadyRedeemed counts as reset, and nothingToReset or noCredit as unknown: the earlier send may have spent the
+        credit. Anything else gives unknown, with no retry: a second timeout, an error answer, a failed send, or an
         outcome outside the four.
         """
+        confirming = resumed   # whether the attempt is saved as confirming
+
+        def save_confirming() -> None:
+            nonlocal confirming
+            self._saved(attempt, "confirming")
+            confirming = True
+            log.info("Redeem attempt %s: confirming", attempt.attempt_id)
+
         for resend in ((True,) if resumed else (False, True)):
             try:
                 outcome = await self._provider.consume(attempt.credit_id, attempt.idempotency_key,
-                                                       self._consume_timeout)
+                                                       self._consume_timeout,
+                                                       before_send=None if confirming else save_confirming)
             except TimeoutError:
                 log.info("Redeem attempt %s: no answer to consume", attempt.attempt_id)
                 continue
@@ -221,10 +249,16 @@ class Redeemer:
                 log.info("Redeem attempt %s: consume answered error %d", attempt.attempt_id, e.code)
                 return _UNKNOWN
             except ConnectionError as e:
+                if not confirming:   # before_send didn't run: nothing was written
+                    raise _NotSent(str(e)) from None
                 log.info("Redeem attempt %s: consume failed (%s)", attempt.attempt_id, type(e).__name__)
                 return _UNKNOWN
-            if outcome == "alreadyRedeemed" and resend:
+            if resend and outcome == "alreadyRedeemed":
                 return "reset"
+            if resend and outcome in ("nothingToReset", "noCredit"):
+                log.info("Redeem attempt %s: %s on a resend, after a send that may have spent the credit",
+                         attempt.attempt_id, outcome)
+                return _UNKNOWN
             if outcome not in _OUTCOMES:
                 log.info("Redeem attempt %s: consume answered an outcome outside the schema", attempt.attempt_id)
                 return _UNKNOWN
