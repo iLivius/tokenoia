@@ -1,0 +1,11 @@
+[project]
+name = "tokenoia"
+version = "0.1.0"
+description = "Claude Code and Codex usage on the Linux desktop"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.13"
+dependencies = []
+
+[project.scripts]
+tokenoia = "tokenoia.cli:main"
