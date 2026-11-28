@@ -1,0 +1,20 @@
+{"version": 1, "generated_at": "2026-11-28T10:04:00Z", "role": "primary",
+ "providers": {
+  "claude": {"health": {"ok": true, "code": "ok", "message": "", "retry_at": null, "since": null},
+   "plan": "max", "source": "usage_report", "taken_at": "2026-11-28T10:02:00Z", "data_as_of": "2026-11-28T10:02:00Z",
+   "windows": [
+    {"key": "session", "kind": "5h", "label": "5-hour", "used_percent": 34.0, "resets_at": "2026-11-28T13:05:00Z", "duration_minutes": 300, "is_headline": true},
+    {"key": "weekly", "kind": "weekly", "label": "Weekly", "used_percent": 61.0, "resets_at": "2026-12-03T18:00:00Z", "duration_minutes": 10080, "is_headline": true}],
+   "credits_available": null, "credits": null, "extra": {}},
+  "codex": {"health": {"ok": true, "code": "ok", "message": "", "retry_at": null, "since": null},
+   "plan": "plus", "source": "app-server", "taken_at": "2026-11-28T10:04:00Z", "data_as_of": "2026-11-28T10:04:00Z",
+   "windows": [
+    {"key": "codex:300", "kind": "5h", "label": "5-hour", "used_percent": 22.0, "resets_at": "2026-12-03T12:00:00Z", "duration_minutes": 300, "is_headline": true},
+    {"key": "codex:10080", "kind": "weekly", "label": "Weekly", "used_percent": 47.0, "resets_at": "2026-12-07T19:00:00Z", "duration_minutes": 10080, "is_headline": true}],
+   "credits_available": 2,
+   "credits": [
+    {"id": "cr-1", "title": "Reset", "description": null, "granted_at": "2026-11-27T10:00:00Z", "expires_at": "2026-12-02T20:30:00Z", "status": "available", "reset_type": "rate_limit"},
+    {"id": "cr-2", "title": null, "description": "Granted for an outage", "granted_at": "2026-11-28T09:00:00Z", "expires_at": "2026-12-20T20:30:00Z", "status": "available", "reset_type": "rate_limit"}],
+   "extra": {}}},
+ "offers": [{"id": "a1b2c3d4", "provider": "claude", "title": "Free full reset", "expires_at": "2026-12-10T22:00:00Z", "link": null, "used": false}],
+ "warnings": []}
