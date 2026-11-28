@@ -25,13 +25,13 @@
 
 ## S1: Claude usage through `/usage`
 
-- [ ] Write `spike/drive_claude.py`. It should:
+- [x] Write `spike/drive_claude.py`. It should:
   1. Spawn `claude -p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --safe-mode` with the probe folder as its working directory.
   2. Write `{"type":"control_request","request_id":"init-1","request":{"subtype":"initialize","hooks":null}}`.
   3. Wait for the matching `control_response`.
   4. Send `{"type":"user","message":{"role":"user","content":"/usage"}}`.
   5. Print every output line with a timestamp until a `result` line arrives, then close stdin.
-- [ ] Run it once and save the raw output to `spike/out/claude_usage_cmd.jsonl`.
+- [x] Run it once and save the raw output to `spike/out/claude_usage_cmd.jsonl`.
 - [ ] Record:
   - Did `--safe-mode` work together with `-p`? If it errors, rerun 10 min later with the isolation flags from spec 7.3 and record that.
   - Isolation, for each flag set you run: save the sanitized `system`/`init` line as `tests/fixtures/claude/system_init_<flags>.jsonl` (`safe_mode` or `isolation_fallback`). Record its `mcp_servers`, `plugins` and `skills`/`slash_commands`, any hook message, and when it arrived: after initialize, or only after `/usage`. If no init line arrives, record that. Isolation holds only if `mcp_servers` and `plugins` are empty and no hook message appears; otherwise that flag set fails (spec 7.3).
@@ -41,8 +41,8 @@
 
 ## S2: Claude usage through `get_usage`
 
-- [ ] Add a mode to the driver that sends `{"type":"control_request","request_id":"usage-1","request":{"subtype":"get_usage","skip_behaviors":true}}` after initialize, then the same request with `"request_id":"usage-2"` at least 10 min later from the same helper, as the long-lived helper would.
-- [ ] Run it once and save `spike/out/claude_get_usage.jsonl`. Between the two requests, use Claude Code in another session until claude.ai's usage page shows a higher figure than usage-1 did.
+- [x] Add a mode to the driver that sends `{"type":"control_request","request_id":"usage-1","request":{"subtype":"get_usage","skip_behaviors":true}}` after initialize, then the same request with `"request_id":"usage-2"` at least 10 min later from the same helper, as the long-lived helper would.
+- [x] Run it once and save `spike/out/claude_get_usage.jsonl`. Between the two requests, use Claude Code in another session until claude.ai's usage page shows a higher figure than usage-1 did.
 - [ ] Record:
   - the response envelope and the field names under `rate_limits`: `five_hour`, `seven_day`, `model_scoped`, `extra_usage` (with its currency field), `subscription_type`, `rate_limits_available`;
   - any fetched-at, age or cache field, here or in S1's `usage_report`;
@@ -50,7 +50,7 @@
 
 ## S3: Cost of a long-lived helper
 
-- [ ] Start the helper, send initialize and read usage once: with `/usage` if S1 produced a `usage_report` without a model turn, otherwise with `get_usage`. Leave it idle for 10 minutes while you use Claude Code in another session, as in S2. Then read usage once more from the same helper.
+- [x] Start the helper, send initialize and read usage once: with `/usage` if S1 produced a `usage_report` without a model turn, otherwise with `get_usage`. Leave it idle for 10 minutes while you use Claude Code in another session, as in S2. Then read usage once more from the same helper.
 - [ ] Record:
   - RSS and CPU time of the helper and its children (`ps -o pid=,rss=,time= -p <pid> --ppid <pid>`, RSS summed): at start, right after the first read, and after the 10 idle minutes, before the second read. Idle CPU is the CPU time added over those 10 minutes; 1 % is 6 s.
   - the time from spawn to the initialize response;
@@ -109,13 +109,13 @@
 
 | Check | Result | Phase 1 consequence |
 |---|---|---|
-| `--safe-mode` together with `-p` | | Task 11 flags |
-| Isolation confirmed (init line: no MCP servers, plugins or hook messages) | | Task 11 isolation check |
-| `/usage` → `usage_report`, and its envelope | | Tasks 10–11 |
-| Any model turn on `/usage`? | | Task 11 order of methods, `usage_command` default |
-| `get_usage` envelope and field names | | Task 10 |
-| Freshness of `usage_report` / `get_usage`: fresh, a fetched-at field, or "can be cached" | | Task 10 `data_as_of` |
-| Helper RSS and CPU time at start / after the read / after 10 min | | Task 5 `claude_helper_mode` default |
+| `--safe-mode` together with `-p` | Works on 2.1.332, signed in or not: initialize succeeds, exit 0 when stdin closes, empty stderr | Task 11 flags: ship `--safe-mode`; keep the fallback for builds that reject it |
+| Isolation confirmed (init line: no MCP servers, plugins or hook messages) | By what loaded, yes: `mcp_servers` empty, no hook lines, no plugin-namespaced skills, commands or agents. But `plugins` always lists 17–18 entries that don't load, and the init line arrives only with the first user message | Task 11 isolation check (ruling 2026-11-28): judge what loaded, from the initialize reply's commands and agents; the `plugins` list alone doesn't fail it |
+| `/usage` → `usage_report`, and its envelope | Yes, signed in: a `usage_report` key on the synthetic assistant line, `usage_report.rate_limits.limits[]` (kind, group, percent, resets_at, scope, severity, is_active) and `extra_usage` with `currency`; about 1 s per read. Not signed in, /usage prints only session-cost text | Tasks 10–11: take the report from the assistant line whose `local_command_run.command` is "usage" |
+| Any model turn on `/usage`? | No: the assistant line's model is `<synthetic>` with zero tokens; `num_turns` 0 | Task 11: get_usage first, /usage as the fallback (`usage_command` false; ruling 2026-11-28); a model turn means a real model name or non-zero tokens |
+| `get_usage` envelope and field names | `response.response{session, subscription_type, rate_limits_available, rate_limits, behaviors}`; under `rate_limits`: `five_hour`, `seven_day{utilization, resets_at, …}`, `seven_day_opus`, `seven_day_sonnet`, `model_scoped[{display_name, utilization, resets_at}]`, `extra_usage{…, currency, decimal_places}`, `limits[]`, `spend`, `seven_day_breakdown{as_of, …}` and ~30 null codename fields. This Ultra account (subscription_type "max") has no 5-hour window | Task 10: the pinned paths hold; plan from `subscription_type` |
+| Freshness of `usage_report` / `get_usage`: fresh, a fetched-at field, or "can be cached" | Both fetch from the server on every read (resets_at recomputed, sub-second jitter); get_usage carries `rate_limits.seven_day_breakdown.as_of`, equal to the request time | Task 10 `data_as_of`: get_usage → `as_of` (else taken_at); usage_report → taken_at |
+| Helper RSS and CPU time at start / after the read / after 10 min | 203 / 229 / 192 MiB (237 MiB after a /usage read), one process; idle CPU 0.54 %; spawn to initialize 0.8–1.5 s | Task 5 default stays `long-lived`: between 150 and 250 MB, and the user chose it (2026-11-28) |
 | Codex handshake, and the exclude flag | Works without `"jsonrpc"`. `excludeResetCreditDetails` is accepted and honoured: `credits` is null on the excluded read and listed on the full one. Extension 26.51021.22027, `codex-cli 0.164.0-alpha.11.1`; calls take 0.46–1.55 s | Task 8: keep the pinned protocol and send the flag on routine reads. Accept notifications that arrive before `initialized` (`remoteControl/status/changed`), ignore the top-level `emittedAtMs`, and tolerate `workspaceRouting` in `account/read` |
 | `availableCount` in excluded reads (request id 2) | Present (4); `credits` is present as null, not missing | Task 7: an excluded read parses to credits None with credits_available kept. Task 17 keeps routine reads excluded; a change in credits_available triggers the full read |
 | Codex reset credits listed | 4 on a Plus plan, all available, each expiring 30 days after its grant (integer epoch seconds); the list is not capped | Tasks 7, 9: the field names match the pinned mapping, and sync_credits gets complete=True. Fixtures: `ratelimits_plus_recorded.json`, `account_read_plus_recorded.json`. An idle 5 h window reports `resetsAt` = now + 300 min on every read, and an anchored `resetsAt` jitters by ±1 s (Task 13) |
