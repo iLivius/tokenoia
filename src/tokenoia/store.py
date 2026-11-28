@@ -9,10 +9,13 @@ Times are stored as to_iso text (UTC, whole seconds), which sorts in time order.
 """
 import sqlite3
 import time
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
-from tokenoia.model import Offer, Provider
+from tokenoia.model import Credit, Offer, Provider
 from tokenoia.timeutil import parse_iso, to_iso
 
 _BUSY_TIMEOUT_MS = 5000   # how long a statement waits for another connection's lock
@@ -34,9 +37,37 @@ MIGRATIONS = [
         deleted INTEGER NOT NULL DEFAULT 0
     );
     """,
+    # 2: Codex reset credits, the notification log and snoozes. A credit's last_seen_at is the last sync whose list
+    # held it. notify_log.shared is 0 for keys recorded while muted, which stay on this machine. Clearing a snooze
+    # leaves a tombstone (deleted = 1, updated_at = the time of the clear), so the shared folder can pass the clear
+    # on. A live snooze has no updated_at: snooze() is given no time.
+    """
+    CREATE TABLE credits (
+        id TEXT PRIMARY KEY,
+        title TEXT,
+        description TEXT,
+        granted_at TEXT NOT NULL,
+        expires_at TEXT,
+        status TEXT NOT NULL,
+        reset_type TEXT NOT NULL,
+        last_seen_at TEXT NOT NULL
+    );
+    CREATE TABLE notify_log (
+        key TEXT PRIMARY KEY,
+        at TEXT NOT NULL,
+        shared INTEGER NOT NULL
+    );
+    CREATE TABLE snoozes (
+        key TEXT PRIMARY KEY,
+        until TEXT NOT NULL,
+        updated_at TEXT,
+        deleted INTEGER NOT NULL DEFAULT 0
+    );
+    """,
 ]
 
 _OFFER_COLUMNS = "id, provider, title, expires_at, link, used, updated_at, machine_id, source"
+_CREDIT_COLUMNS = "id, title, description, granted_at, expires_at, status, reset_type"
 
 
 class Store:
@@ -88,6 +119,75 @@ class Store:
             (to_iso(at), machine_id, id))
         return cursor.rowcount == 1
 
+    def sync_credits(self, credits: Sequence[Credit] | None, seen_at: datetime,
+                     complete: bool = True) -> tuple[list[Credit], list[Credit]]:
+        """Store the credits of a detail list read at seen_at, and return (new, gone).
+
+        new holds the listed credits never stored before; a listed credit stored before takes the list's fields. A
+        stored available credit missing from the list gets status "gone" and comes back in gone, unless complete is
+        False: a list capped below the available count proves nothing about the credits it leaves out. None in place
+        of a list means the details are unknown, and changes nothing.
+        """
+        if credits is None:
+            return [], []
+        listed = {c.id for c in credits}
+        rows = [(c.id, c.title, c.description, to_iso(c.granted_at),
+                 to_iso(c.expires_at) if c.expires_at is not None else None, c.status, c.reset_type, to_iso(seen_at))
+                for c in credits]
+        with self._transaction():
+            stored = self.list_credits(None)
+            known = {c.id for c in stored}
+            new = [c for c in credits if c.id not in known]
+            gone = [replace(c, status="gone") for c in stored
+                    if complete and c.status == "available" and c.id not in listed]
+            self._db.executemany(
+                f"INSERT OR REPLACE INTO credits ({_CREDIT_COLUMNS}, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                rows)
+            self._db.executemany("UPDATE credits SET status = 'gone' WHERE id = ?", [(c.id,) for c in gone])
+        return new, gone
+
+    def credits_count(self) -> int:
+        """Return how many credits were ever stored, gone ones included."""
+        return self._db.execute("SELECT COUNT(*) FROM credits").fetchone()[0]
+
+    def list_credits(self, status: str | None = "available") -> list[Credit]:
+        """Return the credits with that status, or all of them for None: soonest expiry first, no expiry last."""
+        rows = self._db.execute(
+            f"SELECT {_CREDIT_COLUMNS} FROM credits WHERE ? IS NULL OR status = ? ORDER BY expires_at NULLS LAST, id",
+            (status, status))
+        return [_credit(row) for row in rows]
+
+    def is_sent(self, key: str) -> bool:
+        """Return whether the notification with this key was recorded, as sent or as muted."""
+        return self._db.execute("SELECT 1 FROM notify_log WHERE key = ?", (key,)).fetchone() is not None
+
+    def record_sent(self, keys: Iterable[str], at: datetime, shared: bool = True) -> None:
+        """Record that the notifications with these keys went out, or were muted, at the given time.
+
+        A key recorded before keeps its first record. Keys recorded while muted take shared=False: they stay on this
+        machine, since only shared keys go to the shared folder.
+        """
+        rows = [(key, to_iso(at), shared) for key in keys]
+        with self._transaction():
+            self._db.executemany(
+                "INSERT INTO notify_log (key, at, shared) VALUES (?, ?, ?) ON CONFLICT (key) DO NOTHING", rows)
+
+    def snooze(self, key: str, until: datetime) -> None:
+        """Snooze the notification with this key until the given time, reviving a cleared snooze."""
+        self._db.execute("INSERT OR REPLACE INTO snoozes (key, until, updated_at, deleted) VALUES (?, ?, NULL, 0)",
+                         (key, to_iso(until)))
+
+    def due_snoozes(self, now: datetime) -> list[str]:
+        """Return the keys whose snoozes ran out by now and weren't cleared, earliest first."""
+        rows = self._db.execute("SELECT key FROM snoozes WHERE deleted = 0 AND until <= ? ORDER BY until, key",
+                                (to_iso(now),))
+        return [key for (key,) in rows]
+
+    def clear_snooze(self, key: str, at: datetime) -> None:
+        """Clear the snooze, leaving a tombstone dated at. Clearing it again changes nothing."""
+        self._db.execute("UPDATE snoozes SET deleted = 1, updated_at = ? WHERE key = ? AND deleted = 0",
+                         (to_iso(at), key))
+
     def _use_wal(self) -> None:
         # To switch a new database, still in rollback-journal mode, to WAL, SQLite reads its header and then takes
         # the write lock to rewrite it. It never waits to turn a read lock into a write lock (that could deadlock),
@@ -111,22 +211,39 @@ class Store:
             return
         # When the CLI and the service open a new database together, both get here. BEGIN IMMEDIATE lets one
         # migrate while the other waits; the version read again under the lock then shows the waiter the work done.
-        self._db.execute("BEGIN IMMEDIATE")
-        try:
+        with self._transaction():
             for version in range(self._user_version(), len(MIGRATIONS)):
                 self._db.executescript(MIGRATIONS[version])
                 self._db.execute(f"PRAGMA user_version = {version + 1}")
+
+    def _user_version(self) -> int:
+        return self._db.execute("PRAGMA user_version").fetchone()[0]
+
+    @contextmanager
+    def _transaction(self) -> Iterator[None]:
+        """Run the block as one BEGIN IMMEDIATE transaction, rolled back if the block raises.
+
+        BEGIN IMMEDIATE takes the write lock up front, waiting for another writer to finish. A transaction that read
+        first would have to upgrade its lock to write, and SQLite fails that at once with "database is locked" when
+        another connection got the lock or wrote meanwhile.
+        """
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            yield
             self._db.execute("COMMIT")
         except BaseException:
             if self._db.in_transaction:   # SQLite rolls back by itself after some errors
                 self._db.execute("ROLLBACK")
             raise
 
-    def _user_version(self) -> int:
-        return self._db.execute("PRAGMA user_version").fetchone()[0]
-
 
 def _offer(row: tuple) -> Offer:
     offer_id, provider, title, expires_at, link, used, updated_at, machine_id, source = row
     return Offer(offer_id, Provider(provider), title, parse_iso(expires_at), link, bool(used), parse_iso(updated_at),
                  machine_id, source)
+
+
+def _credit(row: tuple) -> Credit:
+    credit_id, title, description, granted_at, expires_at, status, reset_type = row
+    return Credit(credit_id, title, description, parse_iso(granted_at),
+                  parse_iso(expires_at) if expires_at is not None else None, status, reset_type)
