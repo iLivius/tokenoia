@@ -63,8 +63,10 @@ class CodexProvider:
     of the latest successful read(), and last_full_read when the latest successful read sent without
     excludeResetCreditDetails happened. on_notification goes to every child started from then on.
 
-    Each public method only delegates to a private helper that takes no lock, so one provider lock can go around the
-    public entry points while the restarts they run inside stay on the unlocked path.
+    The public entry points (read, check_account, maybe_restart, consume and close) run one at a time under one
+    asyncio.Lock, since the Redeemer calls the provider outside the service's read lock. Each only takes the lock and
+    delegates to a private helper that takes none; the restarts those helpers run inside stay on that unlocked path,
+    because asyncio.Lock is not reentrant.
     """
 
     def __init__(self, resolve_binary: Callable[[], FoundBinary | None], clock: Clock, codex_home: Path | None,
@@ -88,13 +90,15 @@ class CodexProvider:
         self._children: dict[AppServerClient, Health] = {}
         self._account_health: Health | None = None    # the latest check_account() result
         self._exclude_supported = True                # until the app-server rejects excludeResetCreditDetails
+        self._lock = asyncio.Lock()                   # the public entry points run one at a time
 
     async def read(self, with_credit_details: bool) -> ProviderSnapshot:
         """Read the rate limits, and the reset credits' details when with_credit_details is set.
 
         While the latest check_account() returned sign-in-codex, it returns that health at once: no restart, no read.
         """
-        return await self._read(with_credit_details)
+        async with self._lock:
+            return await self._read(with_credit_details)
 
     async def check_account(self) -> Health:
         """Read the account (account/read) and return its health; sets last_account.
@@ -102,21 +106,35 @@ class CodexProvider:
         After a sign-in-codex result the next check always runs on a fresh child, because a running app-server keeps a
         stale login.
         """
-        return await self._check_account()
+        async with self._lock:
+            return await self._check_account()
 
     async def maybe_restart(self) -> None:
         """Restart the child when it is older than 60 minutes, or the last call on it ended in a sign-in-codex health,
         a timeout or a child exit. A failed start shows in the next read or check."""
-        with contextlib.suppress(_Unhealthy):
-            await self._maybe_restart()
+        async with self._lock:
+            with contextlib.suppress(_Unhealthy):
+                await self._maybe_restart()
+
+    async def consume(self, credit_id: str, idempotency_key: str, timeout: float = 15.0) -> str:
+        """Redeem the reset credit credit_id (account/rateLimitResetCredit/consume) and return the answer's outcome:
+        reset, nothingToReset, noCredit or alreadyRedeemed by the schema, or "" when the answer has no outcome.
+
+        No answer within timeout seconds raises TimeoutError, an error answer RpcError, and a failed send (no child can
+        start, or it exits before answering) ConnectionError. It starts a child when none runs, but never restarts a
+        running one, and a timeout doesn't make a restart due, so a retry with the same key reaches the same child.
+        """
+        async with self._lock:
+            return await self._consume(credit_id, idempotency_key, timeout)
 
     async def close(self) -> None:
         """Stop every child for service shutdown (AppServerClient.close()), one whose start or stop was cancelled too.
 
-        Run it once the provider's other calls have finished or been cancelled, as the service does by stopping its
-        loops first: a call still running could start a child after it.
+        It waits for a call in progress to end, so a call can't start a child behind it; the service cancels its calls
+        first, so a hung one doesn't hold it up.
         """
-        await self._close()
+        async with self._lock:
+            await self._close()
 
     async def _read(self, with_credit_details: bool) -> ProviderSnapshot:
         if self._signed_out():
@@ -193,6 +211,29 @@ class CodexProvider:
         if health.code == "sign-in-codex":
             self._restart_reason = health
         return health
+
+    async def _consume(self, credit_id: str, idempotency_key: str, timeout: float) -> str:
+        method = "account/rateLimitResetCredit/consume"
+        try:
+            client = await self._running_client()
+        except _Unhealthy as e:
+            raise ConnectionError(f"no Codex app-server could start ({e.health.code})") from None
+        self._restart_reason = None
+        try:
+            result = await client.call(method, {"creditId": credit_id, "idempotencyKey": idempotency_key}, timeout)
+        except TimeoutError:
+            # Unlike other calls, no restart is due: the Redeemer's retry, with the same key, goes to this same child.
+            log.debug("Codex %s timed out", method)
+            raise
+        except ConnectionError as e:
+            log.debug("Codex %s failed: %s", method, type(e).__name__)
+            self._restart_reason = _NO_ANSWER
+            raise
+        except RpcError as e:
+            self._rpc_failed(method, e)
+            raise
+        outcome = result.get("outcome") if isinstance(result, dict) else None
+        return outcome if isinstance(outcome, str) else ""
 
     async def _call(self, method: str, params: dict | None = None) -> dict:
         """Call method on the running child, starting one when none runs.

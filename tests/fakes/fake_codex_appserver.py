@@ -21,6 +21,17 @@ Scenarios:
 - slow: like ok, with every answer written 0.2 s late from a timer thread while the main loop keeps reading;
 - exit-on-request: answers initialize, then exits 1 at the next request without answering it;
 - stubborn: like ok, but ignores EOF; on SIGTERM it logs SIGTERM and exits 0.
+
+The consume scenarios answer every method but account/rateLimitResetCredit/consume like ok. A consume gets:
+- consume-reset, consume-nothing, consume-already: the outcome reset, nothingToReset or alreadyRedeemed;
+- consume-silent: no answer, ever;
+- consume-odd: the outcome partial, which the schema doesn't have;
+- slow-first-consume: for the first, reset from a 1 s timer thread while the main loop keeps reading; for any later
+  one, alreadyRedeemed at once;
+- consume-exit: no answer; the fake exits 1 instead;
+- late-first-consume: for the first, nothingToReset 1.1 s late; for any later one, alreadyRedeemed 0.6 s late; both
+  from timer threads, so that a client which retries after a 0.8 s timeout gets the first answer while it waits for
+  the retry's.
 """
 import atexit
 import json
@@ -43,6 +54,13 @@ REJECTIONS = {
     "reject-exclude-long": ("Invalid request: failed to deserialize params for method account/rateLimits/read: "
                             "unknown field `excludeResetCreditDetails`, expected no fields"),
 }
+CONSUME = "account/rateLimitResetCredit/consume"
+CONSUME_OUTCOMES = {"consume-reset": "reset", "consume-nothing": "nothingToReset", "consume-already": "alreadyRedeemed",
+                    "consume-odd": "partial"}
+# (delay in seconds, outcome) for the first consume and for any later one; delay 0 answers at once.
+CONSUME_TIMING = {"slow-first-consume": ((1.0, "reset"), (0, "alreadyRedeemed")),
+                  "late-first-consume": ((1.1, "nothingToReset"), (0.6, "alreadyRedeemed"))}
+CONSUME_SCENARIOS = {*CONSUME_OUTCOMES, *CONSUME_TIMING, "consume-silent", "consume-exit"}
 
 _lock = threading.Lock()   # the main loop and the timer threads share stdout and the log
 
@@ -66,10 +84,13 @@ def notify(method, params):
     send({"method": method, "params": params, "emittedAtMs": int(time.time() * 1000)})
 
 
-def answer(request):
-    """Write the answer to request (a line with an id and a method) as the scenario says, then log SENT."""
+def answer(request, outcome=None):
+    """Write the answer to request (a line with an id and a method) as the scenario says, or a consume result with
+    outcome when one is given, then log SENT."""
     id_, method, params = request["id"], request["method"], request.get("params") or {}
-    if method == "initialize":
+    if outcome is not None:
+        send({"id": id_, "result": {"outcome": outcome}})
+    elif method == "initialize":
         notify("remoteControl/status/changed", {"status": "disabled"})
         send({"id": id_, "result": INITIALIZE})
     elif SCENARIO == "no-method" or method not in ("account/read", "account/rateLimits/read"):
@@ -105,6 +126,7 @@ def main():
     if SCENARIO == "stubborn":
         signal.signal(signal.SIGTERM, on_sigterm)
     waiting = None   # server-request: the account/read whose answer waits for the reply to the fake's own request
+    consumes = 0     # the consumes received so far
     for raw in sys.stdin.buffer:
         line = raw.decode("utf-8").rstrip("\n")
         log(line)
@@ -118,7 +140,20 @@ def main():
             continue
         log(f"RECV {message['id']} {time.monotonic()}")
         later = message["method"] != "initialize"
-        if SCENARIO == "garbage-then-silent" and later:
+        if message["method"] == CONSUME and SCENARIO in CONSUME_SCENARIOS:
+            consumes += 1
+            if SCENARIO in CONSUME_OUTCOMES:
+                answer(message, CONSUME_OUTCOMES[SCENARIO])
+            elif SCENARIO == "consume-exit":
+                sys.exit(1)
+            elif SCENARIO in CONSUME_TIMING:
+                delay, outcome = CONSUME_TIMING[SCENARIO][0 if consumes == 1 else 1]
+                if delay:
+                    threading.Timer(delay, answer, [message, outcome]).start()
+                else:
+                    answer(message, outcome)
+            # consume-silent: never answered
+        elif SCENARIO == "garbage-then-silent" and later:
             write("this line is not JSON")
         elif SCENARIO == "exit-on-request" and later:
             sys.exit(1)

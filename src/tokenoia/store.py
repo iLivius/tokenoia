@@ -15,7 +15,7 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
-from tokenoia.model import Credit, Offer, Provider
+from tokenoia.model import Credit, Offer, Provider, RedeemAttempt
 from tokenoia.timeutil import parse_iso, to_iso
 
 _BUSY_TIMEOUT_MS = 5000   # how long a statement waits for another connection's lock
@@ -64,10 +64,24 @@ MIGRATIONS = [
         deleted INTEGER NOT NULL DEFAULT 0
     );
     """,
+    # 3: Codex redeem attempts, which stay on this machine. state goes requested → confirming → done | unknown, and
+    # outcome is set with done or unknown. idempotency_key goes with every consume sent for the attempt.
+    """
+    CREATE TABLE redeem_attempts (
+        attempt_id TEXT PRIMARY KEY,
+        credit_id TEXT NOT NULL,
+        idempotency_key TEXT NOT NULL,
+        state TEXT NOT NULL,
+        outcome TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    """,
 ]
 
 _OFFER_COLUMNS = "id, provider, title, expires_at, link, used, updated_at, machine_id, source"
 _CREDIT_COLUMNS = "id, title, description, granted_at, expires_at, status, reset_type"
+_ATTEMPT_COLUMNS = "attempt_id, credit_id, idempotency_key, state, outcome, created_at, updated_at"
 
 
 class Store:
@@ -188,6 +202,29 @@ class Store:
         self._db.execute("UPDATE snoozes SET deleted = 1, updated_at = ? WHERE key = ? AND deleted = 0",
                          (to_iso(at), key))
 
+    def save_redeem_attempt(self, a: RedeemAttempt) -> None:
+        """Store a new attempt, or the state, outcome and updated_at of a stored one.
+
+        A stored attempt keeps its credit, idempotency key and created_at, so no save can give it a second key.
+        """
+        self._db.execute(
+            f"INSERT INTO redeem_attempts ({_ATTEMPT_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (attempt_id) "
+            "DO UPDATE SET state = excluded.state, outcome = excluded.outcome, updated_at = excluded.updated_at",
+            (a.attempt_id, a.credit_id, a.idempotency_key, a.state, a.outcome, to_iso(a.created_at),
+             to_iso(a.updated_at)))
+
+    def get_redeem_attempt(self, attempt_id: str) -> RedeemAttempt | None:
+        """Return the attempt, or None when there is no such attempt."""
+        row = self._db.execute(f"SELECT {_ATTEMPT_COLUMNS} FROM redeem_attempts WHERE attempt_id = ?",
+                               (attempt_id,)).fetchone()
+        return _attempt(row) if row else None
+
+    def list_redeem_attempts(self, state: str) -> list[RedeemAttempt]:
+        """Return the attempts in that state, oldest first."""
+        rows = self._db.execute(
+            f"SELECT {_ATTEMPT_COLUMNS} FROM redeem_attempts WHERE state = ? ORDER BY created_at, attempt_id", (state,))
+        return [_attempt(row) for row in rows]
+
     def _use_wal(self) -> None:
         # To switch a new database, still in rollback-journal mode, to WAL, SQLite reads its header and then takes
         # the write lock to rewrite it. It never waits to turn a read lock into a write lock (that could deadlock),
@@ -247,3 +284,9 @@ def _credit(row: tuple) -> Credit:
     credit_id, title, description, granted_at, expires_at, status, reset_type = row
     return Credit(credit_id, title, description, parse_iso(granted_at),
                   parse_iso(expires_at) if expires_at is not None else None, status, reset_type)
+
+
+def _attempt(row: tuple) -> RedeemAttempt:
+    attempt_id, credit_id, idempotency_key, state, outcome, created_at, updated_at = row
+    return RedeemAttempt(attempt_id, credit_id, idempotency_key, state, outcome, parse_iso(created_at),
+                         parse_iso(updated_at))
