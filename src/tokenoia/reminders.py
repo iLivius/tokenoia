@@ -11,7 +11,9 @@ from tokenoia.timeutil import format_countdown, format_local, format_utc
 # How long before an expiry each reminder falls due, with the label that goes into its key.
 REMINDER_OFFSETS = ((timedelta(hours=72), "72h"), (timedelta(hours=24), "24h"), (timedelta(hours=1), "1h"))
 
-_ACTIONS = (("snooze-1h", "Snooze 1 h"),)
+# The buttons of the 72 h and 24 h reminders. The 1 h reminder has none: a 1 h snooze of it would end at or after the
+# expiry, so the button would silently cancel the last warning.
+_SNOOZE = (("snooze-1h", "Snooze 1 h"),)
 
 
 @dataclass(frozen=True)
@@ -46,8 +48,8 @@ def due_reminders(credits: Iterable[Credit], offers: Iterable[Offer], now: datet
             continue
         when = f"{format_local(expires_at, tz)} ({format_utc(expires_at)})"
         title, body = compose(format_countdown(expires_at - now), when)
-        urgency = Urgency.CRITICAL if passed[0] == "1h" else Urgency.NORMAL
-        reminders.append(Reminder(Notification(keys[0], title, body, urgency, _ACTIONS), keys))
+        urgency, actions = (Urgency.CRITICAL, ()) if passed[0] == "1h" else (Urgency.NORMAL, _SNOOZE)
+        reminders.append(Reminder(Notification(keys[0], title, body, urgency, actions), keys))
     return reminders
 
 
