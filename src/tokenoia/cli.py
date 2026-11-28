@@ -1,6 +1,7 @@
 """The tokenoia command.
 
-Exit codes: 0 for success, 1 for an unknown offer id, 2 for invalid input (argparse's usage errors included).
+Exit codes: 0 for success; 1 for an unknown offer id, or when the service is already running; 2 for invalid input
+(argparse's usage errors and an invalid config file included).
 """
 import argparse
 import os
@@ -64,6 +65,9 @@ def _parser() -> argparse.ArgumentParser:
     remove = actions.add_parser("remove", help="remove an offer")
     remove.add_argument("id", metavar="ID")
     remove.set_defaults(handler=_offers_remove)
+
+    service = commands.add_parser("service", help="run the service (the systemd user unit starts it)")
+    service.set_defaults(handler=_service)
     return parser
 
 
@@ -113,6 +117,12 @@ def _offers_remove(args: argparse.Namespace, ctx: _Context) -> int:
         return 1
     print(f"Removed offer {args.id}", file=ctx.out)
     return 0
+
+
+def _service(args: argparse.Namespace, ctx: _Context) -> int:
+    from tokenoia.service import run_service   # imported here, as loading GLib doubles the start time of other commands
+
+    return run_service(ctx.env)
 
 
 def _future_time(text: str, now: datetime) -> datetime | None:

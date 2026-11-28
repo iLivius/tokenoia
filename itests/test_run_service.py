@@ -1,0 +1,100 @@
+"""tokenoia service as a child process, on the private bus of make test-integration.
+
+The child must never call Notify. That bus reads the host's service files, so a Notify while nobody owns
+org.freedesktop.Notifications would start the host's notification daemon (plasma_waitforname on Kubuntu), which
+outlives the bus. So the child's config mutes notifications. Its folders point into a temporary folder, its PATH is
+an empty folder there, and both provider binaries are /bin/false, so it never finds or starts a real claude or codex.
+"""
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+# Imported at module level, during test discovery: PyGObject 3.56 raises DeprecationWarnings of its own while it
+# loads GLib, and unittest prints the warnings raised while tests run.
+from gi.repository import Gio, GLib
+
+import tokenoia
+
+NAME = "io.github.tokenoia"
+BUS = "org.freedesktop.DBus"
+BUS_PATH = "/org/freedesktop/DBus"
+DO_NOT_QUEUE = 4    # a RequestName flag
+PRIMARY_OWNER = 1   # a RequestName reply
+CONFIG = """mute_notifications = true
+[claude]
+binary = "/bin/false"
+[codex]
+binary = "/bin/false"
+"""
+
+
+def connect():
+    """Return a new connection to the session bus, so that closing it ends only what the test did on it."""
+    return Gio.DBusConnection.new_for_address_sync(
+        os.environ["DBUS_SESSION_BUS_ADDRESS"],
+        Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+
+
+def call_bus(connection, method, args, reply_type):
+    """Call method of the bus itself and return the single value of its reply."""
+    reply = connection.call_sync(BUS, BUS_PATH, BUS, method, args, GLib.VariantType(reply_type),
+                                 Gio.DBusCallFlags.NONE, 2000, None)
+    return reply.unpack()[0]
+
+
+class RunServiceTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        empty, runtime = self.dir / "bin", self.dir / "runtime"
+        config = self.dir / "config" / "tokenoia" / "config.toml"
+        empty.mkdir()
+        runtime.mkdir(mode=0o700)
+        config.parent.mkdir(parents=True)
+        config.write_text(CONFIG)
+        self.state = self.dir / "state"
+        self.env = {**os.environ, "HOME": str(self.dir), "XDG_CONFIG_HOME": str(self.dir / "config"),
+                    "XDG_STATE_HOME": str(self.state), "XDG_RUNTIME_DIR": str(runtime), "PATH": str(empty),
+                    "PYTHONPATH": str(Path(tokenoia.__file__).resolve().parents[1])}
+        self.bus = connect()
+        self.addCleanup(self.bus.close_sync, None)
+
+    def start(self):
+        """Start tokenoia service as a child process. Cleanup kills it if it still runs, and then waits for it."""
+        child = self.enterContext(subprocess.Popen(
+            [sys.executable, "-m", "tokenoia", "service"], env=self.env, text=True,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE))
+        self.addCleanup(child.kill)   # runs before Popen.__exit__ waits; a no-op once the child has exited
+        return child
+
+    def wait_for_owner(self, child, timeout):
+        """Poll NameHasOwner until the service's name has an owner. Fail if the child exits or timeout seconds pass."""
+        deadline = time.monotonic() + timeout
+        while not call_bus(self.bus, "NameHasOwner", GLib.Variant("(s)", (NAME,)), "(b)"):
+            if child.poll() is not None or time.monotonic() > deadline:
+                child.kill()
+                self.fail(f"the service never owned {NAME}; its stderr: {child.communicate()[1]!r}")
+            time.sleep(0.02)
+
+    def test_second_instance_exits(self):
+        owner = connect()
+        self.addCleanup(owner.close_sync, None)
+        self.assertEqual(call_bus(owner, "RequestName", GLib.Variant("(su)", (NAME, DO_NOT_QUEUE)), "(u)"),
+                         PRIMARY_OWNER)
+        child = self.start()
+        out, err = child.communicate(timeout=10)
+        self.assertEqual((child.returncode, out, err), (1, "", "Tokenoia is already running.\n"))
+        self.assertFalse(self.state.exists())   # it stopped before it opened the store
+
+    def test_sigterm_exits_cleanly(self):
+        child = self.start()
+        self.wait_for_owner(child, 5)
+        child.send_signal(signal.SIGTERM)
+        out, err = child.communicate(timeout=5)
+        self.assertEqual(child.returncode, 0, err)
+        # Nothing but the service's own log lines: no warning, traceback or GLib message.
+        self.assertEqual([line for line in err.splitlines() if not line.startswith("INFO tokenoia.")], [])

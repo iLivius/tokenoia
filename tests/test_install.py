@@ -1,0 +1,70 @@
+"""make install-user and make uninstall-user, run with HOME set to a temporary folder and a stand-in for systemctl."""
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+# A systemctl stand-in that logs each call, noting whether the unit file is installed at the time. Like a systemctl
+# that finds no such unit, it fails to disable it.
+RECORDER = """#!/bin/sh
+if [ -e "$HOME/.config/systemd/user/tokenoia.service" ]; then unit=present; else unit=absent; fi
+echo "$* (unit $unit)" >> "$HOME/systemctl.log"
+[ "$2" != disable ]
+"""
+
+
+class InstallTest(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        # Without the variables of the make that runs the tests, the nested make runs as if started by hand.
+        self.env = {k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MAKELEVEL", "MFLAGS")}
+        self.env["HOME"] = str(self.home)
+        self.lib = self.home / ".local" / "lib" / "tokenoia"
+        self.launcher = self.home / ".local" / "bin" / "tokenoia"
+        self.unit = self.home / ".config" / "systemd" / "user" / "tokenoia.service"
+        self.desktop = self.home / ".local" / "share" / "applications" / "io.github.tokenoia.desktop"
+
+    def make(self, target, systemctl="true"):
+        result = subprocess.run(["make", "--no-print-directory", "-C", str(REPO), target, f"SYSTEMCTL={systemctl}"],
+                                env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_install_and_uninstall(self):
+        stale = self.lib / "tokenoia" / "stale.py"   # left by an earlier install
+        stale.parent.mkdir(parents=True)
+        stale.write_text("")
+        self.make("install-user")
+        package = self.lib / "tokenoia"
+        self.assertFalse(stale.exists())   # replaced, not merged into
+        self.assertEqual(sorted(p.relative_to(package) for p in package.rglob("*")),
+                         sorted(p.relative_to(REPO / "src" / "tokenoia") for p in (REPO / "src" / "tokenoia").rglob("*")
+                                if "__pycache__" not in p.parts))
+        self.assertTrue(os.access(self.launcher, os.X_OK))
+        self.assertTrue(self.launcher.read_text().startswith("#!/usr/bin/python3 -I\n"))
+        # -I ignores PYTHONPATH, so the launcher finds the package only through the path it inserts.
+        result = subprocess.run([str(self.launcher), "--help"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("usage: tokenoia", result.stdout)
+        self.assertEqual(self.unit.read_bytes(), (REPO / "data" / "tokenoia.service").read_bytes())
+        self.assertEqual(self.desktop.read_bytes(), (REPO / "data" / "io.github.tokenoia.desktop").read_bytes())
+
+        db = self.home / ".local" / "state" / "tokenoia" / "tokenoia.db"
+        db.parent.mkdir(parents=True)
+        db.write_text("")
+        self.make("uninstall-user")
+        self.assertEqual([p for p in (self.lib, self.launcher, self.unit, self.desktop) if p.exists()], [])
+        self.assertTrue(db.exists())   # the data stays
+
+    def test_systemctl_calls(self):
+        recorder, log = self.home / "systemctl", self.home / "systemctl.log"
+        recorder.write_text(RECORDER)
+        recorder.chmod(0o755)
+        self.make("install-user", recorder)
+        self.assertEqual(log.read_text().splitlines(), ["--user daemon-reload (unit present)"])
+        log.unlink()
+        self.make("uninstall-user", recorder)   # the failed disable doesn't stop the uninstall
+        self.assertEqual(log.read_text().splitlines(), ["--user disable --now tokenoia.service (unit present)",
+                                                        "--user daemon-reload (unit absent)"])
+        self.assertFalse(self.launcher.exists())

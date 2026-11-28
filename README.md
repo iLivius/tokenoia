@@ -4,6 +4,32 @@ Tokenoia shows how much of your Claude Code and Codex usage is left, and when it
 
 Tokenoia is in early development. The supported targets are Ubuntu 26.04 (GNOME) and Kubuntu 26.04 (KDE Plasma). It is released under the MIT License.
 
+## Install
+
+Tokenoia installs into your home folder and runs as a systemd user service. It needs the packages listed under Development. From the repository root:
+
+```sh
+make install-user                                # the tokenoia command, the service unit and a desktop entry
+systemctl --user enable --now tokenoia.service   # start the service now, and at every login
+```
+
+`make install-user` copies the package to `~/.local/lib/tokenoia` and puts the `tokenoia` command in `~/.local/bin`, which must be on your PATH (on Ubuntu, it is from the next login once the folder exists). The unit goes to `~/.config/systemd/user` and the desktop entry to `~/.local/share/applications`. To update, run `make install-user` again, then `systemctl --user restart tokenoia.service`. The service logs to the journal: `journalctl --user -u tokenoia`.
+
+To get reminders before an offer expires, such as a free Claude reset, add it:
+
+```sh
+tokenoia offers add --provider claude --title "Free full reset" --expires 2026-12-10T22:00Z --link https://clau.de/reset
+```
+
+The service reads `~/.config/tokenoia/config.toml` when it starts, so restart it after a change. Every key is optional:
+
+```toml
+mute_notifications = false    # true records reminders as sent without showing them
+quiet_hours = "22:30-07:30"   # local time; reminders wait for the end, except those due within the hour
+```
+
+`make uninstall-user` stops and disables the service and removes what `make install-user` installed. Your data in `~/.local/state/tokenoia` and your settings in `~/.config/tokenoia` stay.
+
 ## Development
 
 Tokenoia runs on the system Python (3.13 or later; Ubuntu 26.04 ships 3.14) and PyGObject from `python3-gi`. There is no pip, no virtual environment and no third-party package. On Ubuntu 26.04, install:

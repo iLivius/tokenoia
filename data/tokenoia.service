@@ -1,0 +1,17 @@
+[Unit]
+Description=Tokenoia usage monitor
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=600
+StartLimitBurst=5
+[Service]
+Type=dbus
+BusName=io.github.tokenoia
+ExecStart=%h/.local/bin/tokenoia service
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=30
+KillMode=mixed
+TimeoutStopSec=90
+[Install]
+WantedBy=graphical-session.target

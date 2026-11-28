@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Tokenoia
+Comment=Claude Code and Codex usage on the Linux desktop
+Exec=tokenoia status
+Icon=io.github.tokenoia
+NoDisplay=true
