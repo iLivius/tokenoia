@@ -28,8 +28,8 @@ _PLATFORM = "-linux-x64"
 _SCRUBBED = frozenset({"RUST_LOG", "RUST_BACKTRACE", "DEBUG", "ANTHROPIC_LOG"})
 _VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 
-# cached_run_version's results by (path, st_mtime). The resolvers call it from worker threads (asyncio.to_thread).
-_version_cache: dict[tuple[Path, float], str | None] = {}
+# cached_run_version's successful outputs by (path, st_mtime); failed probes are not cached. The resolvers call it from worker threads (asyncio.to_thread).
+_version_cache: dict[tuple[Path, float], str] = {}
 _version_cache_lock = threading.Lock()
 
 
@@ -78,7 +78,8 @@ def run_version(path: Path) -> str | None:
 def cached_run_version(path: Path) -> str | None:
     """Return run_version(path), cached by path and modification time (os.stat follows symlinks).
 
-    Return None, without caching it, when path can't be stat'ed: the file is gone.
+    Return None, without caching it, when path can't be stat'ed: the file is gone. Only successful probes are cached:
+    when run_version returns None (spawn error, non-zero exit, timeout) so does this, and the next call probes again.
     """
     try:
         key = (path, os.stat(path).st_mtime)
@@ -88,8 +89,9 @@ def cached_run_version(path: Path) -> str | None:
         if key in _version_cache:
             return _version_cache[key]
     output = run_version(path)   # outside the lock: the probe can take VERSION_TIMEOUT + TERM_TIMEOUT seconds
-    with _version_cache_lock:
-        _version_cache[key] = output
+    if output is not None:
+        with _version_cache_lock:
+            _version_cache[key] = output
     return output
 
 

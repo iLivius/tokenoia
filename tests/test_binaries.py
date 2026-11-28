@@ -108,6 +108,14 @@ class BinariesTest(unittest.TestCase):
         cached_run_version(p)
         self.assertEqual(len(Path(f"{p}.count").read_text().splitlines()), 2)
 
+    def test_failed_probe_is_not_cached(self):
+        p = self.script("bin/claude", 'echo x >> "$0.count"; [ "$(wc -l < "$0.count")" -ge 2 ] || exit 1; '
+                                      'echo "2.1.340 (Claude Code)"')
+        self.assertIsNone(cached_run_version(p))
+        self.assertEqual(cached_run_version(p), "2.1.340 (Claude Code)")
+        self.assertEqual(cached_run_version(p), "2.1.340 (Claude Code)")
+        self.assertEqual(len(Path(f"{p}.count").read_text().splitlines()), 2)
+
     def test_codex_numeric_extension_order(self):
         self.mk(".vscode/extensions/openai.chatgpt-26.9.1-linux-x64/bin/linux-x86_64/codex")
         self.mk(".vscode/extensions/openai.chatgpt-26.51021.22027-linux-x64/bin/linux-x86_64/codex")
