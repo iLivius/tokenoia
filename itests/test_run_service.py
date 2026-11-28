@@ -19,6 +19,7 @@ from pathlib import Path
 from gi.repository import Gio, GLib
 
 import tokenoia
+from tokenoia.shared import SHARED_FILE, read_shared
 
 NAME = "io.github.tokenoia"
 BUS = "org.freedesktop.DBus"
@@ -97,4 +98,22 @@ class RunServiceTest(unittest.TestCase):
         out, err = child.communicate(timeout=5)
         self.assertEqual(child.returncode, 0, err)
         # Nothing but the service's own log lines: no warning, traceback or GLib message.
+        self.assertEqual([line for line in err.splitlines() if not line.startswith("INFO tokenoia.")], [])
+
+    def test_shared_folder_gets_a_primary_heartbeat(self):
+        shared = self.dir / "shared"
+        shared.mkdir()
+        (self.dir / "config" / "tokenoia" / "config.toml").write_text(f'shared_folder = "{shared}"\n' + CONFIG)
+        child = self.start()
+        self.wait_for_owner(child, 5)
+        deadline = time.monotonic() + 5
+        while (doc := read_shared(shared / SHARED_FILE)) is None or not doc.heartbeats:
+            if child.poll() is not None or time.monotonic() > deadline:
+                child.kill()
+                self.fail(f"no heartbeat reached the shared folder; the service's stderr: {child.communicate()[1]!r}")
+            time.sleep(0.02)
+        self.assertEqual([role for role, _ in doc.heartbeats.values()], ["primary"])
+        child.send_signal(signal.SIGTERM)
+        out, err = child.communicate(timeout=5)
+        self.assertEqual(child.returncode, 0, err)
         self.assertEqual([line for line in err.splitlines() if not line.startswith("INFO tokenoia.")], [])

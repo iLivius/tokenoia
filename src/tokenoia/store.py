@@ -18,9 +18,11 @@ from pathlib import Path
 
 from tokenoia.model import (Credit, Event, Offer, Provider, ProviderSnapshot, RedeemAttempt, snapshot_from_dict,
                             snapshot_to_dict)
+from tokenoia.shared import SharedItem
 from tokenoia.timeutil import parse_iso, to_iso
 
 _BUSY_TIMEOUT_MS = 5000   # how long a statement waits for another connection's lock
+SNOOZE = timedelta(hours=1)   # how long a snooze lasts: a live snooze was set this long before its until
 
 # Entry i moves PRAGMA user_version from i to i + 1. Append new entries; never edit one that has shipped.
 MIGRATIONS = [
@@ -245,6 +247,79 @@ class Store:
         self._db.execute("UPDATE snoozes SET deleted = 1, updated_at = ? WHERE key = ? AND deleted = 0",
                          (to_iso(at), key))
 
+    def export_sync_items(self) -> list[SharedItem]:
+        """Return what this machine shares: offers and snoozes, tombstones included, and the keys recorded as shared.
+
+        Each item carries its time: an offer its updated_at, a sent key its record time, a live snooze the time it
+        was set (until - SNOOZE) and a cleared one the time of the clear. Sent keys and snoozes come with an empty
+        machine_id, which the caller fills in with its own.
+        """
+        items = []
+        rows = self._db.execute(f"SELECT {_OFFER_COLUMNS}, deleted FROM offers ORDER BY id")
+        for offer_id, provider, title, expires_at, link, used, updated_at, machine_id, source, deleted in rows:
+            data = {"provider": provider, "title": title, "expires_at": expires_at, "link": link, "used": bool(used),
+                    "source": source}
+            items.append(SharedItem("offer", offer_id, data, parse_iso(updated_at), machine_id, bool(deleted)))
+        for key, at in self._db.execute("SELECT key, at FROM notify_log WHERE shared = 1 ORDER BY key"):
+            items.append(SharedItem("sent", key, {"at": at}, parse_iso(at), ""))
+        for key, until, updated_at, deleted in self._db.execute(
+                "SELECT key, until, updated_at, deleted FROM snoozes ORDER BY key"):
+            at = parse_iso(_snooze_time(until, updated_at, deleted))
+            items.append(SharedItem("snooze", key, {"until": until}, at, "", bool(deleted)))
+        return items
+
+    def apply_sync_item(self, item: SharedItem) -> bool:
+        """Apply an item from the shared folder when it is newer than the local one. Return whether anything changed.
+
+        Newer means a later time, or the same time and a larger machine id. A sent key or snooze stored here has no
+        machine id, so a remote one at the same time wins when it differs: the file's merge already settled that tie.
+        A tombstone applies like any other version, and one for an item never stored here is kept, so an older copy
+        can't bring the item back. A sent key is only ever added. A live snooze also records its key as sent (shared),
+        so this machine never sends that key again as a new reminder.
+        """
+        if item.kind not in ("offer", "sent", "snooze"):
+            raise ValueError(f"unknown shared item kind {item.kind!r}")
+        at = to_iso(item.updated_at)
+        with self._transaction():
+            if item.kind == "offer":
+                row = self._db.execute("SELECT updated_at, machine_id FROM offers WHERE id = ?", (item.id,)).fetchone()
+                if row is not None and (at, item.machine_id) <= row:
+                    return False
+                d = item.data
+                self._db.execute(
+                    f"INSERT OR REPLACE INTO offers ({_OFFER_COLUMNS}, deleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (item.id, d["provider"], d["title"], d["expires_at"], d["link"], d["used"], at, item.machine_id,
+                     d["source"], item.deleted))
+                return True
+            if item.kind == "sent":
+                if item.deleted:
+                    return False
+                cursor = self._db.execute(
+                    "INSERT INTO notify_log (key, at, shared) VALUES (?, ?, 1) ON CONFLICT (key) DO NOTHING",
+                    (item.id, item.data["at"]))
+                return cursor.rowcount == 1
+            # a snooze
+            until = item.data["until"]
+            row = self._db.execute("SELECT until, updated_at, deleted FROM snoozes WHERE key = ?",
+                                   (item.id,)).fetchone()
+            if row is not None:
+                local_until, local_updated, local_deleted = row
+                if (at, item.machine_id) <= (_snooze_time(*row), ""):
+                    return False
+                if (bool(local_deleted), local_until) == (item.deleted, until) and \
+                        (not item.deleted or local_updated == at):
+                    return False
+            if item.deleted:
+                self._db.execute(
+                    "INSERT OR REPLACE INTO snoozes (key, until, updated_at, deleted) VALUES (?, ?, ?, 1)",
+                    (item.id, until, at))
+            else:
+                self.snooze(item.id, parse_iso(until))
+                self._db.execute(
+                    "INSERT INTO notify_log (key, at, shared) VALUES (?, ?, 1) ON CONFLICT (key) DO NOTHING",
+                    (item.id, at))
+            return True
+
     def save_redeem_attempt(self, a: RedeemAttempt) -> None:
         """Store a new attempt, or the state, outcome and updated_at of a stored one.
 
@@ -384,6 +459,13 @@ class Store:
             if self._db.in_transaction:   # SQLite rolls back by itself after some errors
                 self._db.execute("ROLLBACK")
             raise
+
+
+def _snooze_time(until: str, updated_at: str | None, deleted: int) -> str:
+    """Return a snooze row's time as to_iso text: when it was set (live) or cleared (a tombstone)."""
+    if deleted and updated_at is not None:
+        return updated_at
+    return to_iso(parse_iso(until) - SNOOZE)
 
 
 def _offer(row: tuple) -> Offer:
