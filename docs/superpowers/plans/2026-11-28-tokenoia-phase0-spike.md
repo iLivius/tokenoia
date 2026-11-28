@@ -63,7 +63,7 @@
 
 ## S4: Codex app-server
 
-- [ ] Write `spike/drive_codex.py`. It spawns the bundled `codex app-server`; the path is the newest folder from `ls -d ~/.vscode/extensions/openai.chatgpt-*-linux-x64 | sort -V | tail -1`, plus `/bin/linux-x86_64/codex`. Then it sends these lines one at a time. After each request it waits for the line with the same `id` and a `result` or `error`. `initialized` is a notification: nothing answers it, so the driver doesn't wait after it.
+- [x] Write `spike/drive_codex.py`. It spawns the bundled `codex app-server`; the path is the newest folder from `ls -d ~/.vscode/extensions/openai.chatgpt-*-linux-x64 | sort -V | tail -1`, plus `/bin/linux-x86_64/codex`. Then it sends these lines one at a time. After each request it waits for the line with the same `id` and a `result` or `error`. `initialized` is a notification: nothing answers it, so the driver doesn't wait after it.
   1. `{"id":0,"method":"initialize","params":{"clientInfo":{"name":"tokenoia","title":"Tokenoia","version":"0.0.0-spike"}}}`
   2. `{"method":"initialized"}`
   3. `{"id":1,"method":"account/read","params":{"refreshToken":false}}`
@@ -71,8 +71,8 @@
   5. `{"id":3,"method":"account/rateLimits/read"}`
 
   It prints every line it receives with its timing, then closes stdin.
-- [ ] Save `spike/out/codex.jsonl`.
-- [ ] Record:
+- [x] Save `spike/out/codex.jsonl`.
+- [x] Record:
   - whether the handshake works without `"jsonrpc"`;
   - whether `excludeResetCreditDetails` is accepted;
   - whether request id 2's result still has `rateLimitResetCredits.availableCount`, and whether its `credits` is null or missing;
@@ -116,9 +116,9 @@
 | `get_usage` envelope and field names | | Task 10 |
 | Freshness of `usage_report` / `get_usage`: fresh, a fetched-at field, or "can be cached" | | Task 10 `data_as_of` |
 | Helper RSS and CPU time at start / after the read / after 10 min | | Task 5 `claude_helper_mode` default |
-| Codex handshake, and the exclude flag | | Task 8 |
-| `availableCount` in excluded reads (request id 2) | | Tasks 7, 17 |
-| Codex reset credits listed | | Tasks 7, 9 |
+| Codex handshake, and the exclude flag | Works without `"jsonrpc"`. `excludeResetCreditDetails` is accepted and honoured: `credits` is null on the excluded read and listed on the full one. Extension 26.51021.22027, `codex-cli 0.164.0-alpha.11.1`; calls take 0.46–1.55 s | Task 8: keep the pinned protocol and send the flag on routine reads. Accept notifications that arrive before `initialized` (`remoteControl/status/changed`), ignore the top-level `emittedAtMs`, and tolerate `workspaceRouting` in `account/read` |
+| `availableCount` in excluded reads (request id 2) | Present (4); `credits` is present as null, not missing | Task 7: an excluded read parses to credits None with credits_available kept. Task 17 keeps routine reads excluded; a change in credits_available triggers the full read |
+| Codex reset credits listed | 4 on a Plus plan, all available, each expiring 30 days after its grant (integer epoch seconds); the list is not capped | Tasks 7, 9: the field names match the pinned mapping, and sync_credits gets complete=True. Fixtures: `ratelimits_plus_recorded.json`, `account_read_plus_recorded.json`. An idle 5 h window reports `resetsAt` = now + 300 min on every read, and an anchored `resetsAt` jitters by ±1 s (Task 13) |
 | SNI label and tooltip exported | | Phase 2 |
 | SNI pixmap drawn | | Phase 2 |
 | SNI menu (`GetLayout`, `Event`) | | Phase 2 |
