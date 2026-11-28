@@ -4,9 +4,11 @@ import asyncio
 import json
 import os
 import shutil
+import sqlite3
 import tempfile
 import time
 import unittest
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,8 +19,8 @@ from tokenoia.providers.binaries import FoundBinary
 from tokenoia.providers.codex_appserver import RpcError
 from tokenoia.providers.codex_provider import CodexProvider
 from tokenoia.providers.codex_redeem import ATTEMPT_TTL, Redeemer, is_workspace_managed, redeem_eligibility
-from tokenoia.store import Store
-from tokenoia.timeutil import FakeClock, from_epoch
+from tokenoia.store import MIGRATIONS, Store
+from tokenoia.timeutil import FakeClock, from_epoch, to_iso
 
 FAKE = Path(__file__).parent / "fakes" / "fake_codex_appserver.py"
 FIXTURE = Path(__file__).parent / "fixtures" / "codex" / "ratelimits_plus.json"
@@ -445,10 +447,23 @@ class RedeemTest(unittest.IsolatedAsyncioTestCase):
 
 class RedeemStoreTest(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.store = Store(Path(tmp.name) / "t.db")
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.store = Store(self.dir / "t.db")
         self.addCleanup(self.store.close)
+
+    def test_upgrades_a_version_2_database(self):
+        path = self.dir / "v2.db"
+        with closing(sqlite3.connect(path, autocommit=True)) as db:   # a database from before migration 3
+            for version, script in enumerate(MIGRATIONS[:2], 1):
+                db.executescript(script)
+                db.execute(f"PRAGMA user_version = {version}")
+            db.execute("INSERT INTO credits VALUES ('cr-1', NULL, NULL, ?, ?, 'available', 'codexRateLimits', ?)",
+                       (to_iso(CR1.granted_at), to_iso(CR1.expires_at), to_iso(T0)))
+        with closing(Store(path)) as store:
+            store.save_redeem_attempt(RedeemAttempt("at-1", "cr-1", KEY, "requested", None, T0, T0))
+            self.assertEqual((store.list_credits(), store.get_redeem_attempt("at-1").idempotency_key), ([CR1], KEY))
+        with closing(sqlite3.connect(path)) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (3,))
 
     def test_round_trip_and_states(self):
         a = RedeemAttempt("at-1", "cr-1", KEY, "requested", None, T0, T0)
