@@ -1,0 +1,96 @@
+{
+  "ordinaryUsageAllowed": true,
+  "rateLimits": {
+    "limitId": "codex",
+    "limitName": null,
+    "normalModelSlug": null,
+    "primary": {
+      "usedPercent": 0,
+      "windowDurationMins": 300,
+      "resetsAt": 1795890894
+    },
+    "secondary": {
+      "usedPercent": 9,
+      "windowDurationMins": 10080,
+      "resetsAt": 1796367108
+    },
+    "credits": {
+      "hasCredits": true,
+      "unlimited": false,
+      "balance": "100.0000000000"
+    },
+    "individualLimit": null,
+    "spendControlReached": false,
+    "planType": "plus",
+    "rateLimitReachedType": null
+  },
+  "rateLimitsByLimitId": {
+    "codex": {
+      "limitId": "codex",
+      "limitName": null,
+      "normalModelSlug": null,
+      "primary": {
+        "usedPercent": 0,
+        "windowDurationMins": 300,
+        "resetsAt": 1795890894
+      },
+      "secondary": {
+        "usedPercent": 9,
+        "windowDurationMins": 10080,
+        "resetsAt": 1796367108
+      },
+      "credits": {
+        "hasCredits": true,
+        "unlimited": false,
+        "balance": "100.0000000000"
+      },
+      "individualLimit": null,
+      "spendControlReached": false,
+      "planType": "plus",
+      "rateLimitReachedType": null
+    }
+  },
+  "rateLimitResetCredits": {
+    "availableCount": 4,
+    "credits": [
+      {
+        "id": "cr-1",
+        "resetType": "codexRateLimits",
+        "status": "available",
+        "grantedAt": 1793472169,
+        "expiresAt": 1796064169,
+        "title": "Reset credit",
+        "description": "Reset credit description"
+      },
+      {
+        "id": "cr-2",
+        "resetType": "codexRateLimits",
+        "status": "available",
+        "grantedAt": 1793565327,
+        "expiresAt": 1796157327,
+        "title": "Reset credit",
+        "description": "Reset credit description"
+      },
+      {
+        "id": "cr-3",
+        "resetType": "codexRateLimits",
+        "status": "available",
+        "grantedAt": 1794514521,
+        "expiresAt": 1797106521,
+        "title": "Reset credit",
+        "description": "Reset credit description"
+      },
+      {
+        "id": "cr-4",
+        "resetType": "codexRateLimits",
+        "status": "available",
+        "grantedAt": 1795672615,
+        "expiresAt": 1798264615,
+        "title": "Reset credit",
+        "description": "Reset credit description"
+      }
+    ]
+  },
+  "accountId": "acct-123",
+  "rateLimitUpsell": null
+}

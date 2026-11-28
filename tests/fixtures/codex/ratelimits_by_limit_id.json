@@ -1,0 +1,102 @@
+{
+  "accountId": "acct-123",
+  "ordinaryUsageAllowed": true,
+  "rateLimits": {
+    "limitId": "codex",
+    "limitName": null,
+    "normalModelSlug": null,
+    "primary": {
+      "usedPercent": 22,
+      "windowDurationMins": 300,
+      "resetsAt": 1796299200
+    },
+    "secondary": {
+      "usedPercent": 47,
+      "windowDurationMins": 10080,
+      "resetsAt": 1796670000
+    },
+    "credits": {
+      "hasCredits": false,
+      "unlimited": false,
+      "balance": null
+    },
+    "individualLimit": null,
+    "spendControlReached": false,
+    "planType": "plus",
+    "rateLimitReachedType": null
+  },
+  "rateLimitsByLimitId": {
+    "codex": {
+      "limitId": "codex",
+      "limitName": null,
+      "normalModelSlug": null,
+      "primary": {
+        "usedPercent": 22,
+        "windowDurationMins": 300,
+        "resetsAt": 1796299200
+      },
+      "secondary": {
+        "usedPercent": 47,
+        "windowDurationMins": 10080,
+        "resetsAt": 1796670000
+      },
+      "credits": {
+        "hasCredits": false,
+        "unlimited": false,
+        "balance": null
+      },
+      "individualLimit": null,
+      "spendControlReached": false,
+      "planType": "plus",
+      "rateLimitReachedType": null
+    },
+    "gpt-5.3-codex-spark": {
+      "limitId": "gpt-5.3-codex-spark",
+      "limitName": "GPT-5.3-Codex-Spark",
+      "normalModelSlug": null,
+      "primary": {
+        "usedPercent": 3,
+        "windowDurationMins": 300,
+        "resetsAt": 1796299200
+      },
+      "secondary": {
+        "usedPercent": 8,
+        "windowDurationMins": 10080,
+        "resetsAt": 1796670000
+      },
+      "credits": {
+        "hasCredits": false,
+        "unlimited": false,
+        "balance": null
+      },
+      "individualLimit": null,
+      "spendControlReached": false,
+      "planType": "plus",
+      "rateLimitReachedType": null
+    }
+  },
+  "rateLimitResetCredits": {
+    "availableCount": 2,
+    "credits": [
+      {
+        "id": "cr-2",
+        "resetType": "codexRateLimits",
+        "status": "available",
+        "grantedAt": 1795000000,
+        "expiresAt": 1796940000,
+        "title": "Referral reset",
+        "description": null
+      },
+      {
+        "id": "cr-1",
+        "resetType": "codexRateLimits",
+        "status": "available",
+        "grantedAt": 1794000000,
+        "expiresAt": 1796243453,
+        "title": null,
+        "description": null
+      }
+    ]
+  },
+  "rateLimitUpsell": null
+}
