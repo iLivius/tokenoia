@@ -202,7 +202,7 @@ Expected: ERROR `ModuleNotFoundError: No module named 'tokenoia'`
     4. `make test`;
     5. `make test-integration`.
   - **`format_local`:** `tz=None` means the system local zone. Day and month names come from fixed English tables, never `strftime`.
-  - **Truncation:** dropped units are truncated (floored), never rounded: seconds in `to_iso`, `format_local` and `format_utc`, and every unit below the last one shown in `format_countdown`.
+  - **Truncation:** dropped units are truncated (floored), never rounded: the fraction of a second in `to_iso`, seconds in `format_local` and `format_utc`, and every unit below the last one shown in `format_countdown`.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
@@ -664,7 +664,7 @@ class ServiceRemindersTest(unittest.TestCase):
             self.assertEqual(db.execute("SELECT shared FROM notify_log WHERE key = 'offer:a1b2c3d4:72h'").fetchone(), (0,))
 ```
 
-`itests/test_run_service.py` runs `[sys.executable, "-m", "tokenoia", "service"]` as a child process. The child's env is `os.environ` with `HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_RUNTIME_DIR` pointing into a temp dir, and `PATH` set to an empty folder in that temp dir, so the child's binary scan (Task 17) finds no real copy; both configured binaries are absolute paths. Its `config.toml` sets `mute_notifications = true`, and `[claude] binary` and `[codex] binary` to `/bin/false`, so the test never starts a real CLI once Task 17 adds the providers and never calls `Notify`. (On Kubuntu, a `Notify` on the private bus D-Bus-activates `plasma_waitforname` and would block the loop for up to 5 s, past the SIGTERM budget.)
+`itests/test_run_service.py` runs `[sys.executable, "-m", "tokenoia", "service"]` as a child process. The child's env is `os.environ` with `HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_RUNTIME_DIR` pointing into a temp dir, and `PATH` set to an empty folder in that temp dir, so the child's binary scan (Task 17) finds nothing through PATH; both configured binaries are absolute paths and replace discovery (the scan still reads npm prefixes such as `/usr/local`, which is harmless: mute keeps any old-copy notification from calling `Notify`). Its `config.toml` sets `mute_notifications = true`, and `[claude] binary` and `[codex] binary` to `/bin/false`, so the test never starts a real CLI once Task 17 adds the providers and never calls `Notify`. (On Kubuntu, a `Notify` on the private bus D-Bus-activates `plasma_waitforname` and would block the loop for up to 5 s, past the SIGTERM budget.)
 - `test_second_instance_exits`: the test first owns `io.github.tokenoia` on a private connection (closed in tearDown). The child exits 1 within 10 s and prints `Tokenoia is already running.` to stderr.
 - `test_sigterm_exits_cleanly`: once `io.github.tokenoia` has an owner (polled with `NameHasOwner` for up to 5 s), the test sends SIGTERM. The child exits 0 within 5 s.
 
@@ -724,7 +724,7 @@ git add -A && git commit -m "feat: service loop with reminders, quiet hours and 
   - `find_codex_binary(home: Path, path_env: str) -> FoundBinary | None`.
 
 **Search rules (pinned)**
-- Only copies that can run count. Leftovers that nothing runs (old native versions, superseded or uninstalled extension folders) are skipped, because updating can't clear them. This narrows design 7.3, which asks for every installed copy.
+- Only copies that can run count. Leftovers that nothing runs (old native versions, superseded or uninstalled extension folders) are skipped, because updating can't clear them. Design 7.3 states the same rule (decisions log, 2026-11-28).
 - Claude, de-duplicated by resolved path (the first found wins):
   1. `shutil.which("claude", path=path_env)`, source `"path"`. Take the version from the resolved target's file name when it parses; otherwise use `run_version`.
   2. Only when PATH has no `claude`: the newest executable file in `home/.local/share/claude/versions/`, by the version in its name, source `"native"`.
@@ -1220,8 +1220,8 @@ class RedeemTest(unittest.IsolatedAsyncioTestCase):
         r = await self.redeemer("consume-reset")
         with self.assertRaises(KeyError): await r.confirm("nope")
     async def test_check_account_after_read_does_not_deadlock(self):
-        await self.redeemer("ok"); await self.provider.read(False)
-        self.assertTrue((await asyncio.wait_for(self.provider.check_account(), 5)).ok)   # its inner maybe_restart() takes no lock
+        await self.redeemer("ok", checked=False); await self.provider.read(False); self.clock.advance(timedelta(minutes=61))
+        self.assertTrue((await asyncio.wait_for(self.provider.check_account(), 5)).ok)   # its inner maybe_restart() restarts the child on the unlocked path
 ```
 
 - [ ] **Step 2: Run the tests to verify they fail**
@@ -1957,7 +1957,7 @@ class StateDocTest(unittest.TestCase):
 
 `itests/test_glib_loop.py` runs each body under `asyncio.run(..., loop_factory=lambda: GLibEventLoop(GLib.MainContext.default()))`, the production loop:
 - `test_codex_on_glib_loop`: `CodexProvider` over the fake app-server (scenario `ok`, `ratelimits_plus.json`) returns a healthy `read(True)` with plan `plus`, then closes. An `AppServerClient` started and stopped on the same loop has `returncode == 0`.
-- `test_claude_on_glib_loop`: `ClaudeProvider` (long-lived) over the fake claude (scenario `ok`) returns a healthy `read()`, then closes. A `ClaudeHelper` started and stopped on the same loop has `returncode == 0`. It carries `@unittest.skipUnless(importlib.util.find_spec("tokenoia.providers.claude_provider"), "needs Task 11")` and imports `ClaudeProvider` and `ClaudeHelper` inside the test, so the file loads before Task 11 exists and the test runs once it does.
+- `test_claude_on_glib_loop`: `ClaudeProvider` (long-lived) over the fake claude (scenario `ok`) returns a healthy `read()`, then closes. A `ClaudeHelper` started and stopped on the same loop has `returncode == 0`. It carries `@unittest.skipUnless(importlib.util.find_spec("tokenoia.providers.claude_provider"), "needs Task 11")` and imports `ClaudeProvider` and `ClaudeHelper` inside the test, so the file loads before Task 11 exists and the test runs once it does. Like Task 11's tests, its env is `os.environ` plus the `FAKE_*` variables and `XDG_STATE_HOME` set to a temp dir, and it passes `state=state_dir(that env)`, so the helper's probe folder stays out of the real state folder.
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
