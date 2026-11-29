@@ -5,18 +5,15 @@ asyncio runs on GLib's default main context, so the read loops, the minute ticks
 D-Bus traffic of the notifier and the API, and the shared folder's file monitor share one loop.
 """
 import asyncio
-import hashlib
 import logging
 import math
 import os
 import signal
 import sys
-import threading
 import time
-from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
+from dataclasses import replace
 from datetime import datetime, timedelta, tzinfo
-from enum import Enum, auto
 from pathlib import Path
 from typing import Any
 
@@ -24,25 +21,24 @@ from gi.events import GLibEventLoop
 from gi.repository import Gio, GLib
 
 from tokenoia import APP_ID, __version__
+from tokenoia.claude_copies import ClaudeCopies
 from tokenoia.config import Config, ConfigError, load_config
 from tokenoia.dbus_api import DBusApi
+from tokenoia.gate import DeliveryGate, log_key
 from tokenoia.identity import machine_id
-from tokenoia.model import (HEALTH_OK, Credit, Event, Health, Offer, Provider, ProviderSnapshot, snapshot_from_dict,
+from tokenoia.model import (HEALTH_OK, Credit, Event, Health, Provider, ProviderSnapshot, snapshot_from_dict,
                             snapshot_to_dict)
-from tokenoia.notification import Notification, Urgency
+from tokenoia.notification import Notification
 from tokenoia.notifier import DBusNotifier, Notifier
 from tokenoia.paths import config_path, db_path, state_dir, state_json_path
-from tokenoia.providers.binaries import (CLAUDE_FLOOR, FoundBinary, cached_run_version, find_claude_binaries,
-                                         find_codex_binary, newest_copy, older_claude_copies, parse_version,
-                                         pick_claude)
+from tokenoia.providers.binaries import FoundBinary, find_claude_binaries, find_codex_binary
 from tokenoia.providers.claude_provider import ClaudeProvider
 from tokenoia.providers.codex_parse import parse_rate_limits
 from tokenoia.providers.codex_provider import CodexProvider
 from tokenoia.providers.codex_redeem import Redeemer
-from tokenoia.reminders import Reminder, due_reminders
 from tokenoia.scheduler import Backoff, cadence_for, codex_is_active, manual_refresh_gap
 from tokenoia.sentinel import Sentinel, event_notification
-from tokenoia.shared import HEARTBEAT_EVERY, STARTUP_HOLD, SharedSync, is_shared_name, should_notify
+from tokenoia.shared import HEARTBEAT_EVERY, SharedSync, is_shared_name
 from tokenoia.state_doc import build_state, write_state_json
 from tokenoia.store import SNOOZE, Store
 from tokenoia.timeutil import Clock, SystemClock, parse_iso, to_iso
@@ -54,7 +50,6 @@ TICK_SECONDS = 60
 SHARED_DEBOUNCE_SECONDS = 2.0   # how long the shared folder must stay unchanged before a pull
 RESUME_JUMP = timedelta(minutes=2)       # wall time gained on monotonic time between two ticks that means a resume
 PRUNE_EVERY = timedelta(hours=24)
-SCAN_EVERY = timedelta(hours=1)          # Claude Code copies
 ACCOUNT_CHECK_EVERY = timedelta(hours=1)   # the Codex account
 CODEX_REFRESH_GAP = timedelta(minutes=2)   # the least time between a Codex read and a manual refresh
 CODEX_UPDATE_GAP = timedelta(seconds=60)   # the least time between reads that a rate-limits notification brings on
@@ -63,46 +58,24 @@ ACTIVITY_SPAN = timedelta(minutes=15)      # the samples that tell whether Codex
 EVENT_TTL = timedelta(hours=6)             # an event notification not shown by then is dropped
 
 
-class _Delivery(Enum):
-    SENT = auto()     # shown, and recorded
-    MUTED = auto()    # recorded without being shown
-    HELD = auto()     # kept, unrecorded, until the quiet hours end
-    FAILED = auto()   # the notifier couldn't show it: unrecorded, so the next tick tries again
-    GATED = auto()    # another machine notifies, or the startup hold is on: not shown, not recorded
-
-
-@dataclass(frozen=True)
-class _Held:
-    """A notification that wasn't shown. A reminder (expires_at None) waits only for the end of the quiet hours, and is
-    then rebuilt from current data. An event notification goes out from here at the first tick that lets it, unless
-    its key was sent meanwhile (here or on the other machine) or expires_at has passed."""
-    notification: Notification
-    expires_at: datetime | None
-
-
 class Service:
     """Reads the providers, notifies, and delivers the reminders that fall due, one tick at a time.
 
     Reads (read_now) run one at a time per provider; each is stored, goes through the sentinel, and ends in state.json
     and the API's signals. A read loop per provider runs from start() to close(), and the minute tick wakes it.
-    claude, codex and redeemer are left out for a provider switched off in config, whatever is passed. binaries
-    (None: no scan) lists the Claude Code copies, in a worker thread at the first tick and then hourly; the Claude
-    provider resolves its binary through resolve_claude_binary(), off that list.
+    claude, codex, redeemer and binaries are left out for a provider switched off in config, whatever is passed.
+    binaries goes to ClaudeCopies, which scans with it at the first tick and then hourly; resolve_claude_binary() and
+    warnings() ask it.
 
-    Every notification passes one gate. A key already sent is dropped, except a due snooze's reminder; mute records it
-    unshown; with shared, should_notify and the startup hold gate it (neither shown, recorded nor pushed); quiet hours
-    hold it, unless CRITICAL. Held reminders wait for the first tick outside quiet hours, which rebuilds them from
-    current data and the current countdown. Event notifications that weren't shown, for whatever reason, are retried
-    at every tick until EVENT_TTL after the event, or their window's reset, whichever comes first. The notification
-    about older Claude Code copies concerns this machine alone: no other machine gates it, and its key stays here.
-    Logs name notifications by key, with any credit id in it hashed (_log_key).
+    Every notification passes the DeliveryGate: an event's as its read ends, retried while it isn't shown until
+    EVENT_TTL after the event, or its window's reset, whichever comes first; at every tick, the due snoozes and
+    reminders, then those about this machine alone (_local_notifications). Logs name notifications by key, with any
+    credit id in it hashed (log_key).
 
     With shared, the shared folder's SharedSync, the service pulls at construction and after a resume, pushes at the
-    end of every tick and, as a primary, beats every HEARTBEAT_EVERY. A primary holds notifications for STARTUP_HOLD
-    after such a pull, so that what the other machine sent meanwhile arrives first. A tick runs the snooze step only
-    while should_notify, mute included, is True and the hold is off: clearing a snooze leaves a tombstone that syncs,
-    so only the machine that notifies may clear one. Without a shared folder, a muted machine clears its snoozes, which
-    stay on this machine. Quiet hours and the times in the copy follow tz, or the system's zone when tz is None.
+    end of every tick and, as a primary, beats every HEARTBEAT_EVERY. After each such pull, a primary's gate holds
+    notifications for STARTUP_HOLD. Quiet hours and the times in the copy follow tz, or the system's zone when tz is
+    None.
     """
 
     def __init__(self, config: Config, store: Store, notifier: Notifier, clock: Clock,
@@ -113,22 +86,19 @@ class Service:
                  machine_id: str = "") -> None:
         self._config = config
         self._store = store
-        self._notifier = notifier
         self._clock = clock
         self._tz = tz
         self._shared = shared
         self._claude = claude if config.claude_enabled else None
         self._codex = codex if config.codex_enabled else None
         self._redeemer = redeemer if config.codex_enabled else None
-        self._binaries = binaries if config.claude_enabled else None
         self.api = api   # assigned after construction by run_service, which registers the API on the service
         self._monotonic = monotonic
         self._state_json = state_json
         self._machine_id = machine_id
         self._sentinel = Sentinel(config.thresholds)
         self._cadence = cadence_for(config)
-        self._held: dict[str, _Held] = {}
-        self._hold_until: datetime | None = None   # the end of the startup hold
+        self._gate = DeliveryGate(config, store, notifier, tz, shared)
         self._last_beat: datetime | None = None
         self._last_tick: tuple[datetime, float] | None = None   # (wall time, monotonic time) at the last tick
         self._last_prune: datetime | None = None
@@ -144,13 +114,8 @@ class Service:
         self._account_checked_at: datetime | None = None
         self._forced_full: asyncio.Task | None = None   # the full read a credit reminder waits for
         self._forced_full_end: datetime | None = None
-        # Claude Code copies. The tick's scans and the resolver's share _scan_lock; _found is only ever replaced.
-        self._scan_lock = threading.Lock()
-        self._scans = 0   # how many scans finished
-        self._found: list[FoundBinary] | None = None
-        self._scanned_at: datetime | None = None
-        self._scan_task: asyncio.Task | None = None
-        self._resolved: FoundBinary | None = None   # the copy the resolver returned last
+        self._copies = ClaudeCopies(binaries if config.claude_enabled else None, config.claude_binary, clock,
+                                    self._spawn, lambda: self._publish(self._clock.now()))
         # Tasks, and shutdown
         self._loops: list[asyncio.Task] = []
         self._tasks: set[asyncio.Task] = set()
@@ -189,7 +154,7 @@ class Service:
         self._check_resume(now)
         if self._last_prune is not None and not timedelta(0) <= now - self._last_prune < PRUNE_EVERY:
             self._prune(now)
-        self._scan_if_due(now)
+        self._copies.scan_if_due(now)
         sent = self._deliver_due(now)
         for wake in self._wake.values():
             wake.set()
@@ -221,39 +186,13 @@ class Service:
         return await asyncio.shield(task)
 
     def warnings(self) -> list[dict]:
-        """Return the warnings of the state document: one old-claude-copy warning when the cached scan lists Claude
-        Code copies older than the floor, with each one's path and version."""
-        older = self._older_copies()
-        if not older:
-            return []
-        copies = [{"path": str(b.path), "version": _version_text(b.version)} for b in older]
-        listed = ", ".join(f"{c['path']} ({c['version']})" for c in copies)
-        return [{"code": "old-claude-copy", "copies": copies,
-                 "message": f"Older Claude Code copies can sign you out when several run at once: {listed}. "
-                            f"Update them to {_version_text(CLAUDE_FLOOR)} or newer."}]
+        """Return the warnings of the state document: those about the Claude Code copies (ClaudeCopies.warnings)."""
+        return self._copies.warnings()
 
     def resolve_claude_binary(self) -> FoundBinary | None:
-        """Return the Claude Code copy the next helper runs. ClaudeProvider calls it in a worker thread at every start.
-
-        A configured [claude] binary replaces discovery, with its version from cached_run_version, so the floor still
-        applies; None when it isn't an executable file. Otherwise it is pick_claude's copy from the cached scan, or,
-        when that is None, the newest copy in it, so that only old copies give update-claude rather than no-binary.
-        It scans first when no scan has run yet, or when the file it returned last is missing or not executable (the
-        retry after a failed spawn); a scan in flight is waited for and its list used.
-        """
-        configured = self._config.claude_binary
-        if configured is not None:
-            if not _is_executable(configured):
-                return None
-            output = cached_run_version(configured)
-            return FoundBinary(configured, parse_version(output) if output else None, "config")
-        if self._binaries is None:
-            return None
-        seen, found, last = self._scans, self._found, self._resolved
-        if found is None or (last is not None and not _is_executable(last.path)):
-            found = self._scan(seen)
-        self._resolved = pick_claude(found) or newest_copy(found)
-        return self._resolved
+        """Return the Claude Code copy the next helper runs (ClaudeCopies.resolve). ClaudeProvider calls it in a worker
+        thread at every start."""
+        return self._copies.resolve()
 
     # ApiHandlers (dbus_api)
 
@@ -319,7 +258,7 @@ class Service:
         if action_id == "snooze-1h":
             until = self._clock.now() + SNOOZE
             self._store.snooze(key, until)
-            log.info("Snoozed %s until %s", _log_key(key), to_iso(until))
+            log.info("Snoozed %s until %s", log_key(key), to_iso(until))
 
     async def close(self) -> None:
         """Stop for shutdown: the read loops; then the API, unexported before its redeem calls are cancelled and
@@ -393,7 +332,7 @@ class Service:
             self._store.add_event(event)
         for event in events:
             if (n := event_notification(event, self._tz)) is not None:
-                self._deliver_event(n, now, _expiry(event, snapshot))
+                self._gate.deliver_event(n, now, _expiry(event, snapshot))
         if read:
             self._schedule_after(p, snapshot, full, delay)
             if p is CODEX and not full and _count_changed(prev_ok, snapshot):
@@ -588,82 +527,23 @@ class Service:
     # Delivery
 
     def _deliver_due(self, now: datetime) -> list[Notification]:
-        """Retry the held event notifications, deliver the due snoozes and reminders, and the old-copy notification."""
-        gated, snoozing = self._gates(now)
-        quiet_until = self._quiet_until(now)
-        if quiet_until is None:
-            # The first tick outside quiet hours. The reminders due below include each held one, rebuilt from current
-            # data with the current countdown, unless its item is gone, used or expired, or a smaller offset of it
-            # went out meanwhile. So no reminder goes out from the dict itself.
-            released = [key for key, held in self._held.items() if held.expires_at is None]
-            if released:
-                log.info("Quiet hours are over: %d held reminder(s) released", len(released))
-            for key in released:
-                del self._held[key]
-        sent = self._retry_held_events(now, quiet_until, gated)
+        """Retry the held event notifications, then deliver the due snoozes and reminders and the notifications about
+        this machine alone, all through the gate. Return those sent."""
+        gated, snoozing = self._gate.gates(now)
+        quiet_until = self._gate.quiet_until(now)
+        sent = self._gate.retry_held(now, quiet_until, gated)
         credits, offers = self._store.list_credits(), self._store.list_offers()
         credits, credits_wait = self._reminder_credits(credits, now, snoozing, gated, quiet_until)
-        due: list[tuple[Reminder, str | None]] = []   # each with the key of the snooze it ends, if any
-        for key in self._store.due_snoozes(now) if snoozing else ():
-            if credits_wait and key.startswith("credit:"):
-                continue   # its reminder waits for a fresh inventory, or Codex is switched off: the snooze stays
-            reminder = self._rebuild_snoozed(key, credits, offers, now)
-            if reminder is None:
-                self._store.clear_snooze(key, now)
-            else:
-                due.append((reminder, key))
-        due += [(r, None) for r in due_reminders(credits, offers, now, self._store.is_sent, self._tz)]
-        for reminder, snooze in due:
-            n = reminder.notification
-            delivery = self._deliver(n, reminder.keys_to_record, now, quiet_until, gated)
-            if delivery is _Delivery.SENT:
-                sent.append(n)
-            elif delivery is _Delivery.HELD:
-                self._hold(n, None, quiet_until)
-            if snooze is not None and delivery in (_Delivery.SENT, _Delivery.MUTED):
-                self._store.clear_snooze(snooze, now)
-        # About this machine's own copies: no other machine notifies for it, and its key stays here.
-        if (n := self._old_copy_notification()) is not None and not self._store.is_sent(n.key):
-            delivery = self._deliver(n, (n.key,), now, quiet_until, False, shared=False)
-            if delivery is _Delivery.SENT:
-                sent.append(n)
-            elif delivery is _Delivery.HELD:
-                self._hold(n, None, quiet_until)
+        sent += self._gate.deliver_reminders(credits, offers, credits_wait, now, snoozing, gated, quiet_until)
+        sent += self._gate.deliver_local(self._local_notifications(now), now, quiet_until)
         return sent
 
-    def _retry_held_events(self, now: datetime, quiet_until: datetime | None, gated: bool) -> list[Notification]:
-        sent = []
-        for key, held in list(self._held.items()):
-            if held.expires_at is None:
-                continue
-            if self._store.is_sent(key):   # here, or on the other machine through the shared folder
-                del self._held[key]
-                continue
-            if now >= held.expires_at:
-                del self._held[key]
-                log.info("Dropped %s: it expired before it could be shown", _log_key(key))
-                continue
-            delivery = self._deliver(held.notification, (key,), now, quiet_until, gated)
-            if delivery in (_Delivery.SENT, _Delivery.MUTED):
-                del self._held[key]
-            if delivery is _Delivery.SENT:
-                sent.append(held.notification)
-        return sent
-
-    def _deliver_event(self, n: Notification, now: datetime, expires_at: datetime) -> None:
-        """Pass an event's notification through the gate as its read ends; hold it when it doesn't go out."""
-        if self._store.is_sent(n.key) or n.key in self._held:
-            return
-        gated, _ = self._gates(now)
-        quiet_until = self._quiet_until(now)
-        delivery = self._deliver(n, (n.key,), now, quiet_until, gated)
-        if delivery in (_Delivery.HELD, _Delivery.FAILED, _Delivery.GATED):
-            self._hold(n, expires_at, quiet_until if delivery is _Delivery.HELD else None)
-
-    def _hold(self, n: Notification, expires_at: datetime | None, quiet_until: datetime | None) -> None:
-        if n.key not in self._held:
-            log.info("Holding %s%s", _log_key(n.key), "" if quiet_until is None else f" until {to_iso(quiet_until)}")
-        self._held[n.key] = _Held(n, expires_at)
+    def _local_notifications(self, now: datetime) -> list[Notification]:
+        """Return the notifications about this machine alone, which the gate's deliver_local sends with shared=False:
+        no other machine gates them, and their keys stay here. One is about older Claude Code copies, when there are
+        some."""
+        n = self._copies.old_copy_notification()
+        return [] if n is None else [n]
 
     def _reminder_credits(self, credits: list[Credit], now: datetime, snoozing: bool, gated: bool,
                           quiet_until: datetime | None) -> tuple[list[Credit], bool]:
@@ -681,7 +561,7 @@ class Service:
         latest = self._store.latest_snapshot(CODEX, healthy_only=True)
         if latest is not None and latest.credits_available == 0:
             return [], False
-        if self._codex is None or not self._credit_reminder_goes_out(credits, now, snoozing, gated, quiet_until):
+        if self._codex is None or not self._gate.credit_reminder_goes_out(credits, now, snoozing, gated, quiet_until):
             return credits, False   # held or gated: a full read waits until it would go out
         last_full = self._meta_time("last_full_read:codex")
         if (last_full is not None and timedelta(0) <= now - last_full <= FRESH_INVENTORY and latest is not None
@@ -694,17 +574,6 @@ class Service:
         self._forced_full = self._spawn(self._full_read_for_reminders())
         return [], True
 
-    def _credit_reminder_goes_out(self, credits: list[Credit], now: datetime, snoozing: bool, gated: bool,
-                                  quiet_until: datetime | None) -> bool:
-        """Whether a credit reminder (a snoozed one included) is due and would be shown now."""
-        if gated or self._config.mute_notifications:
-            return False
-        reminders = due_reminders(credits, [], now, self._store.is_sent, self._tz)
-        if snoozing:
-            reminders += [r for key in self._store.due_snoozes(now) if key.startswith("credit:")
-                          if (r := self._rebuild_snoozed(key, credits, [], now)) is not None]
-        return any(quiet_until is None or r.notification.urgency is Urgency.CRITICAL for r in reminders)
-
     async def _full_read_for_reminders(self) -> None:
         try:
             await self.read_now(CODEX, with_credit_details=True)
@@ -712,114 +581,9 @@ class Service:
             self._forced_full_end = self._clock.now()
 
     def _pull_and_hold(self) -> None:
-        """Pull from the shared folder, and on a primary hold notifications for STARTUP_HOLD."""
+        """Pull from the shared folder; on a primary, the gate then holds notifications for STARTUP_HOLD."""
         self._shared.pull()
-        if self._config.role == "primary":
-            self._hold_until = self._clock.now() + STARTUP_HOLD
-
-    def _gates(self, now: datetime) -> tuple[bool, bool]:
-        """Return (gated, snoozing) for a tick at now.
-
-        gated: this machine must leave notifications to another one, or is in its startup hold. Muting doesn't gate:
-        a muted machine records its keys locally, as if it had notified. snoozing: the tick may run the snooze step,
-        which with a shared folder needs should_notify, mute included, and no hold.
-        """
-        if self._shared is None:
-            return False, True
-        if self._hold_until is not None:
-            if now < self._hold_until:
-                return True, False
-            self._hold_until = None
-        doc, machine = self._shared.doc, self._shared.machine_id
-        gated = not should_notify(replace(self._config, mute_notifications=False), doc, now, machine_id=machine)
-        return gated, should_notify(self._config, doc, now, machine_id=machine)
-
-    def _rebuild_snoozed(self, key: str, credits: list[Credit], offers: list[Offer], now: datetime) -> Reminder | None:
-        """Rebuild the snoozed reminder with this key from current data, with the current countdown.
-
-        Return None when it is no longer its item's reminder: the item is gone, used or expired, or a smaller offset
-        of it has passed, which the reminders due now cover.
-        """
-        reminders = due_reminders(credits, offers, now, lambda k: k != key, self._tz)
-        return next((r for r in reminders if r.notification.key == key), None)
-
-    def _deliver(self, n: Notification, keys: Sequence[str], now: datetime,
-                 quiet_until: datetime | None, gated: bool, shared: bool = True) -> _Delivery:
-        """Show n, or say why not: muted (its keys recorded, on this machine only), gated, held for quiet hours
-        (until quiet_until; a CRITICAL notification goes out during quiet hours too) or failed.
-
-        keys are recorded once n has been shown or muted; with shared False, they stay on this machine either way.
-        """
-        if self._config.mute_notifications:
-            self._store.record_sent(keys, now, shared=False)
-            log.info("Muted %s", _log_key(n.key))
-            return _Delivery.MUTED
-        if gated:
-            return _Delivery.GATED
-        if quiet_until is not None and n.urgency < Urgency.CRITICAL:
-            return _Delivery.HELD
-        if self._notifier.send(n) is None:   # the notifier logs why
-            return _Delivery.FAILED
-        self._store.record_sent(keys, now, shared=shared)
-        log.info("Sent %s", _log_key(n.key))
-        return _Delivery.SENT
-
-    def _quiet_until(self, now: datetime) -> datetime | None:
-        """Return the end of the quiet hours under way at now, or None outside quiet hours."""
-        quiet_hours = self._config.quiet_hours
-        if quiet_hours is None:
-            return None
-        if self._tz is None:
-            time.tzset()   # follow a change of the system zone, as format_local does
-        local = now.astimezone(self._tz)
-        return quiet_hours.end_after(local) if quiet_hours.contains(local) else None
-
-    # Claude Code copies
-
-    def _scan_if_due(self, now: datetime) -> None:
-        """Scan at the first tick, then hourly, in a worker thread: a scan may run claude --version for up to 10 s."""
-        if self._binaries is None or (self._scan_task is not None and not self._scan_task.done()):
-            return
-        if self._scanned_at is not None and timedelta(0) <= now - self._scanned_at < SCAN_EVERY:
-            return
-        self._scan_task = self._spawn(self._scan_off_the_loop(self._scans))
-
-    async def _scan_off_the_loop(self, seen: int) -> None:
-        before = self.warnings()
-        await asyncio.to_thread(self._scan, seen)
-        if self.warnings() != before:
-            self._publish(self._clock.now())
-
-    def _scan(self, seen: int) -> list[FoundBinary]:
-        """Scan for Claude Code copies and cache the list; called in worker threads.
-
-        When a scan finished since the caller read _scans as seen (it waited for that scan), take its list instead.
-        """
-        with self._scan_lock:
-            if self._scans != seen and self._found is not None:
-                return self._found
-            try:
-                found = self._binaries()
-            except Exception as e:
-                log.warning("Looking for Claude Code failed (%s)", type(e).__name__)
-                found = self._found or []
-            self._found, self._scanned_at = found, self._clock.now()
-            self._scans += 1
-            return found
-
-    def _older_copies(self) -> list[FoundBinary]:
-        found = self._found
-        return older_claude_copies(found) if self._binaries is not None and found else []
-
-    def _old_copy_notification(self) -> Notification | None:
-        """One notification per distinct set of older copies, keyed by their sorted versions."""
-        older = self._older_copies()
-        if not older:
-            return None
-        versions = ",".join(_version_text(v) for v in sorted(b.version for b in older))
-        return Notification(f"old-claude-copy:{versions}", "Older Claude Code copies found",
-                            f"Update {len(older)} older Claude Code install(s) to {_version_text(CLAUDE_FLOOR)} or "
-                            "newer: they can sign you out when several run at once.")
+        self._gate.hold_after_pull(self._clock.now())
 
     # The rest
 
@@ -961,29 +725,6 @@ def _rate_limits_update(params: dict, now: datetime) -> ProviderSnapshot | None:
     except Exception:   # not shaped as expected
         return None
     return snapshot if snapshot.windows else None
-
-
-def _log_key(key: str) -> str:
-    """A notification key as logs show it: a credit id in it is replaced by ~ and the first 8 hex digits of its
-    SHA-256, as in credit:~1a2b3c4d:24h and new-credit:~1a2b3c4d. Other keys carry no credit id and pass unchanged."""
-    if key.startswith("new-credit:"):
-        return "new-credit:" + _short_hash(key.removeprefix("new-credit:"))
-    if key.startswith("credit:"):
-        credit_id, colon, label = key.removeprefix("credit:").rpartition(":")
-        return f"credit:{_short_hash(credit_id)}:{label}" if colon else "credit:" + _short_hash(label)
-    return key
-
-
-def _short_hash(text: str) -> str:
-    return "~" + hashlib.sha256(text.encode()).hexdigest()[:8]
-
-
-def _is_executable(path: Path) -> bool:
-    return path.is_file() and os.access(path, os.X_OK)
-
-
-def _version_text(version: tuple[int, ...]) -> str:
-    return ".".join(map(str, version))
 
 
 async def _cancel(tasks: list[asyncio.Task]) -> None:
