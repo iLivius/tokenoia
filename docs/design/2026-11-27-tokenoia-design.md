@@ -414,7 +414,7 @@ A pure QML Plasma 6 widget (PlasmoidItem). The same widget runs in the panel and
 
 A custom StatusNotifierItem plus dbusmenu, implemented in the service with Gio. Qt's tray class can't set the GNOME label.
 
-- **Label** (`XAyatanaLabel`, shown by GNOME): each provider's glyph and its fullest main window, for example `C 34% · X 22%`. A provider with no fresh data shows `C –`.
+- **Label** (`XAyatanaLabel`, shown by GNOME): each provider's glyph and its fullest window shown at a glance (7.7.1), for example `C 34% · X 22%`. A provider with no fresh data shows `C –`.
 - **Icon** (IconPixmap, for KDE): a two-bar meter, Claude left and Codex right. At 22 px it keeps the Phase 0 geometry (bars 7 px wide, 4 px apart); 16, 32, 44 and 64 px are scaled from it.
 - **Tooltip** (for KDE): a title plus an HTML subtitle with the breakdown. Always set the title.
 - **Menu** (GNOME shows it on a single click; `ItemIsMenu` is true, so a left click on KDE opens it too):
@@ -473,7 +473,7 @@ The user chose from live mockups of the panel widget, the tray item, the dashboa
   - Plasma draws the panel popup's frame and the blur behind it. The Transparent theme clears Tokenoia's own background inside that frame, so the popup never gets clearer than the Plasma style.
   - The desktop widget draws its own background, so it can go fully clear.
   - The dashboard gets no blur, so a transparent dashboard is hard to read over busy windows. It starts in the System theme.
-  - The desktop draws the tray's menu and tooltip in its own style. The tray icon is the two-bar meter in both looks (Claude left, Codex right, each showing its fuller window), because dials don't read at 22 px.
+  - The desktop draws the tray's menu and tooltip in its own style. The tray icon is the two-bar meter in both looks (Claude left, Codex right, each showing its fullest glance window), because dials don't read at 22 px.
 - **Priorities:** the panel widget with its popup and the dashboard get the most polish; the desktop widget comes after them.
 - **Design tokens:** one palette (light, dark and transparent, taken from the mockups) shared by every QML surface.
 

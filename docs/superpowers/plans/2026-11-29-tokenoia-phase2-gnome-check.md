@@ -31,14 +31,14 @@ systemctl --user enable --now tokenoia.service
 
 Wait up to a minute after the start.
 
-**You should see:** a label in the top bar like `C 34% · X 22%`, with a small icon beside it. `C` is Claude and `X` is Codex. Each number is that provider's fullest main window (5h, weekly or monthly). A provider that has not been read yet shows `C –` for a moment.
+**You should see:** a label in the top bar like `C 34% · X 22%`, with a small icon beside it. `C` is Claude and `X` is Codex. Each number is that provider's fullest window shown at a glance: its main windows (5h, weekly, monthly), and any other window that has reached the lower threshold (80 % by default). A provider that has not been read yet shows `C –` for a moment.
 
 ## 3. The menu and Refresh
 
 Click the label once.
 
 **You should see, in this order:**
-- one row per main window, like "Claude 5h 34% · resets 14:05";
+- one row per window shown at a glance, like "Claude 5h 34% · resets 14:05";
 - a line like "Codex: 2 resets, next expires in 3 d", if Codex reports reset credits;
 - one line per offer you added and have not used;
 - "Refresh" last.
@@ -47,7 +47,7 @@ There is no "Open dashboard" and no "Settings": they come in Phase 3.
 
 Click "Refresh" and wait up to a minute.
 
-**You should see:** the menu closes, and the numbers update within a minute. Tokenoia limits reads (Claude every 2 minutes at most, Codex every 2 minutes), so a Refresh within 2 minutes of the last read changes nothing. If the numbers are the same, wait 2 minutes and try once more before you report it.
+**You should see:** the menu closes, and the numbers update within a minute. Tokenoia limits reads: Claude at most every 2 minutes (every 15 with `helper_mode = "on-demand"`), Codex every 2 minutes. While Claude has rate-limited the checks, Tokenoia waits for the time Claude named, and Refresh does nothing for Claude. A Refresh inside those gaps changes nothing. If the numbers are the same, wait 2 minutes and try once more before you report it.
 
 ## 4. Double click
 
@@ -86,7 +86,7 @@ This step checks what happens without the tray. It shows its notification only o
 2. Restart the session: log out and back in.
 3. Wait 90 seconds after the login.
 
-**You should see:** one notification "No tray found", saying that Tokenoia can't show its tray item and to switch on Ubuntu AppIndicators in the Extensions app. It comes about a minute after the service starts.
+**You should see:** one notification "No tray found", saying that Tokenoia can't show its tray item and to switch on Ubuntu AppIndicators in the Extensions app. It comes about a minute after the service starts. If you set `quiet_hours` in `~/.config/tokenoia/config.toml` and the login falls inside them, the notification waits until they end.
 
 4. Log out and back in once more, and wait 3 minutes.
 
@@ -100,7 +100,7 @@ This step checks what happens without the tray. It shows its notification only o
 tokenoia status
 ```
 
-**You should see:** each provider's windows with their percentages, and the reset credits and offers. For each provider, the label's number is the highest percentage among its main windows (5h, weekly, monthly). Rounded to the whole number, they agree, to within a read that came in between. `tokenoia status --json` also has a `view` key with the same numbers.
+**You should see:** each provider's windows with their percentages, and the reset credits and offers. For each provider, the label's number is the highest percentage among the windows shown at a glance, which are exactly the rows in the tray menu (step 3). Compare the label with the highest of those rows, rounded to the whole number. They agree, to within a read that came in between. Do not compare with every window in `tokenoia status`: a window that is not shown at a glance (below 80 %, and not a main one) can be higher than the label. For a second check, `tokenoia status --json` has a `view` key, and in `view.providers[].meters[]` the windows with `"glance": true` are the ones the label draws from.
 
 ## What to send back
 
