@@ -1,13 +1,14 @@
 """The service drives the tray item: an update at every publish and tick, the widget's presence, the Refresh click and
 the "no tray" notice. The tray is a fake that records its updates; nothing here touches a bus.
 """
+import json
 import tempfile
 import unittest
 from datetime import timedelta
 from pathlib import Path
 
 from tests.test_service_flow import (BERLIN, CLAUDE, CODEX, T0, FailingNotifier, FakeClaude, FakeCodex, FakeMonotonic,
-                                     StubApi, wait_until)
+                                     StubApi, snap_weekly, wait_until)
 from tokenoia.config import Config
 from tokenoia.service import NO_TRAY_GRACE, Service
 from tokenoia.store import Store
@@ -29,6 +30,11 @@ class FakeTray:
         pass
 
 
+class RaisingTray(FakeTray):
+    def update(self, content):
+        raise RuntimeError("the tray failed")
+
+
 class ServiceTrayTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -41,6 +47,7 @@ class ServiceTrayTest(unittest.IsolatedAsyncioTestCase):
         self.claude = FakeClaude(self.clock, self.calls)
         self.codex = FakeCodex(self.clock, self.calls)
         self.tray = FakeTray()
+        self.api = StubApi(self.calls)
         self.svc = self.make()
 
     async def asyncTearDown(self):
@@ -51,7 +58,7 @@ class ServiceTrayTest(unittest.IsolatedAsyncioTestCase):
 
     def make(self, **kwargs):
         svc = Service(Config(claude_helper_mode="long-lived"), self.store, self.notifier, self.clock, BERLIN,
-                      claude=self.claude, codex=self.codex, api=StubApi(self.calls), monotonic=self.monotonic,
+                      claude=self.claude, codex=self.codex, api=self.api, monotonic=self.monotonic,
                       state_json=self.dir / "run" / "state.json", machine_id="m1", **kwargs)
         svc.tray = self.tray
         self.services = [*self.services, svc]
@@ -88,6 +95,24 @@ class ServiceTrayTest(unittest.IsolatedAsyncioTestCase):
     async def test_tray_refresh_reads(self):
         self.svc._refresh_all()
         await wait_until(lambda: self.claude.reads == 1 and self.codex.reads == 1)
+
+    async def test_tray_failure_never_breaks_reads_or_ticks(self):
+        svc = self.make(desktop="ubuntu:GNOME")
+        svc.tray = RaisingTray()
+        self.codex.queue(snap_weekly(70), snap_weekly(81))
+        with self.assertLogs("tokenoia.service", "WARNING") as logs:
+            await svc.start()   # the start publishes
+            await svc.read_now(CODEX)
+            snapshot = await svc.read_now(CODEX)
+            self.advance(NO_TRAY_GRACE * 2)
+            svc.tick()
+        self.assertEqual(snapshot.windows[0].used_percent, 81.0)
+        self.assertEqual(self.titles(), ["Codex weekly limit at 81 %", "No tray found"])   # the tick delivered
+        self.assertTrue(self.api.events)   # the read's events were emitted
+        self.assertEqual(json.loads((self.dir / "run" / "state.json").read_text())["providers"]["codex"]["windows"][0]
+                         ["used_percent"], 81.0)
+        self.assertIn("The tray item can't be updated (RuntimeError)", logs.output[0])
+        svc.tray = None   # the close at teardown publishes again
 
     async def test_no_tray_notice_waits_for_grace(self):
         svc = self.make(desktop="ubuntu:GNOME")

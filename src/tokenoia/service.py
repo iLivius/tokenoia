@@ -628,9 +628,13 @@ class Service:
 
     def _refresh_tray(self, now: datetime, doc: dict | None = None) -> None:
         """Show the view of the state document (built here unless the caller has it) in the tray item."""
-        if self.tray is not None:
+        if self.tray is None:
+            return
+        try:   # the tray is a view: its failure never reaches a read, the start, a tick or a D-Bus handler
             view = (doc or self._state_doc(now))["view"]
             self.tray.update(tray_content(view, self._presence.active, self._config.tray_show))
+        except Exception as e:
+            log.warning("The tray item can't be updated (%s)", type(e).__name__)
 
     def _refresh_all(self) -> None:
         """The tray's Refresh: read every provider that is switched on, as the widget's refresh does."""
