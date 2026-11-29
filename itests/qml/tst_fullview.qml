@@ -27,6 +27,18 @@ TestCase {
 
     function texts(item) { return shownTexts(item).map(t => t.text) }
 
+    // The Rectangle the view draws its background with.
+    function background(view) {
+        for (let i = 0; i < view.children.length; i++) {
+            const child = view.children[i]
+            if (child.radius !== undefined && child.border !== undefined)
+                return child
+        }
+        return null
+    }
+
+    function alpha(colour) { return Math.round(colour.a * 255) }
+
     function test_banner_follows_the_service() {
         verify(texts(createTemporaryObject(fullC, tc, {serviceUp: false})).indexOf(tc.banner) >= 0)
         verify(texts(createTemporaryObject(fullC, tc, {serviceUp: true})).indexOf(tc.banner) < 0)
@@ -40,6 +52,35 @@ TestCase {
             const t = shown.filter(t => t.text === want)[0]
             verify(t !== undefined, want)
             compare(t.textFormat, Text.PlainText, want)
+        }
+    }
+
+    // On its own background (the desktop, and the panel's own popup in the Transparent theme) the view goes as clear
+    // as the setting says, inside a border.
+    function test_own_background_has_no_floor() {
+        const at75 = background(createTemporaryObject(fullC, tc, {ownBackground: true, theme: "transparent",
+                                                                  transparency: 75}))
+        compare(alpha(at75.color), 0x40)
+        compare(at75.border.width, 1)
+        const at90 = background(createTemporaryObject(fullC, tc, {ownBackground: true, theme: "transparent",
+                                                                  transparency: 90}))
+        compare(alpha(at90.color), 0x1a)
+    }
+
+    // Over Plasma's own popup background the tint keeps at least 45 % opacity, so white text stays readable.
+    function test_plasma_popup_tint_keeps_its_floor() {
+        const tint = background(createTemporaryObject(fullC, tc, {theme: "transparent", transparency: 90}))
+        compare(alpha(tint.color), 0x73)
+        compare(tint.border.width, 0)
+    }
+
+    // On its own background the text gets the soft shadow from 70 % transparency up.
+    function test_own_background_text_shadow_from_70() {
+        for (const [transparency, style] of [[70, Text.Raised], [60, Text.Normal]]) {
+            const f = createTemporaryObject(fullC, tc, {ownBackground: true, theme: "transparent", transparency})
+            const title = shownTexts(f).filter(t => t.text === "Tokenoia")[0]
+            verify(title !== undefined)
+            compare(title.style, style, "at " + transparency + " %")
         }
     }
 }

@@ -3,7 +3,7 @@
 // It always takes the panel's own colours, whatever the Theme setting: Light or Dark text on a panel of the other
 // kind would be unreadable (design 6.4). It has no timer of its own; the pace marks move with main.qml's clock. The
 // marks show no tooltip of their own here: Plasma shows the widget's tooltip, and one drawn inside the panel would be
-// cut off at its edge.
+// cut off at its edge. A click opens or closes the popup through main.qml, which knows which popup the theme takes.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -16,11 +16,15 @@ import "format.js" as Format
 MouseArea {
     id: root
 
-    required property PlasmoidItem plasmoidItem
     property var view: null
     property string look: "cockpit"
     property bool vertical: false
     property real nowMs: Date.now()
+    // Whether the widget's popup is open: Plasma's, or Tokenoia's own in the Transparent theme.
+    property bool popupOpen: false
+
+    // A click: open the popup (open is true) or close the open one.
+    signal popupRequested(bool open)
 
     readonly property var providers: view && view.providers ? view.providers : []
     readonly property var items: view && view.items ? view.items : []
@@ -37,7 +41,7 @@ MouseArea {
     readonly property real contentWidth: providers.length > 0 ? grid.implicitWidth : placeholder.width
     readonly property real contentHeight: providers.length > 0 ? grid.implicitHeight : placeholder.height
     // Read at press time: a press outside the open popup closes it before the click lands.
-    property bool wasExpanded: false
+    property bool wasOpen: false
 
     // The panel sizes the widget along its length from these; across, the widget takes the panel's thickness.
     Layout.minimumWidth: vertical ? -1 : contentWidth
@@ -49,8 +53,8 @@ MouseArea {
     Accessible.name: "Tokenoia"
     Accessible.description: view && view.summary ? view.summary.join(", ") : ""
 
-    onPressed: wasExpanded = plasmoidItem.expanded
-    onClicked: plasmoidItem.expanded = !wasExpanded
+    onPressed: wasOpen = popupOpen
+    onClicked: popupRequested(!wasOpen)
 
     function paceOf(m) { return Format.pace(Format.parseIso(m.starts_at), Format.parseIso(m.resets_at), root.nowMs) }
     function levelOf(m) { return m.level || "normal" }

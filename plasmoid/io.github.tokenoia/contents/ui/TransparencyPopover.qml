@@ -23,7 +23,8 @@ Item {
     property int edge: PlasmaCore.Types.BottomEdge
     // The saved transparency, in percent.
     property int value: 40
-    // In a panel, Plasma's popup frame stays behind the tint, so it never clears fully; the desktop widget can.
+    // As in the mockups: up to 90 % for the panel's popup, which opens over windows, and 100 % on the desktop widget,
+    // which sits on the wallpaper.
     readonly property int maximum: desktop ? 100 : 90
 
     // The user moved the slider to `percent`.

@@ -26,12 +26,15 @@ function _hex2(n) {
     return s.length < 2 ? "0" + s : s
 }
 
-function _withOpacity(rgbHex, opacity) {
-    return "#" + _hex2(opacity * 255) + rgbHex
+// rgbHex at an opacity in percent. The alpha is worked out from whole numbers, so an exact half rounds up: in floating
+// point 1 - 90 / 100 comes out just under 0.1, which would round 25.5 down.
+function _withOpacity(rgbHex, percent) {
+    return "#" + _hex2(percent * 255 / 100) + rgbHex
 }
 
+// The opacity in percent for a transparency in percent.
 function _opacity(transparency) {
-    return Math.max(0, Math.min(1, 1 - transparency / 100))
+    return Math.max(0, Math.min(100, 100 - transparency))
 }
 
 // theme: "system" | "light" | "dark" | "transparent". A fresh object, so callers may not alter PALETTES.
@@ -58,9 +61,9 @@ function text(level, pal) {
     return level === "warn" ? pal.wa : level === "critical" ? pal.cr : pal.tx
 }
 
-// Tint behind the popup in transparent mode; never below 45 % opacity.
+// The Transparent theme's tint over Plasma's own popup background; never below 45 % opacity.
 function popupTint(transparency) {
-    return _withOpacity("161820", Math.max(0.45, _opacity(transparency)))
+    return _withOpacity("161820", Math.max(45, _opacity(transparency)))
 }
 
 // A palette colour without its alpha ("#400e1016" becomes "#0e1016"), for what must stay legible over anything,

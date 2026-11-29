@@ -11,7 +11,8 @@ Item {
     property var pal
     property real nowMs: Date.now()
 
-    // The desktop widget's text shadow: FullView puts its colour in pal.shadow from 70 % transparency up.
+    // The text shadow FullView gives the Transparent theme on its own background: from 70 % transparency up it puts
+    // the shadow's colour in pal.shadow.
     readonly property int textStyle: pal && pal.shadow ? Text.Raised : Text.Normal
     readonly property color textStyleColor: pal && pal.shadow ? pal.shadow : "transparent"
 

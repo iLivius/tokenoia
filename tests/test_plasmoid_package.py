@@ -16,6 +16,28 @@ _KCFG = "{http://www.kde.org/standards/kcfg/1.0}"
 _QUOTED_IMPORT = re.compile(r'^\s*import\s+"([^"]+)"', re.MULTILINE)
 
 
+def _block(text: str, opening: str) -> str:
+    """The QML block that `opening` (ending in "{") starts, from its opening brace to the matching closing one."""
+    start = text.index(opening) + len(opening) - 1
+    depth = 0
+    for end in range(start, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[end], 0)
+        if depth == 0:
+            return text[start:end + 1]
+    raise AssertionError(f"no closing brace for {opening!r}")
+
+
+def _own_lines(block: str) -> set[str]:
+    """A block's own bindings and handlers, one per line, leaving out those of the objects nested in it."""
+    lines, depth = set(), 0
+    for line in block.splitlines():
+        stripped = line.strip()
+        if depth == 1 and stripped and not stripped.startswith("//") and not {"{", "}"} & set(stripped):
+            lines.add(stripped)
+        depth += line.count("{") - line.count("}")
+    return lines
+
+
 class PlasmoidPackageTest(unittest.TestCase):
     def test_metadata(self) -> None:
         meta = json.loads((PKG / "metadata.json").read_text(encoding="utf-8"))
@@ -87,6 +109,28 @@ class PlasmoidPackageTest(unittest.TestCase):
         self.assertIn('text: "Configure Tokenoia…"', full)
         main = (UI / "main.qml").read_text(encoding="utf-8")
         self.assertIn('internalAction("configure")', main)
+
+    def test_transparent_theme_opens_own_popup(self) -> None:
+        """In a panel, the Transparent theme sends a click to Tokenoia's own frameless dialog instead of Plasma's
+        popup; the dialog holds a FullView wired as the popup's is, drawing its own background (spec 7.7.6)."""
+        main = (UI / "main.qml").read_text(encoding="utf-8")
+        self.assertIn('readonly property bool usesOwnPopup: inPanel && Plasmoid.configuration.theme === "transparent"',
+                      main)
+        route = _block(main, "function setPopupOpen(open: bool) {")
+        for word in ("root.usesOwnPopup", "root.expanded = open", "ownPopup.visible = true",
+                     "ownPopup.visible = false"):
+            self.assertIn(word, route)
+        compact = _own_lines(_block(main, "compactRepresentation: CompactView {"))
+        self.assertIn("onPopupRequested: open => root.setPopupOpen(open)", compact)
+        dialog = _block(main, "PlasmaCore.Dialog {")
+        for line in ("backgroundHints: PlasmaCore.Dialog.NoBackground", "visualParent: root.compactRepresentationItem",
+                     "hideOnWindowDeactivate: true"):
+            self.assertIn(line, _own_lines(dialog))
+        own = _own_lines(_block(dialog, "mainItem: FullView {"))
+        self.assertIn("ownBackground: true", own)
+        full = _own_lines(_block(main, "fullRepresentation: FullView {"))
+        self.assertIn("ownBackground: root.planar", full)
+        self.assertLessEqual(full - {"desktop: root.planar", "ownBackground: root.planar"}, own)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,8 @@
 // The popup, following the mockups' popup(), and the whole widget on the desktop: "Tokenoia" with Refresh and ⋮, a
 // ProviderCard per provider in the chosen look, the credits and offers, the even-pace legend and the age of the data.
-// In the panel popup it paints the chosen theme over Plasma's own popup; on the desktop it draws its own rounded
-// background, which can go fully transparent. The ⋮ menu reports choices as signals; main.qml saves them. Spec:
+// In Plasma's popup it paints the chosen theme over Plasma's own background. On the desktop, and in the panel's own
+// popup in the Transparent theme, it draws its own rounded background instead, which goes as clear as the setting
+// says. The ⋮ menu reports choices as signals; main.qml saves them. Spec:
 // docs/superpowers/specs/2026-11-29-tokenoia-phase2-glance-design.md 8.3 and 8.4.
 pragma ComponentBehavior: Bound
 
@@ -28,6 +29,9 @@ Item {
     property int transparency: 40
     // True on the desktop, where this view is the whole widget.
     property bool desktop: false
+    // True where nothing of Plasma's is drawn behind this view: on the desktop, and in the panel's own popup in the
+    // Transparent theme (main.qml).
+    property bool ownBackground: false
     property real nowMs: Date.now()
 
     signal refreshRequested()
@@ -45,8 +49,9 @@ Item {
     readonly property var items: view && view.items ? view.items : []
     readonly property bool systemIsDark: Kirigami.ColorUtils.brightnessForColor(Kirigami.Theme.backgroundColor)
                                          === Kirigami.ColorUtils.Dark
-    // From 70 % transparency up, the desktop's white text gets a soft shadow so it stays readable on the wallpaper.
-    readonly property bool shadowed: desktop && theme === "transparent" && transparency >= 70
+    // From 70 % transparency up, white text on the view's own background gets a soft shadow, so it stays readable over
+    // the wallpaper or the windows that show through.
+    readonly property bool shadowed: ownBackground && theme === "transparent" && transparency >= 70
     readonly property string shadowColor: "#99000000"
     readonly property int textStyle: shadowed ? Text.Raised : Text.Normal
     // The cards, the list and the legend raise their text when the palette carries a shadow colour.
@@ -76,9 +81,13 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: root.desktop ? 12 : 10
-        // In the popup, the Transparent theme's tint keeps at least 45 % opacity over Plasma's own background.
-        color: !root.desktop && root.theme === "transparent" ? Palette.popupTint(root.transparency) : root.pal.bg
-        border.width: root.desktop ? 1 : 0
+        // Over Plasma's own background, the Transparent theme's tint keeps at least 45 % opacity, so white text stays
+        // readable over a light Plasma style. A click opens the widget's own popup in that theme, so Plasma's popup
+        // shows it only when Plasma opens the popup itself, as from the widget's keyboard shortcut.
+        color: !root.ownBackground && root.theme === "transparent" ? Palette.popupTint(root.transparency)
+                                                                    : root.pal.bg
+        // Plasma's popup has a frame of its own; on its own background the view draws its edge itself.
+        border.width: root.ownBackground ? 1 : 0
         border.color: root.pal.bd
     }
 

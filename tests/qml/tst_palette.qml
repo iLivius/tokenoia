@@ -15,6 +15,13 @@ TestCase {
         compare(Palette.resolve("transparent", false, 75).tx, "#ffffff")
     }
 
+    // An exact half rounds up: at 90 % the opacity is 0.1, and 25.5 of 255 makes 0x1a.
+    function test_resolve_rounds_halves_up() {
+        compare(Palette.resolve("transparent", false, 90).bg, "#1a0e1016")
+        compare(Palette.resolve("transparent", false, 70).bg, "#4d0e1016")
+        compare(Palette.resolve("transparent", false, 100).bg, "#000e1016")
+    }
+
     function test_fill_and_text() {
         var light = Palette.resolve("light", false, 0)
         compare(Palette.fill("normal", light), "#1f6feb")
