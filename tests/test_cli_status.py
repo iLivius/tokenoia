@@ -1,7 +1,9 @@
 import copy
 import io
 import json
+import os
 import tempfile
+import time
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
@@ -10,7 +12,7 @@ from zoneinfo import ZoneInfo
 from tokenoia.cli import format_status, main
 from tokenoia.paths import config_path, state_json_path
 from tokenoia.state_doc import write_state_json
-from tokenoia.timeutil import FakeClock
+from tokenoia.timeutil import FakeClock, parse_iso
 
 NOW = datetime(2026, 11, 28, 10, 5, tzinfo=UTC)
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -141,7 +143,34 @@ class CliStatusTest(unittest.TestCase):
     def test_json_fallback_is_stale(self):
         write_state_json(self.state_json, DOC)
         code, out, _ = self.cli("status", "--json", bus_call=raise_connection_error)
-        self.assertEqual((code, json.loads(out)), (0, {**DOC, "stale": True}))
+        got = json.loads(out)
+        self.assertIn("view", got)   # rebuilt
+        self.assertEqual((code, {k: v for k, v in got.items() if k != "view"}), (0, {**DOC, "stale": True}))
+
+    def test_status_json_rebuilds_view_from_saved_state(self):
+        # view_sample.json is made with tz=UTC and the CLI rebuilds with the system zone, so pin the zone.
+        old = os.environ.get("TZ")
+        def restore():
+            os.environ.pop("TZ", None) if old is None else os.environ.__setitem__("TZ", old)
+            time.tzset()
+        self.addCleanup(restore)
+        os.environ["TZ"] = "UTC"
+        time.tzset()
+        write_state_json(self.state_json, {**DOC, "view": {}})
+        clock = FakeClock(parse_iso(DOC["generated_at"]))
+        code, out, _ = self.cli("status", "--json", bus_call=raise_connection_error, clock=clock)
+        sample = json.loads((Path(__file__).parent / "fixtures" / "view_sample.json").read_text(encoding="utf-8"))
+        got = json.loads(out)
+        self.assertEqual((code, got["stale"], got["view"]), (0, True, sample))
+
+    def test_status_json_keeps_saved_view_when_config_is_invalid(self):
+        config_path(self.env).parent.mkdir(parents=True, exist_ok=True)
+        config_path(self.env).write_text("[[[ not toml", encoding="utf-8")
+        write_state_json(self.state_json, {**DOC, "view": {"saved": True}})
+        code, out, err = self.cli("status", "--json", bus_call=raise_connection_error)
+        self.assertEqual((code, json.loads(out)["view"]), (0, {"saved": True}))
+        self.assertTrue(err)
+        json.loads(out)
 
     def test_fallback_to_state_json(self):
         write_state_json(self.state_json, {**DOC, "generated_at": "2026-11-28T10:00:00Z"})

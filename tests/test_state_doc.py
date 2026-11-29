@@ -7,8 +7,10 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from tokenoia.model import HEALTH_OK, Credit, Offer, Provider, ProviderSnapshot, Window, WindowKind
+from tokenoia.model import HEALTH_OK, Credit, Health, Offer, Provider, ProviderSnapshot, Window, WindowKind
 from tokenoia.state_doc import build_state, write_state_json
+from tokenoia.timeutil import parse_iso
+from tokenoia.view import build_view
 
 T0 = datetime(2026, 11, 28, 10, 0, tzinfo=UTC)
 EXP = datetime(2026, 12, 10, 22, 0, tzinfo=UTC)
@@ -44,6 +46,7 @@ class StateDocTest(unittest.TestCase):
     def test_whole_document(self):
         doc = build_state({Provider.CLAUDE: S_CLAUDE, Provider.CODEX: S_CODEX}, [CR2], [OFFER], [WARNING], "secondary",
                           T0)
+        doc.pop("view")   # build_view has its own tests
         self.assertEqual(doc, {
             "version": 1, "generated_at": "2026-11-28T10:00:00Z", "role": "secondary",
             "providers": {
@@ -53,7 +56,7 @@ class StateDocTest(unittest.TestCase):
                            "windows": [{"key": "session", "kind": "5h", "label": "5-hour", "used_percent": 34.0,
                                         "resets_at": "2026-11-28T12:00:00Z", "duration_minutes": 300,
                                         "is_headline": True}],
-                           "credits_available": None, "credits": None, "extra": {}},
+                           "credits_available": None, "credits": None, "extra": {}, "last_good": None},
                 "codex": {"health": {"ok": True, "code": "ok", "message": "", "retry_at": None, "since": None},
                           "plan": "plus", "source": "app-server", "taken_at": "2026-11-28T09:59:00Z",
                           "data_as_of": "2026-11-28T09:59:00Z",
@@ -65,11 +68,33 @@ class StateDocTest(unittest.TestCase):
                           "credits": [{"id": "cr-2", "title": None, "description": "Granted for an outage",
                                        "granted_at": "2026-11-28T10:00:00Z", "expires_at": None,
                                        "status": "available", "reset_type": "rate_limit"}],
-                          "extra": {"x": 1}}},
+                          "extra": {"x": 1}, "last_good": None}},
             "offers": [{"id": "a1b2c3d4", "provider": "claude", "title": "Free full reset",
                         "expires_at": "2026-12-10T22:00:00Z", "link": "https://clau.de/reset", "used": False}],
             "warnings": [WARNING]})
         json.dumps(doc)   # JSON-ready throughout
+
+    def test_last_good_only_for_errored_provider(self):
+        bad = replace(S_CLAUDE, windows=(), health=Health(False, "http-error", "Claude is unreachable"))
+        doc = build_state({Provider.CLAUDE: bad, Provider.CODEX: S_CODEX}, [], [], [], "primary", T0,
+                          last_good={Provider.CLAUDE: S_CLAUDE, Provider.CODEX: S_CODEX})
+        last = doc["providers"]["claude"]["last_good"]
+        self.assertEqual(last["windows"][0]["key"], "session")
+        self.assertEqual(set(last), {"taken_at", "data_as_of", "windows"})
+        self.assertEqual(last["taken_at"], "2026-11-28T09:58:00Z")
+        self.assertIsNone(doc["providers"]["codex"]["last_good"])   # healthy: none, even when one is passed
+        doc = build_state({Provider.CLAUDE: bad}, [], [], [], "primary", T0, last_good={Provider.CLAUDE: None})
+        self.assertIsNone(doc["providers"]["claude"]["last_good"])
+
+    def test_view_included(self):
+        doc = build_state({Provider.CLAUDE: S_CLAUDE, Provider.CODEX: S_CODEX}, [], [], [], "primary", T0)
+        self.assertEqual(doc["view"]["providers"][0]["id"], "claude")
+
+    def test_view_sample_fixture_is_current(self):
+        fixtures = Path(__file__).parent / "fixtures"
+        doc = json.loads((fixtures / "state_doc.json").read_text(encoding="utf-8"))
+        sample = json.loads((fixtures / "view_sample.json").read_text(encoding="utf-8"))
+        self.assertEqual(build_view(doc, (80, 95), parse_iso(doc["generated_at"]), UTC), sample)
 
     def test_missing_provider_is_null(self):
         doc = build_state({}, [CR1], [], [], "primary", T0)

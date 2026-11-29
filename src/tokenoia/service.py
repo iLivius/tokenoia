@@ -600,8 +600,12 @@ class Service:
 
     def _state_doc(self, now: datetime) -> dict:
         providers = [p for p in Provider if self._config.enabled(p)]
-        return build_state({p: self._store.latest_snapshot(p) for p in providers}, self._store.list_credits(),
-                           self._store.list_offers(), self.warnings(), self._config.role, now, providers=providers)
+        latest = {p: self._store.latest_snapshot(p) for p in providers}
+        last_good = {p: self._store.latest_snapshot(p, healthy_only=True)
+                     for p, s in latest.items() if s is not None and not s.health.ok}
+        return build_state(latest, self._store.list_credits(), self._store.list_offers(), self.warnings(),
+                           self._config.role, now, providers=providers, last_good=last_good,
+                           thresholds=self._config.thresholds, tz=self._tz)
 
     def _prune(self, now: datetime) -> None:
         self._last_prune = now   # whether or not it works: the next try comes a day later
