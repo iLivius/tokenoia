@@ -10,6 +10,7 @@ BusName=io.github.tokenoia
 ExecStart=%h/.local/bin/tokenoia service
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 Restart=on-failure
+RestartPreventExitStatus=2
 RestartSec=30
 KillMode=mixed
 TimeoutStopSec=90

@@ -1010,7 +1010,9 @@ def run_service(env: Mapping[str, str] = os.environ) -> int:
     """Run the service until SIGTERM or SIGINT, and return the exit status.
 
     The status is 0 after a signal, 1 when another instance owns the bus name, and 2 when the config file is invalid.
-    The log goes to stderr, which the systemd journal keeps. It names notifications by key, never by their text.
+    The config is read before the name is asked for, so an invalid one exits before systemd sees the service up; its
+    error goes to one desktop notification, best effort, and to stderr. The log goes to stderr, which the systemd
+    journal keeps. It names notifications by key, never by their text.
     """
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     return asyncio.run(_main(env), loop_factory=lambda: GLibEventLoop(GLib.MainContext.default()))
@@ -1042,6 +1044,14 @@ async def _main(env: Mapping[str, str]) -> int:
 
     for signum in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(signum, on_signal)
+    # Before the name: an invalid config then fails the start itself, and the unit's RestartPreventExitStatus=2 keeps
+    # systemd from restarting the service into the same error.
+    try:
+        config = load_config(config_path(env))
+    except ConfigError as e:
+        _notify_start_failure(e)
+        print(e, file=sys.stderr)
+        return 2
     # The name tells systemd (Type=dbus) that the service is up, so it is owned only once a signal can stop it. The
     # connection is the shared one, never closed: closing it would end the process.
     connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
@@ -1050,11 +1060,6 @@ async def _main(env: Mapping[str, str]) -> int:
         return 1
     if stopping is not None:   # a signal came while the bus answered
         return 0
-    try:
-        config = load_config(config_path(env))
-    except ConfigError as e:
-        print(e, file=sys.stderr)
-        return 2
     store = Store(db_path(env))
     watch: _SharedWatch | None = None
     try:
@@ -1095,10 +1100,25 @@ async def _main(env: Mapping[str, str]) -> int:
             ticking = loop.create_task(_tick_forever(service))
         await stopped.wait()
     finally:
-        if watch is not None:
-            watch.close()
-        store.close()
+        try:
+            if service is not None:   # done already after a signal; not after a start() that raised
+                await service.close()
+        finally:
+            if watch is not None:
+                watch.close()
+            store.close()
     return 0
+
+
+def _notify_start_failure(error: ConfigError) -> None:
+    """Show why the service couldn't start, naming the config file and the key, in one desktop notification: best
+    effort, so nothing when no session bus can be reached. A failed send is logged by the notifier."""
+    try:
+        connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    except GLib.Error:
+        return
+    DBusNotifier(connection).send(Notification("start-failed", "Tokenoia couldn't start",
+                                               f"{error}. Fix it, then run systemctl --user restart tokenoia."))
 
 
 def _codex_resolver(config: Config, env: Mapping[str, str]) -> Callable[[], FoundBinary | None]:

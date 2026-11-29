@@ -131,7 +131,9 @@ _EVENT_COLUMNS = "kind, provider, window_key, at, detail, key, notify"
 
 class Store:
     def __init__(self, path: Path) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        """Open the database at path, creating it, and its folder with mode 0700 (an existing folder keeps its mode),
+        when missing."""
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._db = sqlite3.connect(path, autocommit=True)
         try:
             # The timeout comes first, so the steps below wait for locks the other process holds (all but one

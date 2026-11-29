@@ -132,5 +132,22 @@ class StoreSnapshotsTest(unittest.TestCase):
         self.assertEqual(self.store.latest_snapshot(Provider.CLAUDE).windows[0].used_percent, 3.0)
 
 
+class StoreFolderTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def test_new_state_folder_is_private(self):
+        folder = self.tmp / "state" / "tokenoia"
+        Store(folder / "tokenoia.db").close()
+        self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+
+    def test_existing_folder_keeps_its_mode(self):
+        folder = self.tmp / "tokenoia"
+        folder.mkdir()
+        folder.chmod(0o755)
+        Store(folder / "tokenoia.db").close()
+        self.assertEqual(folder.stat().st_mode & 0o777, 0o755)
+
+
 if __name__ == "__main__":
     unittest.main()

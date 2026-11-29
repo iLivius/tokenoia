@@ -23,7 +23,7 @@ def machine_id(path: Path = Path("/etc/machine-id"), fallback: Path | None = Non
         # An empty fallback (an interrupted first write) would hash to the same id on every such machine.
         if not contents:
             contents = uuid4().hex.encode()
-            fallback.parent.mkdir(parents=True, exist_ok=True)
+            fallback.parent.mkdir(mode=0o700, parents=True, exist_ok=True)   # the state folder, private
             fallback.write_bytes(contents + b"\n")
     return sha256(b"tokenoia:" + contents).hexdigest()[:16]
 

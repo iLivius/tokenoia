@@ -26,7 +26,9 @@ tokenoia status                                  # a minute later: the limits
 
 `make install-user` copies the package to `~/.local/lib/tokenoia` and puts the `tokenoia` command in `~/.local/bin`, which must be on your PATH (on Ubuntu, it is from the next login once the folder exists). The unit goes to `~/.config/systemd/user` and the desktop entry to `~/.local/share/applications`. To update, run `make install-user` again, then `systemctl --user restart tokenoia.service`. The service logs to the journal: `journalctl --user -u tokenoia`.
 
-If the service fails to start five times within ten minutes, systemd stops restarting it. Find the cause in `journalctl --user -u tokenoia` (an invalid `config.toml` names the file and the key), fix it, then run `systemctl --user reset-failed tokenoia` and `systemctl --user start tokenoia`.
+An invalid `config.toml` stops the service at its start: `systemctl --user start` reports the failure, a notification and the journal name the file and the key, and systemd leaves the service stopped rather than restarting it. Fix the file, then run `systemctl --user restart tokenoia`.
+
+After other failures, systemd restarts the service 30 seconds later. If it fails to start five times within ten minutes, systemd stops restarting it. Find the cause in `journalctl --user -u tokenoia`, fix it, then run `systemctl --user reset-failed tokenoia` and `systemctl --user start tokenoia`.
 
 `make uninstall-user` stops and disables the service and removes what `make install-user` installed. Your data in `~/.local/state/tokenoia` and your settings in `~/.config/tokenoia` stay.
 
@@ -95,7 +97,7 @@ Nothing. It never opens `~/.claude/.credentials.json` or `~/.codex/auth.json`, n
 - **Codex:** one `codex app-server`, the same program the Codex extension runs, asked only for the account, the rate limits and the reset credits. Like the extension's, it refreshes its own login when it has to.
 - **`tokenoia login claude`** runs Claude Code's own `claude auth login` in your terminal; Tokenoia never sees what you type.
 
-Tokenoia stores usage numbers, events, offers, the reset credits' titles and expiry times, and a notification log, in `~/.local/state/tokenoia/tokenoia.db`. An account appears there only as a salted hash of its id. Redeeming a Codex reset credit is turned off until a later release adds a confirmation dialog.
+Tokenoia stores usage numbers, events, offers, the reset credits' titles and expiry times, and a notification log, in `~/.local/state/tokenoia/tokenoia.db`. An account appears there only as a salted hash of its id. With a shared folder, `tokenoia-shared.json` in the folder you chose holds your offers' titles and links, the keys of the reminders and notifications sent (a Codex reset credit's key includes the credit's id), snoozes, and each machine's heartbeat under a hashed machine id. Redeeming a Codex reset credit is turned off until a later release adds a confirmation dialog.
 
 ## Development
 
@@ -103,5 +105,5 @@ Tokenoia runs on the system Python (3.13 or later; Ubuntu 26.04 ships 3.14) and 
 
 ```sh
 make test               # unit tests
-make test-integration   # integration tests, on a private D-Bus session bus (dbus-run-session)
+make test-integration   # integration tests, on a private D-Bus session bus (dbus-run-session); they run no other way
 ```

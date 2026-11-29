@@ -1,9 +1,10 @@
 """tokenoia service as a child process, on the private bus of make test-integration.
 
-The child must never call Notify. That bus reads the host's service files, so a Notify while nobody owns
-org.freedesktop.Notifications would start the host's notification daemon (plasma_waitforname on Kubuntu), which
-outlives the bus. So the child's config mutes notifications. Its folders point into a temporary folder, its PATH is
-an empty folder there, and both provider binaries are /bin/false, so it never finds or starts a real claude or codex.
+The child must never call Notify while nobody owns org.freedesktop.Notifications. That bus reads the host's service
+files, so such a Notify would start the host's notification daemon (plasma_waitforname on Kubuntu), which outlives the
+bus. So the child's config mutes notifications, and the test of an invalid config, whose notification no config can
+mute, runs a fake server. The child's folders point into a temporary folder, its PATH is an empty folder there, and
+both provider binaries are /bin/false, so it never finds or starts a real claude or codex.
 """
 import json
 import os
@@ -13,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+import warnings
 from pathlib import Path
 
 # Imported at module level, during test discovery: PyGObject 3.56 raises DeprecationWarnings of its own while it
@@ -20,6 +22,7 @@ from pathlib import Path
 from gi.repository import Gio, GLib
 
 import tokenoia
+from itests.test_notifier_dbus import FakeNotificationServer
 from tokenoia.shared import SHARED_FILE, read_shared
 
 NAME = "io.github.tokenoia"
@@ -33,6 +36,15 @@ binary = "/bin/false"
 [codex]
 binary = "/bin/false"
 """
+INVALID = CONFIG.replace("[claude]\n", '[claude]\ninterval_minutes = "ten"\n')
+
+
+def setUpModule():
+    # The fake notification server's GLib.MainLoop.run makes PyGObject 3.56 call asyncio.get_event_loop_policy, which
+    # Python 3.14 deprecates.
+    unittest.enterModuleContext(warnings.catch_warnings())
+    warnings.filterwarnings("ignore", r"'asyncio\.get_event_loop_policy' is deprecated", DeprecationWarning,
+                            r"gi\.events")
 
 
 def connect():
@@ -81,6 +93,33 @@ class RunServiceTest(unittest.TestCase):
                 child.kill()
                 self.fail(f"the service never owned {NAME}; its stderr: {child.communicate()[1]!r}")
             time.sleep(0.02)
+
+    def test_invalid_config_exits_before_owning_the_name(self):
+        fake = FakeNotificationServer()
+        fake.start()
+        self.addCleanup(fake.stop)
+        owner = connect()   # the name is taken, yet the config error comes first
+        self.addCleanup(owner.close_sync, None)
+        self.assertEqual(call_bus(owner, "RequestName", GLib.Variant("(su)", (NAME, DO_NOT_QUEUE)), "(u)"),
+                         PRIMARY_OWNER)
+        config = self.dir / "config" / "tokenoia" / "config.toml"
+        config.write_text(INVALID)
+        child = self.start()
+        out, err = child.communicate(timeout=10)
+        error = f"{config}: claude.interval_minutes must be an integer"
+        self.assertEqual((child.returncode, out, err), (2, "", error + "\n"))
+        self.assertEqual([(call[3], call[4]) for call in fake.calls], [
+            ("Tokenoia couldn't start", error + ". Fix it, then run systemctl --user restart tokenoia.")])
+        self.assertFalse(self.state.exists())   # it stopped before it opened the store
+
+    def test_invalid_config_without_a_bus(self):
+        config = self.dir / "config" / "tokenoia" / "config.toml"
+        config.write_text(INVALID)
+        self.env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={self.dir / 'no-bus'}"
+        child = self.start()
+        out, err = child.communicate(timeout=10)
+        error = f"{config}: claude.interval_minutes must be an integer"
+        self.assertEqual((child.returncode, out, err), (2, "", error + "\n"))   # the notification skipped silently
 
     def test_second_instance_exits(self):
         owner = connect()

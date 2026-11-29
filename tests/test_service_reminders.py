@@ -197,3 +197,22 @@ class TickLoopTest(unittest.IsolatedAsyncioTestCase):
         [record] = logs.records
         self.assertIs(record.exc_info[0], RuntimeError)
         self.assertEqual(record.getMessage(), "A tick failed")
+
+
+class MainTest(unittest.IsolatedAsyncioTestCase):
+    async def test_service_closed_when_its_start_fails(self):
+        # No bus and no provider: the bus calls are stand-ins, and the config switches both providers off.
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        config = tmp / "config" / "tokenoia" / "config.toml"
+        config.parent.mkdir(parents=True)
+        config.write_text("[claude]\nenabled = false\n[codex]\nenabled = false\n")
+        env = {"HOME": str(tmp), "XDG_CONFIG_HOME": str(tmp / "config"), "XDG_STATE_HOME": str(tmp / "state"),
+               "XDG_RUNTIME_DIR": str(tmp / "runtime"), "PATH": ""}
+        with (mock.patch.object(service_module.Gio, "bus_get_sync"),
+              mock.patch.object(service_module, "_own_name", mock.AsyncMock(return_value=True)),
+              mock.patch.object(service_module, "DBusNotifier"), mock.patch.object(service_module, "DBusApi"),
+              mock.patch.object(Service, "start", side_effect=RuntimeError("the start failed")),
+              mock.patch.object(Service, "close", new_callable=mock.AsyncMock) as close):
+            with self.assertRaisesRegex(RuntimeError, "the start failed"):
+                await service_module._main(env)
+        close.assert_awaited_once()

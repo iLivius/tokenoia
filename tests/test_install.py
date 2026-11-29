@@ -48,6 +48,8 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("usage: tokenoia", result.stdout)
         self.assertEqual(self.unit.read_bytes(), (REPO / "data" / "tokenoia.service").read_bytes())
+        # An invalid config exits 2, and systemd doesn't restart the service for it: the restart would fail the same.
+        self.assertIn("\nRestart=on-failure\nRestartPreventExitStatus=2\n", self.unit.read_text())
         self.assertEqual(self.desktop.read_bytes(), (REPO / "data" / "io.github.tokenoia.desktop").read_bytes())
 
         db = self.home / ".local" / "state" / "tokenoia" / "tokenoia.db"
