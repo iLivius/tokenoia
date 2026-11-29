@@ -245,11 +245,7 @@ def _refresh(args: argparse.Namespace, ctx: _Context) -> int:
     providers = [Provider(args.provider)] if args.provider else enabled
     try:
         for provider in providers:
-            accepted, retry_after = ctx.bus_call("Refresh", (provider.value,))
-            if accepted:
-                print(f"Refreshing {provider.display}…", file=ctx.out)
-            else:
-                print(f"{provider.display} can't be refreshed yet; try again in {retry_after} s.", file=ctx.out)
+            print(_ask_refresh(ctx, provider), file=ctx.out)
     except ConnectionError:
         print(f"Tokenoia isn't running. {NOT_RUNNING_HINT}", file=ctx.err)
         return 1
@@ -259,11 +255,21 @@ def _refresh(args: argparse.Namespace, ctx: _Context) -> int:
     return 0
 
 
+def _ask_refresh(ctx: _Context, provider: Provider) -> str:
+    """Ask the service to read provider now, and return the line that says how it answered."""
+    accepted, retry_after = ctx.bus_call("Refresh", (provider.value,))
+    if accepted:
+        return f"Refreshing {provider.display}…"
+    return f"{provider.display} can't be refreshed yet; try again in {retry_after} s."
+
+
 def _login(args: argparse.Namespace, ctx: _Context) -> int:
     """Run <claude> auth login attached to this terminal and return its exit status.
 
     The copy is the configured [claude] binary, else the one the service's helper would use, else the newest copy found:
-    any copy can sign in. The child inherits stdin, stdout and stderr, and is never signalled from here.
+    any copy can sign in. The child gets the configured CLAUDE_CONFIG_DIR, as the service's helper does, inherits
+    stdin, stdout and stderr, and is never signalled from here. After a sign-in that worked, the running service is
+    asked to read Claude at once.
     """
     config = _load_config(ctx)
     if config is None:
@@ -272,17 +278,36 @@ def _login(args: argparse.Namespace, ctx: _Context) -> int:
     if binary is None:
         print(NO_CLAUDE_HINT, file=ctx.err)
         return 1
+    env = ctx.env
+    if config.claude_config_dir is not None:
+        env = {**env, "CLAUDE_CONFIG_DIR": str(config.claude_config_dir)}
     print(f"Running {binary} auth login", file=ctx.out)
     ctx.out.flush()   # before the child writes to the same terminal
     ctx.err.flush()
     with _ctrl_c_to_child_only():
         try:
-            child = subprocess.Popen([str(binary), "auth", "login"], env=child_env(ctx.env))
+            child = subprocess.Popen([str(binary), "auth", "login"], env=child_env(env))
         except OSError as e:
             print(f"Claude Code at {binary} can't be started: {e.strerror or type(e).__name__}", file=ctx.err)
             return 1
         status = child.wait()
+    if status == 0:
+        _after_sign_in(ctx, config)
     return status if status >= 0 else 128 - status   # killed by signal N: 128 + N, as shells report it
+
+
+def _after_sign_in(ctx: _Context, config: Config) -> None:
+    """Ask the running service to read Claude now, so the sign-in shows at once, and say how it answered. The sign-in
+    worked either way, so nothing here changes the exit status."""
+    if not config.claude_enabled:
+        print("Claude is switched off in Tokenoia's config.", file=ctx.out)
+        return
+    try:
+        print(_ask_refresh(ctx, Provider.CLAUDE), file=ctx.out)
+    except ConnectionError:
+        print("Tokenoia picks the sign-in up at its next Claude read.", file=ctx.out)
+    except Exception as e:
+        print(f"Tokenoia refresh failed: {_one_line(e)}", file=ctx.err)
 
 
 def _claude_for_login(config: Config, env: Mapping[str, str]) -> Path | None:

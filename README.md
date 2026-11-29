@@ -34,11 +34,13 @@ If the service fails to start five times within ten minutes, systemd stops resta
 
 ```sh
 tokenoia status            # each provider's windows, reset credits, offers and warnings; --json for scripts
-tokenoia refresh [claude|codex]   # read now (Claude at most every 2 min, Codex every 2 min)
+tokenoia refresh [claude|codex]   # read now, within the limits below
 tokenoia login claude      # sign in to Claude Code again, for example after signing out
 ```
 
 Claude is read every 10 minutes and Codex every minute while you use it, otherwise every 5 minutes. When the service is stopped, `tokenoia status` shows the data it saved last.
+
+`tokenoia refresh` reads Claude at most once every 2 minutes, or every 15 minutes with `helper_mode = "on-demand"`, and not at all while Claude has rate-limited the checks (Tokenoia waits for the time Claude named). Codex can be refreshed every 2 minutes. After a sign-in that works, `tokenoia login claude` asks the running service to read Claude at once.
 
 Claude's free resets and similar offers have no official list, so you add them yourself, and Tokenoia reminds you before they expire:
 
@@ -53,7 +55,7 @@ The service reads `~/.config/tokenoia/config.toml` when it starts, so restart it
 
 ```toml
 mute_notifications = false    # true records notifications as sent without showing them
-quiet_hours = "22:30-07:30"   # local time; notifications wait for the end, except reminders due within the hour
+quiet_hours = "22:30-07:30"   # local time; notifications wait for the end (see below)
 thresholds = [80, 95]         # percent of a limit
 role = "primary"              # or "secondary": see Two machines
 shared_folder = ""            # see Two machines
@@ -70,6 +72,8 @@ enabled = true                # false switches Codex off
 binary = ""                   # a Codex copy to use instead of the one found
 home = ""                     # CODEX_HOME, when you use one
 ```
+
+During quiet hours, reminders wait for the morning and then show the time left at that point; one due within the hour, the critical kind, goes out at once. Other notifications (limits crossed, resets, new credits) wait too, but each is dropped 6 h after it happened, or when the limit it is about resets, whichever comes first, so the morning brings no stale news.
 
 A provider you don't use can be switched off with `enabled = false`. Tokenoia then never starts, reads or checks it, sends no notification about it, not even about a missing install, and leaves it out of `tokenoia status` and `tokenoia refresh`. Offers you added yourself still get their reminders.
 

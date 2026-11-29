@@ -5,6 +5,7 @@ asyncio runs on GLib's default main context, so the read loops, the minute ticks
 D-Bus traffic of the notifier and the API, and the shared folder's file monitor share one loop.
 """
 import asyncio
+import hashlib
 import logging
 import math
 import os
@@ -92,7 +93,9 @@ class Service:
     unshown; with shared, should_notify and the startup hold gate it (neither shown, recorded nor pushed); quiet hours
     hold it, unless CRITICAL. Held reminders wait for the first tick outside quiet hours, which rebuilds them from
     current data and the current countdown. Event notifications that weren't shown, for whatever reason, are retried
-    at every tick until EVENT_TTL after the event, or their window's reset, whichever comes first.
+    at every tick until EVENT_TTL after the event, or their window's reset, whichever comes first. The notification
+    about older Claude Code copies concerns this machine alone: no other machine gates it, and its key stays here.
+    Logs name notifications by key, with any credit id in it hashed (_log_key).
 
     With shared, the shared folder's SharedSync, the service pulls at construction and after a resume, pushes at the
     end of every tick and, as a primary, beats every HEARTBEAT_EVERY. A primary holds notifications for STARTUP_HOLD
@@ -263,9 +266,10 @@ class Service:
     def refresh(self, provider: str) -> tuple[bool, int]:
         """Start a read now, a full one for Codex, unless one came too recently: then return (False, the seconds left).
 
-        Claude waits for its retry_at (a lockout, or the error backoff) and manual_refresh_gap after its last read
-        started; Codex waits CODEX_REFRESH_GAP after its last read started. A switched-off provider answers
-        (False, 0).
+        Claude waits manual_refresh_gap after its last read started, and for the end of a rate-limit lockout (the
+        retry_at of a rate-limited health); the error backoff doesn't hold a refresh back, so a read right after
+        tokenoia login claude works. Codex waits CODEX_REFRESH_GAP after its last read started. A switched-off
+        provider answers (False, 0).
         """
         p = Provider(provider)
         if self._reader(p) is None:
@@ -277,7 +281,7 @@ class Service:
             gap = manual_refresh_gap(self._config) if p is CLAUDE else CODEX_REFRESH_GAP
             waits.append(min(started, now) + gap - now)
         latest = self._store.latest_snapshot(p) if p is CLAUDE else None
-        if latest is not None and latest.health.retry_at is not None:
+        if latest is not None and latest.health.code == "rate-limited" and latest.health.retry_at is not None:
             waits.append(latest.health.retry_at - now)
         if (wait := max(waits)) > timedelta(0):
             return False, math.ceil(wait.total_seconds())
@@ -315,7 +319,7 @@ class Service:
         if action_id == "snooze-1h":
             until = self._clock.now() + SNOOZE
             self._store.snooze(key, until)
-            log.info("Snoozed %s until %s", key, to_iso(until))
+            log.info("Snoozed %s until %s", _log_key(key), to_iso(until))
 
     async def close(self) -> None:
         """Stop for shutdown: the read loops; then the API, unexported before its redeem calls are cancelled and
@@ -444,29 +448,42 @@ class Service:
 
     async def _claude_loop(self) -> None:
         while True:
-            self._wake[CLAUDE].clear()
-            now = self._clock.now()
-            due = self._due(CLAUDE, now)
-            if now >= due:
-                await self._loop_read(CLAUDE, False, now)
-            else:
-                await self._sleep(CLAUDE, due - now)
+            try:
+                self._wake[CLAUDE].clear()
+                now = self._clock.now()
+                due = self._due(CLAUDE, now)
+                if now >= due:
+                    await self._loop_read(CLAUDE, False, now)
+                else:
+                    await self._sleep(CLAUDE, due - now)
+            except Exception as e:
+                await self._loop_failed(CLAUDE, e)
 
     async def _codex_loop(self) -> None:
         """Check the account at startup and hourly; read when due, in full at startup, after a sign-in and when the
         last full read is codex_details old."""
         while True:
-            self._wake[CODEX].clear()
-            now = self._clock.now()
-            checked = self._account_checked_at
-            if checked is None or not timedelta(0) <= now - checked < ACCOUNT_CHECK_EVERY:
-                await self._check_codex_account()
-                continue
-            due = self._due(CODEX, now)
-            if now >= due:
-                await self._loop_read(CODEX, self._codex_full_due(now), now)
-            else:
-                await self._sleep(CODEX, min(due, checked + ACCOUNT_CHECK_EVERY) - now)
+            try:
+                self._wake[CODEX].clear()
+                now = self._clock.now()
+                checked = self._account_checked_at
+                if checked is None or not timedelta(0) <= now - checked < ACCOUNT_CHECK_EVERY:
+                    await self._check_codex_account()
+                    continue
+                due = self._due(CODEX, now)
+                if now >= due:
+                    await self._loop_read(CODEX, self._codex_full_due(now), now)
+                else:
+                    await self._sleep(CODEX, min(due, checked + ACCOUNT_CHECK_EVERY) - now)
+            except Exception as e:
+                await self._loop_failed(CODEX, e)
+
+    async def _loop_failed(self, p: Provider, e: Exception) -> None:
+        """A step of p's read loop raised (a store that is locked, say): log it by type and try again a tick later, as
+        _tick_forever does, rather than let the loop end unseen."""
+        log.warning("The %s read loop failed (%s); it goes on", p.display, type(e).__name__)
+        self._wake[p].clear()
+        await self._sleep(p, timedelta(seconds=TICK_SECONDS))
 
     async def _loop_read(self, p: Provider, full: bool, now: datetime) -> None:
         before = self._next_due.get(p)
@@ -585,7 +602,7 @@ class Service:
                 del self._held[key]
         sent = self._retry_held_events(now, quiet_until, gated)
         credits, offers = self._store.list_credits(), self._store.list_offers()
-        credits, credits_wait = self._reminder_credits(credits, now, snoozing)
+        credits, credits_wait = self._reminder_credits(credits, now, snoozing, gated, quiet_until)
         due: list[tuple[Reminder, str | None]] = []   # each with the key of the snooze it ends, if any
         for key in self._store.due_snoozes(now) if snoozing else ():
             if credits_wait and key.startswith("credit:"):
@@ -596,8 +613,6 @@ class Service:
             else:
                 due.append((reminder, key))
         due += [(r, None) for r in due_reminders(credits, offers, now, self._store.is_sent, self._tz)]
-        if (n := self._old_copy_notification()) is not None and not self._store.is_sent(n.key):
-            due.append((Reminder(n, (n.key,)), None))
         for reminder, snooze in due:
             n = reminder.notification
             delivery = self._deliver(n, reminder.keys_to_record, now, quiet_until, gated)
@@ -607,6 +622,13 @@ class Service:
                 self._hold(n, None, quiet_until)
             if snooze is not None and delivery in (_Delivery.SENT, _Delivery.MUTED):
                 self._store.clear_snooze(snooze, now)
+        # About this machine's own copies: no other machine notifies for it, and its key stays here.
+        if (n := self._old_copy_notification()) is not None and not self._store.is_sent(n.key):
+            delivery = self._deliver(n, (n.key,), now, quiet_until, False, shared=False)
+            if delivery is _Delivery.SENT:
+                sent.append(n)
+            elif delivery is _Delivery.HELD:
+                self._hold(n, None, quiet_until)
         return sent
 
     def _retry_held_events(self, now: datetime, quiet_until: datetime | None, gated: bool) -> list[Notification]:
@@ -619,7 +641,7 @@ class Service:
                 continue
             if now >= held.expires_at:
                 del self._held[key]
-                log.info("Dropped %s: it expired before it could be shown", key)
+                log.info("Dropped %s: it expired before it could be shown", _log_key(key))
                 continue
             delivery = self._deliver(held.notification, (key,), now, quiet_until, gated)
             if delivery in (_Delivery.SENT, _Delivery.MUTED):
@@ -640,25 +662,27 @@ class Service:
 
     def _hold(self, n: Notification, expires_at: datetime | None, quiet_until: datetime | None) -> None:
         if n.key not in self._held:
-            log.info("Holding %s%s", n.key, "" if quiet_until is None else f" until {to_iso(quiet_until)}")
+            log.info("Holding %s%s", _log_key(n.key), "" if quiet_until is None else f" until {to_iso(quiet_until)}")
         self._held[n.key] = _Held(n, expires_at)
 
-    def _reminder_credits(self, credits: list[Credit], now: datetime, snoozing: bool) -> tuple[list[Credit], bool]:
+    def _reminder_credits(self, credits: list[Credit], now: datetime, snoozing: bool, gated: bool,
+                          quiet_until: datetime | None) -> tuple[list[Credit], bool]:
         """Return the credits whose reminders may go out now, and whether the reminders of the others wait.
 
-        None while Codex is switched off, or while the latest healthy read's credits_available is 0. A due credit
-        reminder needs a fresh inventory: a healthy full read at most FRESH_INVENTORY old, whose count isn't below the
-        stored credits. Without one it waits for a full read, which this starts unless one is in flight; once such a
-        read ended without making it fresh, the stored credits are used: a missed expiry is worse than a stale
-        reminder. Without a Codex provider (a test's Service), the stored credits are used.
+        None while Codex is switched off, or while the latest healthy read's credits_available is 0. A credit
+        reminder that would go out now (not muted or gated, and not held by quiet hours unless it is CRITICAL) needs a
+        fresh inventory: a healthy full read at most FRESH_INVENTORY old, whose count isn't below the stored credits.
+        Without one it waits for a full read, which this starts unless one is in flight; once such a read ended
+        without making it fresh, the stored credits are used: a missed expiry is worse than a stale reminder. Without
+        a Codex provider (a test's Service), the stored credits are used.
         """
         if not self._config.codex_enabled:
             return [], True
         latest = self._store.latest_snapshot(CODEX, healthy_only=True)
         if latest is not None and latest.credits_available == 0:
             return [], False
-        if self._codex is None or not self._credit_reminder_due(credits, now, snoozing):
-            return credits, False
+        if self._codex is None or not self._credit_reminder_goes_out(credits, now, snoozing, gated, quiet_until):
+            return credits, False   # held or gated: a full read waits until it would go out
         last_full = self._meta_time("last_full_read:codex")
         if (last_full is not None and timedelta(0) <= now - last_full <= FRESH_INVENTORY and latest is not None
                 and latest.credits_available is not None and latest.credits_available >= len(credits)):
@@ -670,11 +694,16 @@ class Service:
         self._forced_full = self._spawn(self._full_read_for_reminders())
         return [], True
 
-    def _credit_reminder_due(self, credits: list[Credit], now: datetime, snoozing: bool) -> bool:
-        if due_reminders(credits, [], now, self._store.is_sent, self._tz):
-            return True
-        return snoozing and any(key.startswith("credit:") and self._rebuild_snoozed(key, credits, [], now)
-                                for key in self._store.due_snoozes(now))
+    def _credit_reminder_goes_out(self, credits: list[Credit], now: datetime, snoozing: bool, gated: bool,
+                                  quiet_until: datetime | None) -> bool:
+        """Whether a credit reminder (a snoozed one included) is due and would be shown now."""
+        if gated or self._config.mute_notifications:
+            return False
+        reminders = due_reminders(credits, [], now, self._store.is_sent, self._tz)
+        if snoozing:
+            reminders += [r for key in self._store.due_snoozes(now) if key.startswith("credit:")
+                          if (r := self._rebuild_snoozed(key, credits, [], now)) is not None]
+        return any(quiet_until is None or r.notification.urgency is Urgency.CRITICAL for r in reminders)
 
     async def _full_read_for_reminders(self) -> None:
         try:
@@ -715,15 +744,15 @@ class Service:
         return next((r for r in reminders if r.notification.key == key), None)
 
     def _deliver(self, n: Notification, keys: Sequence[str], now: datetime,
-                 quiet_until: datetime | None, gated: bool) -> _Delivery:
+                 quiet_until: datetime | None, gated: bool, shared: bool = True) -> _Delivery:
         """Show n, or say why not: muted (its keys recorded, on this machine only), gated, held for quiet hours
         (until quiet_until; a CRITICAL notification goes out during quiet hours too) or failed.
 
-        keys are recorded once n has been shown or muted.
+        keys are recorded once n has been shown or muted; with shared False, they stay on this machine either way.
         """
         if self._config.mute_notifications:
             self._store.record_sent(keys, now, shared=False)
-            log.info("Muted %s", n.key)
+            log.info("Muted %s", _log_key(n.key))
             return _Delivery.MUTED
         if gated:
             return _Delivery.GATED
@@ -731,8 +760,8 @@ class Service:
             return _Delivery.HELD
         if self._notifier.send(n) is None:   # the notifier logs why
             return _Delivery.FAILED
-        self._store.record_sent(keys, now)
-        log.info("Sent %s", n.key)
+        self._store.record_sent(keys, now, shared=shared)
+        log.info("Sent %s", _log_key(n.key))
         return _Delivery.SENT
 
     def _quiet_until(self, now: datetime) -> datetime | None:
@@ -862,16 +891,20 @@ class Service:
     async def _shut_down(self) -> None:
         loops, self._loops = self._loops, []
         await _cancel(loops)   # first, so that no read starts meanwhile
-        if self.api is not None:
-            self.api.close()   # before the cancel, so that no redeem call starts after it
-            await self.api.cancel_pending()
-        # The providers' close() waits for the call in progress, so every read and redeem goes first.
-        await _cancel([task for task, _ in self._reading.values()] + list(self._tasks))
-        providers = [(p, reader) for p in Provider if (reader := self._reader(p)) is not None]
-        results = await asyncio.gather(*(reader.close() for _, reader in providers), return_exceptions=True)
-        for (p, _), result in zip(providers, results):
-            if isinstance(result, BaseException):
-                log.warning("Closing the %s provider failed (%s)", p.display, type(result).__name__)
+        try:
+            if self.api is not None:
+                self.api.close()   # before the cancel, so that no redeem call starts after it
+                await self.api.cancel_pending()
+        except Exception as e:
+            log.warning("Closing the D-Bus API failed (%s)", type(e).__name__)
+        finally:   # whatever the API did, the providers close, or asyncio would kill their children
+            # The providers' close() waits for the call in progress, so every read and redeem goes first.
+            await _cancel([task for task, _ in self._reading.values()] + list(self._tasks))
+            providers = [(p, reader) for p in Provider if (reader := self._reader(p)) is not None]
+            results = await asyncio.gather(*(reader.close() for _, reader in providers), return_exceptions=True)
+            for (p, _), result in zip(providers, results):
+                if isinstance(result, BaseException):
+                    log.warning("Closing the %s provider failed (%s)", p.display, type(result).__name__)
 
 
 def _as_stored_unhealthy(snapshot: ProviderSnapshot, prev: ProviderSnapshot | None, prev_ok: ProviderSnapshot | None,
@@ -928,6 +961,21 @@ def _rate_limits_update(params: dict, now: datetime) -> ProviderSnapshot | None:
     except Exception:   # not shaped as expected
         return None
     return snapshot if snapshot.windows else None
+
+
+def _log_key(key: str) -> str:
+    """A notification key as logs show it: a credit id in it is replaced by ~ and the first 8 hex digits of its
+    SHA-256, as in credit:~1a2b3c4d:24h and new-credit:~1a2b3c4d. Other keys carry no credit id and pass unchanged."""
+    if key.startswith("new-credit:"):
+        return "new-credit:" + _short_hash(key.removeprefix("new-credit:"))
+    if key.startswith("credit:"):
+        credit_id, colon, label = key.removeprefix("credit:").rpartition(":")
+        return f"credit:{_short_hash(credit_id)}:{label}" if colon else "credit:" + _short_hash(label)
+    return key
+
+
+def _short_hash(text: str) -> str:
+    return "~" + hashlib.sha256(text.encode()).hexdigest()[:8]
 
 
 def _is_executable(path: Path) -> bool:

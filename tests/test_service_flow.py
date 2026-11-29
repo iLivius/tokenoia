@@ -3,8 +3,10 @@ the D-Bus handlers and shutdown. The providers, the API and the clocks are fakes
 codex, or touches a bus.
 """
 import asyncio
+import hashlib
 import json
 import os
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -185,6 +187,7 @@ class StubApi:
         self.calls = calls
         self.snapshot_changed = []
         self.events = []
+        self.cancel_error = None
 
     def emit_snapshot_changed(self, doc):
         self.snapshot_changed.append(json.loads(json.dumps(doc)))
@@ -197,6 +200,8 @@ class StubApi:
 
     async def cancel_pending(self):
         self.calls.append("api.cancel_pending")
+        if self.cancel_error is not None:
+            raise self.cancel_error
 
 
 class FakeRedeemer:
@@ -370,7 +375,8 @@ class ServiceFlowTest(unittest.IsolatedAsyncioTestCase):
     async def test_full_read_needs_a_full_read_in_flight(self):
         self.codex.queue(snap_weekly(30), snap_weekly(31), delay=0.1)
         routine, full = await asyncio.gather(self.svc.read_now(CODEX), self.svc.read_now(CODEX, True))
-        self.assertEqual((self.codex.reads, self.codex.detail_reads), (2, 1))   # the full read ran after the routine one
+        # The full read ran after the routine one.
+        self.assertEqual((self.codex.reads, self.codex.detail_reads), (2, 1))
         self.assertEqual(([w.used_percent for w in routine.windows], [w.used_percent for w in full.windows]),
                          ([30.0], [31.0]))
         self.codex.queue(snap_weekly(32), delay=0.1)
@@ -921,6 +927,174 @@ class ServiceFlowTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(asyncio.CancelledError):
             await closing
         self.assertTrue(self.codex.closed)   # the provider's close() ran to its end all the same
+
+    async def test_close_closes_the_providers_when_the_api_fails(self):
+        self.api.cancel_error = RuntimeError("the bus went away")
+        with self.assertLogs("tokenoia.service", "WARNING") as logs:
+            await self.svc.close()
+        self.assertEqual((self.claude.closed, self.codex.closed), (True, True))
+        self.assertEqual(logs.output, ["WARNING:tokenoia.service:Closing the D-Bus API failed (RuntimeError)"])
+
+    # --- the review's follow-ups ---
+
+    async def test_read_loops_survive_errors(self):
+        real_get_meta = self.store.get_meta
+        failures = {"last_read_started:claude": 1, "last_full_read:codex": 1}
+
+        def get_meta(key):
+            if failures.get(key, 0) > 0:
+                failures[key] -= 1
+                raise sqlite3.OperationalError("database is locked")
+            return real_get_meta(key)
+
+        with mock.patch.object(self.store, "get_meta", side_effect=get_meta), \
+                self.assertLogs("tokenoia.service", "WARNING") as logs:
+            await self.svc.start()   # the Claude loop's first step fails
+            await wait_until(lambda: self.codex.reads == 1)   # the startup full read reads no meta
+            self.advance(timedelta(minutes=5))
+            self.svc.tick()   # Claude tries again and reads; Codex's next step fails
+            await wait_until(lambda: self.claude.reads == 1 and failures["last_full_read:codex"] == 0)
+            self.advance(timedelta(minutes=1))
+            self.svc.tick()
+            await wait_until(lambda: self.codex.reads == 2)
+        self.assertEqual(sorted(logs.output), [
+            "WARNING:tokenoia.service:The Claude read loop failed (OperationalError); it goes on",
+            "WARNING:tokenoia.service:The Codex read loop failed (OperationalError); it goes on"])
+
+    async def test_refresh_ignores_the_error_backoff(self):
+        self.claude.queue(unhealthy("sign-in-claude"))   # as before tokenoia login claude
+        snap = await self.svc.read_now(CLAUDE)
+        self.assertEqual(snap.health.retry_at - snap.taken_at, timedelta(minutes=20))   # the backoff
+        self.assertEqual(self.svc.refresh("claude"), (False, 120))   # the manual-refresh gap still holds
+        self.clock.advance(timedelta(minutes=2))
+        self.assertEqual(self.svc.refresh("claude"), (True, 0))
+        await wait_until(lambda: self.claude.reads == 2)
+
+    async def test_quiet_night_forces_no_full_reads(self):
+        svc = self.make(quiet_hours=QuietHours(time(22, 30), time(7, 30)))
+        self.advance(timedelta(hours=12))   # 23:00 in Berlin
+        expires = self.clock.now() + timedelta(hours=23)   # its 24 h reminder is due, and held
+        self.codex.queue(snap_with_credit(expires=expires, available=1))
+        await svc.read_now(CODEX, with_credit_details=True)
+        while self.clock.now() < datetime(2026, 11, 29, 6, 30, tzinfo=UTC):   # until 07:29 in Berlin
+            self.assertEqual(svc.tick(), [])
+            self.advance(timedelta(minutes=1))
+            await asyncio.sleep(0)
+        self.assertEqual((self.codex.reads, self.codex.detail_reads), (1, 1))
+        self.assertEqual(svc.tick(), [])   # 07:30: the reminder may go out, so the inventory is read first
+        await wait_until(lambda: self.codex.detail_reads == 2)
+        self.advance(timedelta(minutes=1))
+        self.assertEqual([n.title for n in svc.tick()], ["Codex reset credit expires in 14 h 29 min"])
+
+    async def test_gated_or_muted_machine_forces_no_full_reads(self):
+        self.codex.queue(snap_with_credit(expires=self.clock.now() + timedelta(hours=23), available=1))
+        await self.svc.read_now(CODEX, with_credit_details=True)
+        self.advance(timedelta(minutes=10))   # the inventory is stale, and the 24 h reminder is due
+        for svc in (self.make(role="secondary", shared_primary_age=timedelta(minutes=5)),   # the primary notifies
+                    self.make(mute_notifications=True)):
+            svc.tick()
+            await asyncio.sleep(0.05)
+            self.assertEqual(self.codex.detail_reads, 1)
+
+    async def test_critical_credit_reminder_reads_the_inventory_at_night(self):
+        svc = self.make(quiet_hours=QuietHours(time(22, 30), time(7, 30)))
+        self.advance(timedelta(hours=12))   # 23:00 in Berlin
+        self.codex.queue(snap_with_credit(expires=self.clock.now() + timedelta(minutes=70), available=1))
+        await svc.read_now(CODEX, with_credit_details=True)
+        self.advance(timedelta(minutes=11))   # 23:11: the 1 h reminder is due, and goes out at night too
+        self.assertEqual(svc.tick(), [])
+        await wait_until(lambda: self.codex.detail_reads == 2)
+        self.advance(timedelta(minutes=1))
+        self.assertEqual([n.title for n in svc.tick()], ["Codex reset credit expires in 58 min"])
+
+    async def test_old_copy_notification_is_local(self):
+        copies = [FoundBinary(Path("/x/claude"), (2, 1, 226), "native")]
+        svc = self.make(role="secondary", shared_primary_age=timedelta(minutes=5), binaries=lambda: copies)
+        svc.tick()
+        await wait_until(lambda: svc.warnings() != [])
+        [n] = svc.tick()   # the other machine's primary notifies for both, but not about this machine's copies
+        self.assertEqual(n.title, "Older Claude Code copies found")
+        self.assertTrue(self.store.is_sent(n.key))
+        self.assertNotIn(n.key, {item.id for item in self.store.export_sync_items()})
+        self.assertNotIn(("sent", n.key), read_shared(self.dir / "shared" / SHARED_FILE).items)
+
+    async def test_old_copy_notification_muted_and_held(self):
+        muted = self.make(mute_notifications=True, binaries=lambda: [FoundBinary(Path("/a"), (2, 1, 200), "path")])
+        muted.tick()
+        await wait_until(lambda: muted.warnings() != [])
+        self.assertEqual(muted.tick(), [])
+        self.assertTrue(self.store.is_sent("old-claude-copy:2.1.200"))
+        quiet = self.make(quiet_hours=QuietHours(time(11, 0), time(12, 0)),   # T0 is 11:00 in Berlin
+                          binaries=lambda: [FoundBinary(Path("/b"), (2, 1, 201), "path")])
+        quiet.tick()
+        await wait_until(lambda: quiet.warnings() != [])
+        self.assertEqual(quiet.tick(), [])
+        self.advance(timedelta(hours=1))
+        self.assertEqual([n.key for n in quiet.tick()], ["old-claude-copy:2.1.201"])
+        self.assertEqual(len(self.notifier.sent), 1)
+
+    async def test_logs_never_carry_credit_ids(self):
+        first, second = "cr-0f9e8d7c-first", "cr-1a2b3c4d-second"
+        soon = self.clock.now() + timedelta(hours=23)
+        self.codex.queue(replace(snap_weekly(10, credits_available=1), credits=(credit(soon, first),)),
+                         replace(snap_weekly(10, credits_available=2), credits=(credit(soon, first),
+                                                                                credit(soon, second))))
+        third = "cr-5e6f7a8b-third"
+        self.codex.queue(replace(snap_weekly(10, credits_available=3), credits=(
+            credit(soon, first), credit(soon, second), credit(soon + timedelta(days=9), third))))
+        with self.assertLogs("tokenoia", "DEBUG") as logs:
+            await self.svc.read_now(CODEX, with_credit_details=True)   # the first inventory sums them up
+            [reminder] = self.svc.tick()
+            self.svc.on_action(reminder.key, "snooze-1h", None)
+            self.notifier.fail_next = 1
+            await self.svc.read_now(CODEX, with_credit_details=True)   # a new credit: its notification fails
+            self.clock.advance(timedelta(minutes=1))
+            self.svc.tick()
+            muted = self.make(mute_notifications=True)
+            self.store.sync_credits([credit(soon + timedelta(days=2), "cr-muted-4")], self.clock.now(),
+                                    complete=False)
+            muted.tick()   # its 72 h reminder is recorded unshown
+            self.notifier.fail_next = 1000
+            self.advance(timedelta(minutes=2))
+            await self.svc.read_now(CODEX, with_credit_details=True)   # a third credit: no send works for 6 h
+            self.advance(timedelta(hours=6))
+            self.svc.tick()
+        text = "\n".join(logs.output)
+        for credit_id in (first, second, third, "cr-muted-4"):
+            self.assertNotIn(credit_id, text)
+
+        def short(credit_id):
+            return "~" + hashlib.sha256(credit_id.encode()).hexdigest()[:8]
+
+        for line in (f"Sent credit:{short(first)}:24h", f"Snoozed credit:{short(first)}:24h until",
+                     f"Holding new-credit:{short(second)}", f"Sent new-credit:{short(second)}",
+                     f"Sent credit:{short(second)}:24h", f"Muted credit:{short('cr-muted-4')}:72h",
+                     f"Dropped new-credit:{short(third)}: it expired"):
+            self.assertIn(line, text)
+
+    async def test_provider_failure_is_an_unavailable_read(self):
+        async def broken():
+            raise RuntimeError("a private detail")
+
+        self.claude.read = broken
+        with self.assertLogs("tokenoia.service", "WARNING") as logs:
+            snap = await self.svc.read_now(CLAUDE)
+        self.assertEqual(logs.output, ["WARNING:tokenoia.service:Reading Claude failed (RuntimeError)"])
+        self.assertEqual((snap.health.ok, snap.health.code, snap.health.message), (
+            False, "unavailable", "Tokenoia couldn't read Claude usage (an internal error). It will keep retrying."))
+        self.assertEqual(self.store.latest_snapshot(CLAUDE), snap)
+
+    async def test_failed_state_json_write_keeps_the_snapshot(self):
+        blocker = self.dir / "blocker"
+        blocker.write_text("")
+        svc = self.make(state_json=blocker / "state.json")   # its folder can't be made
+        with self.assertLogs("tokenoia.service", "WARNING") as logs:
+            snap = await svc.read_now(CODEX)
+        self.assertEqual(self.store.latest_snapshot(CODEX), snap)
+        self.assertEqual(len(self.api.snapshot_changed), 1)   # the signal goes out all the same
+        [line] = logs.output
+        self.assertIn("state.json can't be written", line)
+        self.assertNotIn(str(self.dir), line)
 
     async def test_close_failure_logged_by_type(self):
         self.claude.close_error = RuntimeError("a private detail")

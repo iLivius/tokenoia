@@ -11,11 +11,12 @@ from tokenoia.cli import main
 from tokenoia.paths import config_path
 from tokenoia.providers.binaries import FoundBinary
 
-# A fake claude. It writes its argv and RUST_LOG, one per line, to $FAKE_RECORD and nothing to the terminal it
-# inherits, then exits with $FAKE_EXIT. $FAKE_ACTION makes it send SIGINT to its parent, as a Ctrl+C in the terminal
-# would, or to itself.
+# A fake claude. It writes its argv, RUST_LOG and CLAUDE_CONFIG_DIR, one per line, to $FAKE_RECORD and nothing to the
+# terminal it inherits, then exits with $FAKE_EXIT. $FAKE_ACTION makes it send SIGINT to its parent, as a Ctrl+C in the
+# terminal would, or to itself.
 FAKE = """#!/bin/sh
-{ printf '%s\\n' "$0" "$@"; printf 'RUST_LOG=%s\\n' "${RUST_LOG-unset}"; } > "$FAKE_RECORD"
+{ printf '%s\\n' "$0" "$@"; printf 'RUST_LOG=%s\\n' "${RUST_LOG-unset}"
+  printf 'CLAUDE_CONFIG_DIR=%s\\n' "${CLAUDE_CONFIG_DIR-unset}"; } > "$FAKE_RECORD"
 case "$FAKE_ACTION" in
   interrupt-parent) kill -INT "$PPID"; sleep 0.2 ;;
   interrupt-self) kill -INT "$$"; sleep 5 ;;
@@ -32,6 +33,14 @@ class LoginTest(unittest.TestCase):
                     "XDG_STATE_HOME": str(self.dir / "state"), "PATH": "/usr/bin:/bin",
                     "FAKE_RECORD": str(self.record), "RUST_LOG": "debug"}
         self.claude = self.fake("claude")
+        self.bus_calls = []
+        self.bus_answer = ConnectionError("Tokenoia isn't on the bus")   # what the service answers Refresh
+
+    def bus_call(self, method, args):
+        self.bus_calls.append((method, args))
+        if isinstance(self.bus_answer, Exception):
+            raise self.bus_answer
+        return self.bus_answer
 
     def fake(self, name):
         path = self.dir / "bin" / name
@@ -48,7 +57,7 @@ class LoginTest(unittest.TestCase):
 
     def login(self, **env):
         out, err = io.StringIO(), io.StringIO()
-        code = main(["login", "claude"], env={**self.env, **env}, out=out, err=err)
+        code = main(["login", "claude"], env={**self.env, **env}, out=out, err=err, bus_call=self.bus_call)
         return code, out.getvalue(), err.getvalue()
 
     def found(self, *copies):
@@ -61,8 +70,37 @@ class LoginTest(unittest.TestCase):
         code, out, err = self.login(FAKE_EXIT="3")
         self.assertEqual((code, out, err), (3, f"Running {self.claude} auth login\n", ""))   # the child's exit status
         # child_env drops RUST_LOG; the configured copy replaces the scan.
-        self.assertEqual(self.record.read_text().splitlines(), [str(self.claude), "auth", "login", "RUST_LOG=unset"])
+        self.assertEqual(self.record.read_text().splitlines(),
+                         [str(self.claude), "auth", "login", "RUST_LOG=unset", "CLAUDE_CONFIG_DIR=unset"])
         find.assert_not_called()
+        self.assertEqual(self.bus_calls, [])   # a failed sign-in asks the service for nothing
+
+    def test_config_dir_reaches_the_child(self):
+        work = self.dir / "claude-work"
+        self.configure(f'[claude]\nbinary = "{self.claude}"\nconfig_dir = "{work}"\n')
+        self.assertEqual(self.login()[0], 0)
+        self.assertIn(f"CLAUDE_CONFIG_DIR={work}", self.record.read_text().splitlines())
+
+    def test_sign_in_asks_the_service_to_read_claude(self):
+        self.configure(f'[claude]\nbinary = "{self.claude}"\n')
+        self.bus_answer = (True, 0)
+        code, out, err = self.login()
+        self.assertEqual((code, out, err), (0, f"Running {self.claude} auth login\nRefreshing Claude…\n", ""))
+        self.assertEqual(self.bus_calls, [("Refresh", ("claude",))])
+        self.bus_answer = (False, 75)
+        self.assertEqual(self.login()[1].splitlines()[-1], "Claude can't be refreshed yet; try again in 75 s.")
+
+    def test_sign_in_without_the_service(self):
+        self.configure(f'[claude]\nbinary = "{self.claude}"\n')
+        code, out, err = self.login()
+        self.assertEqual((code, out, err), (0, f"Running {self.claude} auth login\n"
+                                               "Tokenoia picks the sign-in up at its next Claude read.\n", ""))
+
+    def test_sign_in_with_claude_switched_off(self):
+        self.configure(f'[claude]\nenabled = false\nbinary = "{self.claude}"\n')
+        code, out, err = self.login()
+        self.assertEqual((code, out.splitlines()[-1], self.bus_calls),
+                         (0, "Claude is switched off in Tokenoia's config.", []))
 
     def test_picks_the_copy_the_helper_would_use(self):
         old = self.fake("claude-old")
