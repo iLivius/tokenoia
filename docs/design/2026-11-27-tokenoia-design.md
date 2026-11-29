@@ -384,36 +384,53 @@ Tokenoia runs as three processes:
 
 #### 7.7.1 KDE panel widget
 
-A pure QML Plasma 6 widget (PlasmoidItem).
+A pure QML Plasma 6 widget (PlasmoidItem). The same widget runs in the panel and on the desktop.
 
+- **Windows shown:**
+  - on every surface, each provider's main windows: 5h, weekly and monthly, and for Codex only its main bucket;
+  - any other window appears once it reaches the lower threshold;
+  - a provider with no main window shows its fullest window.
 - **Compact view:**
-  - a provider glyph with two mini meters (5h and weekly) and their %, colored by threshold, drawn in the chosen look (7.7.6);
+  - a provider glyph with two mini meters and their %, colored by threshold, drawn in the chosen look (7.7.6);
   - a small badge when a credit or offer expires within 72 h.
-- **Popup:** provider summary rows, countdowns, credits and offers with their expiry, a Refresh button, and "Open dashboard".
+- **Popup:** provider summary rows, countdowns, credits and offers with their expiry, and a Refresh button. "Open dashboard" joins them in Phase 3, when the dashboard exists.
+- **A provider in error:** it keeps its last healthy windows, shown greyed with "as of HH:MM". Those windows never drive the colors or the alerts (7.8, `last_good`).
 - **Performance:**
   - no charts in the compact view;
-  - updates at most every 30–60 s;
-  - countdowns tick every second only while the popup is open.
+  - views update at most once per 30 s;
+  - countdowns tick every second only while the popup is open, and every 30 s on the desktop.
 - **Data:**
-  - from plasma-workspace's QML D-Bus module (`org.kde.plasma.workspace.dbus`, SignalWatcher and asyncCall);
+  - one bridge file talks to the service through plasma-workspace's QML D-Bus module (`org.kde.plasma.workspace.dbus`, SignalWatcher and asyncCall): `GetSnapshot` at start and every 60 s, and the `SnapshotChanged` signal in between;
   - fallback: running `tokenoia status --json` through Plasma5Support;
-  - keep the bridge in one file, because these APIs have no stability promise.
+  - the bridge stays in one file, because these APIs have no stability promise.
+- **Tray:** while a panel widget is active it tells the service with `SetWidgetActive` (7.8), and the tray item goes Passive (7.7.2).
+- **Menus:**
+  - the right-click menu is flat: a "Look" heading over its choices and a "Theme" heading over its choices, then Refresh. Plasma's QML actions can't build submenus;
+  - the ⋮ menu has the same entries and ends with "Configure Tokenoia…";
+  - "Transparency…" opens the popover (7.7.6).
+- **Desktop text:** on the desktop, the Transparent theme's text gets a soft shadow from 70 % transparency up, on every label.
 
 #### 7.7.2 Tray item (both desktops; the primary glance on GNOME)
 
 A custom StatusNotifierItem plus dbusmenu, implemented in the service with Gio. Qt's tray class can't set the GNOME label.
 
-- **Label** (`XAyatanaLabel`, shown by GNOME): for example `C 34% · X 22%`.
-- **Icon** (IconPixmap, for KDE): a two-bar meter.
+- **Label** (`XAyatanaLabel`, shown by GNOME): each provider's glyph and its fullest main window, for example `C 34% · X 22%`. A provider with no fresh data shows `C –`.
+- **Icon** (IconPixmap, for KDE): a two-bar meter, Claude left and Codex right. At 22 px it keeps the Phase 0 geometry (bars 7 px wide, 4 px apart); 16, 32, 44 and 64 px are scaled from it.
 - **Tooltip** (for KDE): a title plus an HTML subtitle with the breakdown. Always set the title.
-- **Menu** (GNOME shows it on a single click):
-  - "Open dashboard" first;
-  - rows like "Claude 5h 34% · resets 14:05" and "Codex weekly 47% · 2 resets, next expires in 3 d";
-  - Refresh and Settings.
-- **Activate** opens the dashboard and passes the activation token.
-- **Status:** NeedsAttention near a limit or an imminent expiry.
-- **On KDE** the tray item is optional, and hidden by default when the panel widget is in use.
-- **No tray available** (no StatusNotifierWatcher: the GNOME extension is disabled, or plain GNOME): the dashboard becomes the main view, and the user is told how to enable the tray. That is acceptable for v1. An optional GNOME Shell extension (Phase 4) can add a top-bar readout for those sessions.
+- **Menu** (GNOME shows it on a single click; `ItemIsMenu` is true, so a left click on KDE opens it too):
+  - the glance rows, like "Claude 5h 34% · resets 14:05";
+  - the credits line, like "Codex: 2 resets, next expires in 3 d";
+  - one line per unused offer;
+  - Refresh.
+  - Until the dashboard exists (Phase 3) there is no "Open dashboard" or "Settings", and Activate does nothing. Both come in Phase 3, with Activate opening the dashboard and passing the activation token.
+- **Status:**
+  - NeedsAttention near a limit or an imminent expiry;
+  - Passive while a panel widget is active, except for NeedsAttention. KDE hides a Passive item among the tray's extra items;
+  - otherwise Active.
+- **`[tray] show`:** `"auto"` (the default) behaves as above; `"always"` keeps the item Active even with a panel widget; `"never"` exports no tray item.
+- **Widget announcements:** panel widgets announce themselves with `SetWidgetActive` (7.8). The service keeps each claim until the widget withdraws it or its D-Bus name leaves the bus, so a widget that crashed never leaves the item hidden.
+- **No tray available** (no StatusNotifierWatcher: the GNOME extension is disabled, or plain GNOME): the service sends one "No tray found" notification, 60 s after it starts, with the way to switch on Ubuntu AppIndicators. It is recorded on this machine only, so it never goes out again, and the other machine is unaffected. Until the dashboard exists the user has `tokenoia status`; from Phase 3 the dashboard is the main view. An optional GNOME Shell extension (Phase 4) can add a top-bar readout for those sessions.
+- **Failures:** a tray failure is logged and never breaks a read, the start or a tick.
 
 #### 7.7.3 Dashboard window
 
@@ -451,7 +468,7 @@ The user chose from live mockups of the panel widget, the tray item, the dashboa
 - **Even-pace marker:** shows how much of the window's time has passed. On a dial it is a small triangle just outside the ring, pointing in (a notch across the ring on mini dials); on a bar, a thin tick across it. It is drawn in the text color. Each marker has the tooltip "Even pace: N % of this window has passed". The popup and the dashboard carry the legend "Even pace: how much of the window has passed. Past this mark, you'll run out before the reset."
 - **Colors:** blue below the lower threshold, amber from it, red from the upper one (the service's thresholds, 80 and 95 % by default). The amber and red fills are brighter than the amber and red text, so light themes don't turn muddy. Provider glyphs are neutral letters on a color: "C" for Claude, "X" for Codex.
 - **Themes:** Light, Dark and Transparent on every surface, plus System, the default, which follows the desktop's light or dark theme. A Transparency slider (0–90 %, or 0–100 % on the desktop widget) sets how see-through the Transparent theme is, and moving it switches to that theme. Transparent text is white; on the desktop widget it gets a soft shadow from 70 % up.
-- **Menu:** a right-click on any surface, or its ⋮ button, opens the desktop's native menu: Look (Cockpit, Bars), Theme (System, Light, Dark, Transparent), Transparency…, then the surface's own actions (Refresh, Open dashboard, Configure Tokenoia…). Native menus stay legible over any background and close on a click outside, on Esc and after a choice. They can't hold a slider, so Transparency… opens a small popover with the slider and Done. Each surface's settings page shows the same choices.
+- **Menu:** a right-click on any surface, or its ⋮ button, opens the desktop's native menu: Look (Cockpit, Bars), Theme (System, Light, Dark, Transparent), Transparency…, then the surface's own actions (Refresh, Configure Tokenoia…, and Open dashboard from Phase 3). On the panel widget the menu is flat, with Look and Theme as headings over their choices (7.7.1). Native menus stay legible over any background and close on a click outside, on Esc and after a choice. They can't hold a slider, so Transparency… opens a small popover with the slider and Done. Each surface's settings page shows the same choices.
 - **Limits set by the desktop:**
   - Plasma draws the panel popup's frame and the blur behind it. The Transparent theme clears Tokenoia's own background inside that frame, so the popup never gets clearer than the Plasma style.
   - The desktop widget draws its own background, so it can go fully clear.
@@ -464,11 +481,23 @@ The user chose from live mockups of the panel widget, the tray item, the dashboa
 
 A session-bus service with:
 
-- **Methods:** `GetSnapshot() → JSON`, `GetHistory(provider, window, since) → JSON`, `Refresh(provider)`, `RequestRedeem(creditId) → attemptId`, `ConfirmRedeem(attemptId)`, `MarkOfferUsed(id)`. Redeem takes two steps so that a stray call can't spend a credit.
+- **Methods:** `GetSnapshot() → JSON`, `GetHistory(provider, window, since) → JSON`, `Refresh(provider)`, `RequestRedeem(creditId) → attemptId`, `ConfirmRedeem(attemptId)`, `MarkOfferUsed(id)`, `SetWidgetActive(instance s, active b)`. Redeem takes two steps so that a stray call can't spend a credit. `SetWidgetActive` is how a panel widget says it is in use, so the tray item can go Passive (7.7.2).
 - **Redeem stays off until Phase 3.** Until the dashboard's confirmation dialog exists, `RequestRedeem` and `ConfirmRedeem` answer "not supported" unless `[codex] redeem_enabled = true`. An attempt expires 120 s after it is requested, can be confirmed once, and is checked again against a fresh read before anything is spent.
 - **Signals:** `SnapshotChanged` and `EventRaised`.
 
 Read-only clients need nothing beyond `GetSnapshot` and `GetHistory`.
+
+**The state document** (`GetSnapshot`, and `state.json` for the CLI) carries two keys besides the providers, credits and offers:
+
+- **`view`:** what every surface draws, so no surface repeats the logic:
+  - the level of each window (`normal`, `warn`, `critical`, from the thresholds) and the glance meters (7.7.1);
+  - the inputs of the even-pace marker;
+  - the run-out forecast, which needs at least 15 min and 5 % of the window elapsed;
+  - the 72 h expiry badge;
+  - the items (credits and offers) and the summary lines the tray uses.
+- **`last_good`:** for a provider in error, its last healthy windows, shown greyed with "as of HH:MM". They never drive colors or alerts.
+
+`tokenoia status --json` rebuilds `view` when it serves `state.json`, so its countdowns and levels are current, not as old as the file.
 
 ### 7.9 Storage
 
@@ -622,3 +651,16 @@ The user often runs Tokenoia on both machines at once, with the same accounts. E
 - The panel popup keeps Plasma's frame and blur, so its transparency is capped by the Plasma style; the dashboard starts in the System theme (7.7.6).
 - The tray icon is the two-bar meter in both looks (7.7.6).
 - The UI colors follow the service's thresholds rather than fixed numbers (7.7.6).
+
+**By Claude, from the Phase 2 build, 2026-11-29 (the user can override any of these)**
+- The surfaces show each provider's main windows (5h, weekly, monthly; for Codex only its main bucket), plus any other window once it reaches the lower threshold; a provider with no main window shows its fullest window (7.7.1, 7.7.2).
+- The state document gains `view` (levels, glance meters, even-pace inputs, forecast, the 72 h expiry badge, items, summary lines) and `last_good` (a provider in error keeps its last healthy windows, greyed with "as of HH:MM", never driving colors or alerts); `tokenoia status --json` rebuilds the view when it serves `state.json` (7.8).
+- A new D-Bus method, `SetWidgetActive(instance s, active b)`: panel widgets announce themselves, and the tray item turns Passive (hidden among the tray's extra items on KDE) while one is active. A new config key, `[tray] show = "auto" | "always" | "never"` (7.7.2, 7.8).
+- Until the dashboard exists (Phase 3) the tray menu has no "Open dashboard" or "Settings"; `ItemIsMenu` is true, so a left click on KDE opens the menu. The menu lists the glance rows, the credits line and one line per unused offer, then Refresh (7.7.2).
+- On GNOME with no tray host, one "No tray found" notification goes out 60 s after the service starts, recorded on this machine only (7.7.2).
+- A tray failure is logged and never breaks a read, the start or a tick (7.7.2).
+- The tray icon at 22 px keeps the Phase 0 geometry (bars 7 px wide, 4 px apart), with 16, 32, 44 and 64 px scaled from it (7.7.2).
+- The widget's right-click menu is flat, with "Look" and "Theme" headings over their choices, because Plasma's QML actions can't build submenus; the ⋮ menu has the same entries and ends with "Configure Tokenoia…" (7.7.1).
+- On the desktop, the Transparent theme's text gets a soft shadow from 70 % transparency up, on every label (7.7.1).
+- The widget talks to the service through one bridge file using Plasma's QML D-Bus module (`GetSnapshot` at start and every 60 s, the `SnapshotChanged` signal, views updated at most once per 30 s), falling back to `tokenoia status --json` (7.7.1).
+- Internal: `service.py` was split (the Claude Code copy cache and the delivery gate are separate classes), `SharedItem` moved to `model.py`, and the notifier forgets open notification ids when the notification server restarts.
