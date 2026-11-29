@@ -408,7 +408,7 @@ A pure QML Plasma 6 widget (PlasmoidItem). The same widget runs in the panel and
   - the right-click menu is flat: a "Look" heading over its choices and a "Theme" heading over its choices, then Refresh. Plasma's QML actions can't build submenus;
   - the ⋮ menu has the same entries and ends with "Configure Tokenoia…";
   - "Transparency…" opens the popover (7.7.6).
-- **Desktop text:** on the desktop, the Transparent theme's text gets a soft shadow from 70 % transparency up, on every label.
+- **Text shadow:** on the desktop, and in the panel widget's own popup (7.7.6), the Transparent theme's text gets a soft shadow from 70 % transparency up, on every label.
 
 #### 7.7.2 Tray item (both desktops; the primary glance on GNOME)
 
@@ -467,10 +467,10 @@ The user chose from live mockups of the panel widget, the tray item, the dashboa
   - **Bars:** the same facts as rounded horizontal bars, with the % beside each bar.
 - **Even-pace marker:** shows how much of the window's time has passed. On a dial it is a small triangle just outside the ring, pointing in (a notch across the ring on mini dials); on a bar, a thin tick across it. It is drawn in the text color. Each marker has the tooltip "Even pace: N % of this window has passed". The popup and the dashboard carry the legend "Even pace: how much of the window has passed. Past this mark, you'll run out before the reset."
 - **Colors:** blue below the lower threshold, amber from it, red from the upper one (the service's thresholds, 80 and 95 % by default). The amber and red fills are brighter than the amber and red text, so light themes don't turn muddy. Provider glyphs are neutral letters on a color: "C" for Claude, "X" for Codex.
-- **Themes:** Light, Dark and Transparent on every surface, plus System, the default, which follows the desktop's light or dark theme. A Transparency slider (0–90 %, or 0–100 % on the desktop widget) sets how see-through the Transparent theme is, and moving it switches to that theme. Transparent text is white; on the desktop widget it gets a soft shadow from 70 % up.
+- **Themes:** Light, Dark and Transparent on every surface, plus System, the default, which follows the desktop's light or dark theme. A Transparency slider (0–90 %, or 0–100 % on the desktop widget) sets how see-through the Transparent theme is, and moving it switches to that theme. Transparent text is white; on the desktop widget and in the panel widget's own popup it gets a soft shadow from 70 % up.
 - **Menu:** a right-click on any surface, or its ⋮ button, opens the desktop's native menu: Look (Cockpit, Bars), Theme (System, Light, Dark, Transparent), Transparency…, then the surface's own actions (Refresh, Configure Tokenoia…, and Open dashboard from Phase 3). On the panel widget the menu is flat, with Look and Theme as headings over their choices (7.7.1). Native menus stay legible over any background and close on a click outside, on Esc and after a choice. They can't hold a slider, so Transparency… opens a small popover with the slider and Done. Each surface's settings page shows the same choices.
 - **Limits set by the desktop:**
-  - Plasma draws the panel popup's frame and the blur behind it. The Transparent theme clears Tokenoia's own background inside that frame, so the popup never gets clearer than the Plasma style.
+  - Plasma draws its panel popup's frame and the blur behind it, so nothing painted inside that popup gets clearer than the Plasma style. In the Transparent theme the panel widget therefore opens a frameless popup of its own, which the Transparency slider truly makes see-through: nothing is blurred behind it, and its text gets the soft shadow from 70 % up. System, Light and Dark keep Plasma's popup.
   - The desktop widget draws its own background, so it can go fully clear.
   - The dashboard gets no blur, so a transparent dashboard is hard to read over busy windows. It starts in the System theme.
   - The desktop draws the tray's menu and tooltip in its own style. The tray icon is the two-bar meter in both looks (Claude left, Codex right, each showing its fullest glance window), because dials don't read at 22 px.
@@ -664,3 +664,6 @@ The user often runs Tokenoia on both machines at once, with the same accounts. E
 - On the desktop, the Transparent theme's text gets a soft shadow from 70 % transparency up, on every label (7.7.1).
 - The widget talks to the service through one bridge file using Plasma's QML D-Bus module (`GetSnapshot` at start and every 60 s, the `SnapshotChanged` signal, views updated at most once per 30 s), falling back to `tokenoia status --json` (7.7.1).
 - Internal: `service.py` was split (the Claude Code copy cache and the delivery gate are separate classes), `SharedItem` moved to `model.py`, and the notifier forgets open notification ids when the notification server restarts.
+
+**From the user, hands-on check, 2026-11-29**
+- In the Transparent theme the panel popup is Tokenoia's own frameless window, so the transparency slider truly sets how see-through it is (no blur behind); System, Light and Dark keep Plasma's popup (7.7.6).
