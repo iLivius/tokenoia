@@ -9,6 +9,7 @@ import tokenoia
 
 ROOT = Path(__file__).resolve().parent.parent
 PKG = ROOT / "plasmoid" / "io.github.tokenoia"
+_UNSTABLE = ("org.kde.plasma.workspace.dbus", "org.kde.plasma.plasma5support")
 _KCFG = "{http://www.kde.org/standards/kcfg/1.0}"
 
 
@@ -39,6 +40,20 @@ class PlasmoidPackageTest(unittest.TestCase):
                           "transparency": ("Int", "40")})
         t = entries["transparency"]
         self.assertEqual((t.findtext(f"{_KCFG}min"), t.findtext(f"{_KCFG}max")), ("0", "100"))
+
+    def test_unstable_imports_only_in_bridge(self) -> None:
+        """Only Bridge.qml may import the Plasma modules that carry no stability promise."""
+        ui = PKG / "contents" / "ui"
+        bridge = ui / "Bridge.qml"
+        self.assertTrue(bridge.is_file())
+        text = bridge.read_text(encoding="utf-8")
+        for module in _UNSTABLE:
+            self.assertIn(module, text)
+        for path in sorted(ui.iterdir()):
+            if path.suffix in (".qml", ".js") and path.name != "Bridge.qml":
+                content = path.read_text(encoding="utf-8")
+                for module in _UNSTABLE:
+                    self.assertNotIn(module, content, f"{path.name} imports {module}")
 
 
 if __name__ == "__main__":
