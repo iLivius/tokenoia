@@ -51,6 +51,10 @@ INTROSPECTION_XML = f"""<node>
       <arg name="offer_id" type="s" direction="in"/>
       <arg name="used" type="b" direction="out"/>
     </method>
+    <method name="SetWidgetActive">
+      <arg name="instance" type="s" direction="in"/>
+      <arg name="active" type="b" direction="in"/>
+    </method>
     <signal name="SnapshotChanged">
       <arg name="json" type="s"/>
     </signal>
@@ -101,6 +105,10 @@ class ApiHandlers(Protocol):
 
     def mark_offer_used(self, offer_id: str) -> bool:
         """Mark the offer used. Return whether there was such an offer."""
+        ...
+
+    def set_widget_active(self, sender: str, instance: str, active: bool) -> None:
+        """Record that a panel widget (instance, from the caller's unique bus name) shows the numbers or stopped."""
         ...
 
 
@@ -182,6 +190,10 @@ class DBusApi:
                     return
                 case "MarkOfferUsed":
                     reply = GLib.Variant("(b)", (bool(self._handlers.mark_offer_used(args[0])),))
+                case "SetWidgetActive":
+                    instance, active = args
+                    self._handlers.set_widget_active(sender, instance, active)
+                    reply = None
                 case _:   # declared in the XML but not handled here: a bug
                     raise NotImplementedError(method)
         except _InvalidArgs as e:
