@@ -13,6 +13,7 @@ from tokenoia.config import Config
 from tokenoia.service import NO_TRAY_GRACE, Service
 from tokenoia.store import Store
 from tokenoia.timeutil import FakeClock
+from tokenoia.widgets import LEASE_SECONDS
 
 
 class FakeTray:
@@ -91,6 +92,26 @@ class ServiceTrayTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.tray.contents[-1].status, "Passive")
         self.svc.set_widget_active(":1.9", "7", False)
         self.assertEqual(self.tray.contents[-1].status, "Active")
+
+    async def test_widget_claim_lapses_at_a_tick(self):
+        # The widget's false was lost, and it renews no more: the tray comes back at the first tick past the lease.
+        await self.svc.read_now(CLAUDE)
+        self.svc.set_widget_active(":1.9", "7", True)
+        self.advance(timedelta(seconds=LEASE_SECONDS))
+        self.svc.tick()
+        self.assertEqual(self.tray.contents[-1].status, "Passive")
+        self.advance(timedelta(minutes=1))
+        self.svc.tick()
+        self.assertEqual(self.tray.contents[-1].status, "Active")
+
+    async def test_renewed_widget_claim_holds(self):
+        await self.svc.read_now(CLAUDE)
+        self.svc.set_widget_active(":1.9", "7", True)
+        for _ in range(10):   # the widget renews its claim with every poll, once a minute
+            self.advance(timedelta(minutes=1))
+            self.svc.set_widget_active(":1.9", "7", True)
+            self.svc.tick()
+        self.assertEqual(self.tray.contents[-1].status, "Passive")
 
     async def test_tray_refresh_reads(self):
         self.svc._refresh_all()

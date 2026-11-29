@@ -224,10 +224,10 @@ The rules:
 ### 7.3 D-Bus and config changes
 
 - **New method `SetWidgetActive(instance s, active b)`.** Only a widget in a panel calls it, so a desktop widget doesn't hide the tray:
-  - the panel widget calls it with `true` once it finds the service, and again whenever the service reappears;
+  - the panel widget calls it with `true` once it finds the service, whenever the service reappears, and again after every `GetSnapshot` answer (once a minute), which renews its claim;
   - it calls it with `false` when it is removed.
 
-  The service keys each widget by (sender, instance) and watches each sender's name; when a sender vanishes, as when plasmashell restarts, its entries go. Any active entry means "a panel widget is active".
+  The service keys each widget by (sender, instance) and watches each sender's name; when a sender vanishes, as when plasmashell restarts, its entries go. An entry not renewed for 5 minutes lapses too, so a widget removed while the service was restarting, whose `false` never arrived, doesn't hide the tray for good. Any active entry means "a panel widget is active".
 - **New config key `[tray] show`:** `"auto"` (the default), `"always"` or `"never"`. With `"always"`, the item is never Passive because of a widget, though `NeedsAttention` still applies. With `"never"`, there is no tray item.
 - The introspection XML, `dbus_api.py`'s handlers and their tests follow.
 
@@ -323,7 +323,7 @@ The pure pieces import only QtQuick and QtQuick.Shapes, and take their colours a
 - **Python, `make test`:**
   - `view.py`: levels with one, two, three and no thresholds; one or two main meters, a monthly-only provider, a per-model meter joining the glance at the lower threshold, the fallback when there is no main window; meter order; `last_good` and stale meters (grey, no attention); even pace; the forecast's start rule and both outcomes; attention; the badge's 72 h edge; the items' order and titles; texts; the states; switched-off providers; the CLI rebuilding the view from `state.json`.
   - `tray_view.py`: the label in every state, tooltip escaping, menu rows, the status for each mix of attention, widget and config, and the pixmap bytes for known inputs at each size.
-  - The config key, and `SetWidgetActive` bookkeeping, sender loss included.
+  - The config key, and `SetWidgetActive` bookkeeping, sender loss and the 5-minute lapse included.
   - The service split, which must pass unchanged, and the notifier's map clearing.
 - **Integration, `make test-integration`** (private bus): a fake StatusNotifierWatcher and host in the test.
   - The service's tray item registers.

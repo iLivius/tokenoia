@@ -108,7 +108,7 @@ class Service:
         self._desktop = desktop
         self.tray: TrayItem | None = None   # assigned after construction by run_service, unless tray_show is "never"
         self._started_at: datetime | None = None
-        # Without watch functions, a widget's claim lasts until it says false.
+        # Without watch functions, a widget's claim lasts until it says false or lets it lapse.
         self._presence = WidgetPresence(presence_watch or (lambda sender, on_vanished: 0),
                                         presence_unwatch or (lambda watch_id: None),
                                         lambda active: self._refresh_tray(self._clock.now()))
@@ -165,8 +165,9 @@ class Service:
             self._loops.append(loop.create_task(self._codex_loop()))
 
     def tick(self) -> list[Notification]:
-        """Catch a resume, prune daily, scan for Claude Code copies hourly, deliver what is due, wake the read loops and
-        push to the shared folder. Return the notifications sent in this tick."""
+        """Catch a resume, prune daily, scan for Claude Code copies hourly, deliver what is due, wake the read loops,
+        push to the shared folder and let the widget claims that weren't renewed lapse. Return the notifications sent
+        in this tick."""
         now = self._clock.now()
         self._check_resume(now)
         if self._last_prune is not None and not timedelta(0) <= now - self._last_prune < PRUNE_EVERY:
@@ -182,6 +183,7 @@ class Service:
                 self._shared.beat()   # beat() pushes
             else:
                 self._shared.push()
+        self._presence.expire(self._monotonic())
         self._refresh_tray(now)   # the tray item's tooltip countdowns move with the clock
         return sent
 
@@ -246,8 +248,9 @@ class Service:
         return True, 0
 
     def set_widget_active(self, sender: str, instance: str, active: bool) -> None:
-        """Record that a panel widget shows the numbers (or stopped), so the tray item steps aside (WidgetPresence)."""
-        self._presence.set_active(sender, instance, active)
+        """Record that a panel widget shows the numbers, renewing its claim, or stopped, so the tray item steps aside
+        (WidgetPresence)."""
+        self._presence.set_active(sender, instance, active, self._monotonic())
 
     async def request_redeem(self, credit_id: str) -> dict:
         redeemer = self._redeem_on()

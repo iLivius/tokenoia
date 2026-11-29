@@ -428,7 +428,7 @@ A custom StatusNotifierItem plus dbusmenu, implemented in the service with Gio. 
   - Passive while a panel widget is active, except for NeedsAttention. KDE hides a Passive item among the tray's extra items;
   - otherwise Active.
 - **`[tray] show`:** `"auto"` (the default) behaves as above; `"always"` keeps the item Active even with a panel widget; `"never"` exports no tray item.
-- **Widget announcements:** panel widgets announce themselves with `SetWidgetActive` (7.8). The service keeps each claim until the widget withdraws it or its D-Bus name leaves the bus, so a widget that crashed never leaves the item hidden.
+- **Widget announcements:** panel widgets announce themselves with `SetWidgetActive` (7.8) and renew the claim once a minute. The service keeps each claim until the widget withdraws it, its D-Bus name leaves the bus, or 5 minutes pass without a renewal, so a widget that crashed, or was removed while the service restarted, never leaves the item hidden.
 - **No tray available** (no StatusNotifierWatcher: the GNOME extension is disabled, or plain GNOME): the service sends one "No tray found" notification, 60 s after it starts, with the way to switch on Ubuntu AppIndicators. It is recorded on this machine only, so it never goes out again, and the other machine is unaffected. Until the dashboard exists the user has `tokenoia status`; from Phase 3 the dashboard is the main view. An optional GNOME Shell extension (Phase 4) can add a top-bar readout for those sessions.
 - **Failures:** a tray failure is logged and never breaks a read, the start or a tick.
 
