@@ -130,4 +130,4 @@ make test-integration   # integration tests, on a private D-Bus session bus (dbu
 make test-qml           # the widget's QML tests, offscreen
 ```
 
-`make test-qml` needs `sudo apt install qt6-declarative-dev-tools qml6-module-qttest`. Without them it prints a hint and skips.
+`make test-qml` needs `sudo apt install qt6-declarative-dev-tools qml6-module-qttest qml6-module-qtquick qml6-module-qtquick-shapes`. Without them it prints that hint and skips; `make test-qml QML_STRICT=1`, as CI runs it, fails instead. `make test-integration` also runs the widget's bridge against a stand-in service on a private bus; that test needs the same packages and a Plasma 6 desktop's QML modules, and skips without them.

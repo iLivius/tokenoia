@@ -391,7 +391,7 @@ A pure QML Plasma 6 widget (PlasmoidItem). The same widget runs in the panel and
   - any other window appears once it reaches the lower threshold;
   - a provider with no main window shows its fullest window.
 - **Compact view:**
-  - a provider glyph with two mini meters and their %, colored by threshold, drawn in the chosen look (7.7.6);
+  - a provider glyph with a mini meter and its % for each window shown at a glance, colored by threshold, drawn in the chosen look (7.7.6);
   - a small badge when a credit or offer expires within 72 h.
 - **Popup:** provider summary rows, countdowns, credits and offers with their expiry, and a Refresh button. "Open dashboard" joins them in Phase 3, when the dashboard exists.
 - **A provider in error:** it keeps its last healthy windows, shown greyed with "as of HH:MM". Those windows never drive the colors or the alerts (7.8, `last_good`).
@@ -463,7 +463,7 @@ The name is a joke about checking your usage obsessively, and the copy can carry
 The user chose from live mockups of the panel widget, the tray item, the dashboard and the desktop widget.
 
 - **Looks**, the "masks" (selectable on each surface):
-  - **Cockpit**, the default: an instrument cluster. Each window is a 240° dial with a colored arc, ticks every 10 %, and an amber and a red band just outside the ring at the thresholds. The popup's dials sit on a dial face; the dashboard's larger dials add a needle. In the compact view, each provider shows its glyph and two mini dials (5h and weekly) with the % inside.
+  - **Cockpit**, the default: an instrument cluster. Each window is a 240° dial with a colored arc, ticks every 10 %, and an amber and a red band just outside the ring at the thresholds. The popup's dials sit on a dial face; the dashboard's larger dials add a needle. In the compact view, each provider shows its glyph and a mini dial with the % inside for each window shown at a glance (7.7.1).
   - **Bars:** the same facts as rounded horizontal bars, with the % beside each bar.
 - **Even-pace marker:** shows how much of the window's time has passed. On a dial it is a small triangle just outside the ring, pointing in (a notch across the ring on mini dials); on a bar, a thin tick across it. It is drawn in the text color. Each marker has the tooltip "Even pace: N % of this window has passed". The popup and the dashboard carry the legend "Even pace: how much of the window has passed. Past this mark, you'll run out before the reset."
 - **Colors:** blue below the lower threshold, amber from it, red from the upper one (the service's thresholds, 80 and 95 % by default). The amber and red fills are brighter than the amber and red text, so light themes don't turn muddy. Provider glyphs are neutral letters on a color: "C" for Claude, "X" for Codex.

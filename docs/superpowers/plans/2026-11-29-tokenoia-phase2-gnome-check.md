@@ -31,7 +31,7 @@ systemctl --user enable --now tokenoia.service
 
 Wait up to a minute after the start.
 
-**You should see:** a label in the top bar like `C 34% · X 22%`, with a small icon beside it. `C` is Claude and `X` is Codex. Each number is that provider's fullest window shown at a glance: its main windows (5h, weekly, monthly), and any other window that has reached the lower threshold (80 % by default). A provider that has not been read yet shows `C –` for a moment.
+**You should see:** a label in the top bar like `C 34% · X 22%`, with a small icon beside it. `C` is Claude and `X` is Codex. Each number is that provider's fullest window shown at a glance: its main windows (5h, weekly, monthly), and any other window that has reached the lower threshold (80 % by default). A provider that reports no main window shows its fullest window instead. A provider that has not been read yet shows `C –` for a moment.
 
 ## 3. The menu and Refresh
 

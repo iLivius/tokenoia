@@ -11,11 +11,17 @@ APP_DIR = $(HOME)/.local/share/applications
 test:
 	PYTHONPATH=src python3 -m unittest discover -s tests -t . -v
 
-# The QML tests run offscreen. XHR may read file:// so they can share the Python suite's fixtures.
+# The QML tests run offscreen. XHR may read file:// so they can share the Python suite's fixtures. The runner is the
+# first qmltestrunner found, unless QMLTESTRUNNER names one. Without one the target says what to install and passes,
+# unless QML_STRICT=1, as in CI: then it fails, so a packaging break doesn't pass unseen.
+QML_PACKAGES = qt6-declarative-dev-tools qml6-module-qttest qml6-module-qtquick qml6-module-qtquick-shapes
 test-qml:
-	@runner=$$(command -v qmltestrunner6 || command -v qmltestrunner || ls /usr/lib/qt6/bin/qmltestrunner 2>/dev/null); \
-	if [ -z "$$runner" ]; then \
-		echo "qmltestrunner not found: sudo apt install qt6-declarative-dev-tools qml6-module-qttest"; exit 0; \
+	@runner="$(QMLTESTRUNNER)"; \
+	[ -n "$$runner" ] || runner=$$(command -v qmltestrunner6 || command -v qmltestrunner || ls /usr/lib/qt6/bin/qmltestrunner 2>/dev/null); \
+	if [ ! -x "$$runner" ]; then \
+		echo "qmltestrunner not found: sudo apt install $(QML_PACKAGES)"; \
+		if [ "$(QML_STRICT)" = 1 ]; then exit 1; fi; \
+		exit 0; \
 	fi; \
 	QT_QPA_PLATFORM=offscreen QML_XHR_ALLOW_FILE_READ=1 "$$runner" -input tests/qml \
 		&& echo "QML tests: PASS" || { echo "QML tests: FAIL"; exit 1; }

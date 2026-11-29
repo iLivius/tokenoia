@@ -338,7 +338,8 @@ The pure pieces import only QtQuick and QtQuick.Shapes, and take their colours a
   - `ProviderCard` texts from a sample view.
   - `palette.resolve` for each theme.
 
-  When `qmltestrunner` is missing, the target prints how to install it and exits 0. CI installs `qt6-declarative-dev-tools` and `qml6-module-qttest` and runs it.
+  When `qmltestrunner` is missing, the target prints how to install it and exits 0, or fails with `QML_STRICT=1`. CI installs `qt6-declarative-dev-tools`, `qml6-module-qttest`, `qml6-module-qtquick` and `qml6-module-qtquick-shapes` and runs it with `QML_STRICT=1`.
+- **The bridge on a private bus, in `make test-integration`:** qmltestrunner runs the real `Bridge.qml` against a stand-in service built from the introspection XML (GetSnapshot, Refresh and its refusal, SetWidgetActive and its renewal, SnapshotChanged, the fallback with the service down), and `FullView`'s banner. It skips without the Plasma QML modules, as in CI.
 - **A package check in `make test`:** `metadata.json` has the required keys, and every QML file named in it, or imported by a sibling, exists.
 - **By hand, on KDE, only with the user's OK.** The service already runs here, but each reinstall with Phase 2's code needs the user's OK at that time, and so does installing the widget. The steps:
   - install the widget into the user's own Plasma folder (`kpackagetool6 -t Plasma/Applet -i plasmoid/io.github.tokenoia`);

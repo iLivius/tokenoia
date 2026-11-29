@@ -19,6 +19,6 @@ jobs:
       - name: Unit tests
         run: make test
       - name: QML tests
-        run: make test-qml
+        run: make test-qml QML_STRICT=1
       - name: Integration tests
         run: make test-integration
