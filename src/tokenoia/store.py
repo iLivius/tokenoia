@@ -16,9 +16,8 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from tokenoia.model import (Credit, Event, Offer, Provider, ProviderSnapshot, RedeemAttempt, snapshot_from_dict,
-                            snapshot_to_dict)
-from tokenoia.shared import SharedItem
+from tokenoia.model import (Credit, Event, Offer, Provider, ProviderSnapshot, RedeemAttempt, SharedItem,
+                            snapshot_from_dict, snapshot_to_dict)
 from tokenoia.timeutil import parse_iso, to_iso
 
 _BUSY_TIMEOUT_MS = 5000   # how long a statement waits for another connection's lock

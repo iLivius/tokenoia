@@ -19,12 +19,12 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 from tokenoia.config import Config, QuietHours
-from tokenoia.model import HEALTH_OK, Credit, Health, Offer, Provider, ProviderSnapshot, Window, WindowKind
+from tokenoia.model import HEALTH_OK, Credit, Health, Offer, Provider, ProviderSnapshot, SharedItem, Window, WindowKind
 from tokenoia.notifier import RecordingNotifier
 from tokenoia.providers.binaries import FoundBinary
 from tokenoia.providers.codex_redeem import RedeemSummary
 from tokenoia.service import Service
-from tokenoia.shared import SHARED_FILE, SharedDoc, SharedItem, SharedSync, merge, read_shared, write_shared
+from tokenoia.shared import SHARED_FILE, SharedDoc, SharedSync, merge, read_shared, write_shared
 from tokenoia.store import Store
 from tokenoia.timeutil import FakeClock, to_iso
 

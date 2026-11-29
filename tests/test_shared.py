@@ -13,10 +13,10 @@ from zoneinfo import ZoneInfo
 
 from tokenoia import shared as shared_module
 from tokenoia.config import Config
-from tokenoia.model import Offer, Provider
+from tokenoia.model import Offer, Provider, SharedItem
 from tokenoia.notifier import RecordingNotifier
 from tokenoia.service import Service
-from tokenoia.shared import (HEARTBEAT_EVERY, SHARED_FILE, SharedDoc, SharedItem, SharedSync, merge, read_shared,
+from tokenoia.shared import (HEARTBEAT_EVERY, SHARED_FILE, SharedDoc, SharedSync, merge, read_shared,
                              should_notify, write_shared)
 from tokenoia.store import Store
 from tokenoia.timeutil import FakeClock, to_iso
@@ -323,6 +323,15 @@ class SharedTest(unittest.TestCase):
         self.assertTrue(self.store.apply_sync_item(offer_item(id="z1", at=T0, machine_id="m2", deleted=True)))
         self.assertFalse(self.store.apply_sync_item(offer_item(id="z1", at=T0 - timedelta(hours=1), machine_id="m2")))
         self.assertIsNone(self.store.get_offer("z1"))
+
+    def test_shared_item_lives_in_model(self):
+        import ast
+        from pathlib import Path
+        from tokenoia import model, shared
+        self.assertIs(shared.SharedItem, model.SharedItem)
+        tree = ast.parse((Path(model.__file__).parent / "store.py").read_text())
+        imported = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+        self.assertNotIn("tokenoia.shared", imported)
 
 
 class ServiceSharedTest(unittest.TestCase):
