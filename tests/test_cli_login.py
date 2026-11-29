@@ -1,6 +1,5 @@
 """tokenoia login claude: runs the found Claude Code's own sign-in, attached to the user's terminal."""
 import io
-import os
 import signal
 import tempfile
 import unittest

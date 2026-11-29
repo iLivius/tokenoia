@@ -5,6 +5,7 @@ org.freedesktop.Notifications would start the host's notification daemon (plasma
 outlives the bus. So the child's config mutes notifications. Its folders point into a temporary folder, its PATH is
 an empty folder there, and both provider binaries are /bin/false, so it never finds or starts a real claude or codex.
 """
+import json
 import os
 import signal
 import subprocess
@@ -98,6 +99,41 @@ class RunServiceTest(unittest.TestCase):
         out, err = child.communicate(timeout=5)
         self.assertEqual(child.returncode, 0, err)
         # Nothing but the service's own log lines: no warning, traceback or GLib message.
+        self.assertEqual([line for line in err.splitlines() if not line.startswith("INFO tokenoia.")], [])
+
+    def get_snapshot(self, child, until, timeout=10):
+        """Call GetSnapshot until the document it returns satisfies until; return that document."""
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                reply = self.bus.call_sync(NAME, "/io/github/tokenoia", "io.github.tokenoia.Service1", "GetSnapshot",
+                                           None, GLib.VariantType("(s)"), Gio.DBusCallFlags.NO_AUTO_START, 2000, None)
+                doc = json.loads(reply.unpack()[0])
+                if until(doc):
+                    return doc
+            except GLib.Error as e:   # the API isn't registered yet
+                if Gio.DBusError.get_remote_error(e) not in ("org.freedesktop.DBus.Error.UnknownMethod",
+                                                             "org.freedesktop.DBus.Error.UnknownObject"):
+                    raise
+            if child.poll() is not None or time.monotonic() > deadline:
+                child.kill()
+                self.fail(f"GetSnapshot never returned the document; the service's stderr: {child.communicate()[1]!r}")
+            time.sleep(0.05)
+
+    def test_switched_off_provider_left_out(self):
+        (self.dir / "config" / "tokenoia" / "config.toml").write_text(
+            CONFIG.replace("[codex]\n", "[codex]\nenabled = false\n"))
+        child = self.start()
+        self.wait_for_owner(child, 5)
+        # /bin/false reports no version, so the floor turns it down: the helper never starts.
+        doc = self.get_snapshot(child, lambda d: d["providers"].get("claude") is not None)
+        self.assertEqual(list(doc["providers"]), ["claude"])
+        self.assertEqual(doc["providers"]["claude"]["health"]["code"], "update-claude")
+        state = json.loads((self.dir / "runtime" / "tokenoia" / "state.json").read_text())
+        self.assertEqual(list(state["providers"]), ["claude"])
+        child.send_signal(signal.SIGTERM)
+        out, err = child.communicate(timeout=5)
+        self.assertEqual(child.returncode, 0, err)
         self.assertEqual([line for line in err.splitlines() if not line.startswith("INFO tokenoia.")], [])
 
     def test_shared_folder_gets_the_file_but_no_muted_heartbeat(self):

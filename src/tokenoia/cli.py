@@ -29,8 +29,8 @@ from tokenoia.timeutil import Clock, SystemClock, format_countdown, format_local
 EXPIRY_ERROR = "The expiry must be a future date and time, e.g. 2026-12-10T22:00Z"
 TITLE_ERROR = "The title must not be empty"
 NOT_RUNNING_HINT = "Start it with: systemctl --user start tokenoia"
-NO_CLAUDE_HINT = ("Tokenoia found no Claude Code. Install Claude Code (the claude command) or the Claude Code extension "
-                  "for VS Code, then run tokenoia login claude again.")
+NO_CLAUDE_HINT = ("Tokenoia found no Claude Code. Install Claude Code (the claude command) or the Claude Code "
+                  "extension for VS Code, then run tokenoia login claude again.")
 BUS_TIMEOUT_MS = 10_000
 _NO_SERVICE_ERRORS = frozenset(f"org.freedesktop.DBus.Error.{name}" for name in (
     "ServiceUnknown", "NameHasNoOwner", "UnknownMethod", "UnknownObject", "UnknownInterface"))

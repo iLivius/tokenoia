@@ -1,0 +1,936 @@
+"""The service wired to its providers: the flow per read, the delivery gate, credit reminders, scheduling, binaries,
+the D-Bus handlers and shutdown. The providers, the API and the clocks are fakes; nothing here starts a real claude or
+codex, or touches a bus.
+"""
+import asyncio
+import json
+import os
+import tempfile
+import threading
+import unittest
+from collections import deque
+from dataclasses import replace
+from datetime import UTC, datetime, time, timedelta
+from pathlib import Path
+from time import tzset
+from unittest import mock
+from zoneinfo import ZoneInfo
+
+from tokenoia.config import Config, QuietHours
+from tokenoia.model import HEALTH_OK, Credit, Health, Offer, Provider, ProviderSnapshot, Window, WindowKind
+from tokenoia.notifier import RecordingNotifier
+from tokenoia.providers.binaries import FoundBinary
+from tokenoia.providers.codex_redeem import RedeemSummary
+from tokenoia.service import Service
+from tokenoia.shared import SHARED_FILE, SharedDoc, SharedItem, SharedSync, merge, read_shared, write_shared
+from tokenoia.store import Store
+from tokenoia.timeutil import FakeClock, to_iso
+
+CLAUDE, CODEX = Provider.CLAUDE, Provider.CODEX
+T0 = datetime(2026, 11, 28, 10, 0, tzinfo=UTC)
+R = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)   # when the weekly windows reset
+WEEK = timedelta(days=7)
+BERLIN = ZoneInfo("Europe/Berlin")
+SHUTTING_DOWN = Health(False, "unavailable", "Tokenoia is shutting down, so it no longer reads Codex.")
+
+
+def weekly(used, resets_at=R, key="codex:10080"):
+    return Window(key, WindowKind.WEEKLY, "Weekly", float(used), resets_at, 10080, True)
+
+
+def snap_weekly(used, resets_at=R, credits_available=None):
+    """A healthy Codex read holding only the weekly window."""
+    return ProviderSnapshot(CODEX, T0, T0, "acct", "plus", (weekly(used, resets_at),), None, credits_available, {},
+                            HEALTH_OK, "app-server")
+
+
+def snap_codex(five_used, weekly_used, five_resets, weekly_resets):
+    """A healthy Codex read holding the 5-hour and the weekly window."""
+    five = Window("codex:300", WindowKind.FIVE_HOUR, "5-hour", float(five_used), five_resets, 300)
+    return replace(snap_weekly(weekly_used, weekly_resets), windows=(five, weekly(weekly_used, weekly_resets)))
+
+
+def credit(expires, credit_id="cr-1"):
+    return Credit(credit_id, "Referral reset", None, T0 - timedelta(days=1), expires, "available", "codexRateLimits")
+
+
+def snap_with_credit(expires, available):
+    """A healthy full Codex read listing one available credit."""
+    return replace(snap_weekly(10, credits_available=available), credits=(credit(expires),))
+
+
+def snap_claude(used, resets_at=R):
+    """A healthy Claude read holding only the weekly window."""
+    return ProviderSnapshot(CLAUDE, T0, T0, None, "max", (weekly(used, resets_at, "weekly_all"),), None, None, {},
+                            HEALTH_OK, "get_usage")
+
+
+def unhealthy(code, retry_at=None, message=None):
+    """An unhealthy read as the providers return it: no windows, no data. The fakes file it under their provider."""
+    return ProviderSnapshot(CLAUDE, T0, None, None, None, (), None, None, {},
+                            Health(False, code, message or f"The source reports {code}.", retry_at), "none")
+
+
+async def wait_until(predicate, timeout=2.0):
+    """Poll predicate every 10 ms until it holds; fail after timeout seconds."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not predicate():
+        if loop.time() > deadline:
+            raise AssertionError("the condition never held")
+        await asyncio.sleep(0.01)
+
+
+class FakeProvider:
+    """Answers read() with the queued snapshots, stamped with the clock's time at the end of the read and filed under
+    its provider. An empty queue repeats the last snapshot, or the healthy default. calls, shared between the fakes
+    and the stub API of one test, logs the shutdown steps."""
+
+    def __init__(self, provider, clock, default, calls):
+        self.provider = provider
+        self.clock = clock
+        self.calls = calls
+        self.reads = 0
+        self.closed = False
+        self.close_delay = 0
+        self.close_error = None
+        self._queue = deque()
+        self._last = default
+
+    def queue(self, *snaps, delay=0):
+        self._queue.extend((snap, delay) for snap in snaps)
+
+    async def _next(self):
+        self.reads += 1
+        snap, delay = self._queue.popleft() if self._queue else (self._last, 0)
+        self._last = snap
+        if delay:
+            try:
+                await asyncio.sleep(delay)
+            except asyncio.CancelledError:
+                self.calls.append(f"{self.provider} read cancelled")
+                raise
+        now = self.clock.now()
+        return replace(snap, provider=self.provider, taken_at=now,
+                       data_as_of=None if snap.data_as_of is None else now)
+
+    async def close(self):
+        self.calls.append(f"{self.provider} close")
+        if self.close_delay:
+            await asyncio.sleep(self.close_delay)
+        if self.close_error is not None:
+            raise self.close_error
+        self.closed = True
+
+
+class FakeClaude(FakeProvider):
+    def __init__(self, clock, calls):
+        super().__init__(CLAUDE, clock, snap_claude(10), calls)
+
+    async def read(self):
+        return await self._next()
+
+
+class FakeCodex(FakeProvider):
+    def __init__(self, clock, calls):
+        super().__init__(CODEX, clock, snap_weekly(10), calls)
+        self.detail_reads = 0
+        self.account = HEALTH_OK
+        self.account_checks = 0
+        self.restarts = 0
+        self.on_notification = None
+
+    async def read(self, with_credit_details):
+        if with_credit_details:
+            self.detail_reads += 1
+        return await self._next()
+
+    async def check_account(self):
+        self.account_checks += 1
+        return self.account
+
+    async def maybe_restart(self):
+        self.restarts += 1
+
+
+class FailingNotifier(RecordingNotifier):
+    """A RecordingNotifier whose next fail_next sends return None and record nothing."""
+
+    def __init__(self):
+        super().__init__()
+        self.fail_next = 0
+
+    def send(self, n):
+        if self.fail_next > 0:
+            self.fail_next -= 1
+            return None
+        return super().send(n)
+
+
+class FakeMonotonic:
+    def __init__(self):
+        self.value = 1000.0
+
+    def __call__(self):
+        return self.value
+
+    def advance(self, seconds):
+        self.value += seconds
+
+
+class StubApi:
+    """Keeps what the service emits (checked to be JSON-ready), and logs close() and cancel_pending() in calls."""
+
+    def __init__(self, calls):
+        self.calls = calls
+        self.snapshot_changed = []
+        self.events = []
+
+    def emit_snapshot_changed(self, doc):
+        self.snapshot_changed.append(json.loads(json.dumps(doc)))
+
+    def emit_event(self, event):
+        self.events.append(json.loads(json.dumps(event)))
+
+    def close(self):
+        self.calls.append("api.close")
+
+    async def cancel_pending(self):
+        self.calls.append("api.cancel_pending")
+
+
+class FakeRedeemer:
+    def __init__(self, codex):
+        self.codex = codex
+        self.request_error = None
+        self.confirm_error = None
+        self.confirmed = []
+        self.resumed_after_reads = None
+
+    async def request(self, credit_id):
+        if self.request_error is not None:
+            raise self.request_error
+        return RedeemSummary("att-1", "Referral reset", "Thu 03 Dec 13:00 (12:00 UTC)", "your weekly limit")
+
+    async def confirm(self, attempt_id):
+        if self.confirm_error is not None:
+            raise self.confirm_error
+        self.confirmed.append(attempt_id)
+        return "reset", "Reset done. Your Codex limits are back."
+
+    async def resume_pending(self):
+        self.resumed_after_reads = self.codex.reads
+
+
+class ServiceFlowTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.store = Store(self.dir / "t.db")
+        self.addCleanup(self.store.close)
+        self.clock = FakeClock(T0)
+        self.monotonic = FakeMonotonic()
+        self.notifier = FailingNotifier()
+        self.calls = []
+        self.api = StubApi(self.calls)
+        self.claude = FakeClaude(self.clock, self.calls)
+        self.codex = FakeCodex(self.clock, self.calls)
+        self.state_json = self.dir / "run" / "state.json"
+        self.services = []
+        self.svc = self.make()
+
+    async def asyncTearDown(self):
+        for svc in self.services:
+            await svc.close()
+
+    def make(self, shared_primary_age=None, shared=False, tz=BERLIN, **kwargs):
+        """Build a Service from Config fields and Service keywords. shared_primary_age writes a primary heartbeat of
+        another machine, that old, into a shared folder; shared gives a shared folder without one."""
+        fields = {name: kwargs.pop(name) for name in list(kwargs) if name in Config.__dataclass_fields__}
+        fields.setdefault("claude_helper_mode", "long-lived")
+        sync = None
+        if shared or shared_primary_age is not None:
+            folder = self.dir / "shared"
+            folder.mkdir(exist_ok=True)
+            if shared_primary_age is not None:
+                beat = SharedDoc(heartbeats={"m2": ("primary", self.clock.now() - shared_primary_age)})
+                write_shared(folder / SHARED_FILE, beat, "m2")
+            fields["shared_folder"] = folder
+            sync = self.sync = SharedSync(folder, self.store, "m1", fields.get("role", "primary"), self.clock)
+        keywords = {"claude": self.claude, "codex": self.codex, "api": self.api, "monotonic": self.monotonic,
+                    "state_json": self.state_json, "machine_id": "m1", "shared": sync, **kwargs}
+        svc = Service(Config(**fields), self.store, self.notifier, self.clock, tz, **keywords)
+        self.services.append(svc)
+        return svc
+
+    def advance(self, delta):
+        """Move the wall clock and the monotonic clock together, as time passes without a suspend."""
+        self.clock.advance(delta)
+        self.monotonic.advance(delta.total_seconds())
+
+    def advance_to(self, t):
+        self.advance(t - self.clock.now())
+
+    def titles(self):
+        return [n.title for n in self.notifier.sent]
+
+    def use_zone(self, zone):
+        """Set TZ, the system zone, until the test ends."""
+        old = os.environ.get("TZ")
+
+        def restore():
+            if old is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = old
+            tzset()
+
+        self.addCleanup(restore)
+        os.environ["TZ"] = zone
+
+    def executable(self, name, body=""):
+        path = self.dir / "bin" / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(0o755)
+        return path
+
+    # --- the brief's tests ---
+
+    async def test_codex_threshold_flow(self):
+        self.codex.queue(snap_weekly(70), snap_weekly(81))
+        await self.svc.read_now(CODEX)
+        await self.svc.read_now(CODEX)
+        self.assertEqual([n.title for n in self.notifier.sent], ["Codex weekly limit at 81 %"])
+        self.assertEqual(json.loads(self.state_json.read_text())["providers"]["codex"]["windows"][0]["used_percent"],
+                         81.0)
+        self.assertEqual(len(self.api.snapshot_changed), 2)
+
+    async def test_claude_problem_notifies_once(self):
+        self.claude.queue(unhealthy("update-claude"), unhealthy("update-claude"))
+        await self.svc.read_now(CLAUDE)
+        await self.svc.read_now(CLAUDE)
+        self.assertEqual([n.title for n in self.notifier.sent], ["Tokenoia can't read Claude usage"])
+
+    async def test_provider_credits_drive_reminders(self):
+        self.codex.queue(snap_with_credit(expires=self.clock.now() + timedelta(hours=23), available=1))
+        await self.svc.read_now(CODEX, with_credit_details=True)
+        self.svc.tick()
+        titles = [n.title for n in self.notifier.sent]
+        self.assertIn("Codex reset credit expires in 23 h", titles)
+        self.assertNotIn("New Codex reset credit", titles)   # first inventory
+        self.assertIn("1 unused Codex reset credit", titles)   # the first-inventory summary
+
+    async def test_no_credit_reminder_while_count_is_zero(self):
+        self.store.sync_credits([credit(self.clock.now() + timedelta(hours=23))], self.clock.now())
+        self.store.add_snapshot(snap_weekly(10, credits_available=0))
+        self.assertEqual(self.svc.tick(), [])
+        self.assertEqual(self.notifier.sent, [])
+        await asyncio.sleep(0.05)
+        self.assertEqual(self.codex.reads, 0)   # no full read either: there is nothing to remind about
+        self.assertEqual(self.make(codex=None).tick(), [])   # the stored credits don't count against the count
+
+    async def test_spent_credit_dropped_before_reminder(self):
+        self.codex.queue(snap_with_credit(expires=self.clock.now() + timedelta(hours=24, minutes=5), available=1),
+                         replace(snap_weekly(10, credits_available=0), credits=()))
+        await self.svc.read_now(CODEX, with_credit_details=True)
+        self.advance(timedelta(minutes=10))
+        self.assertEqual(self.svc.tick(), [])   # the inventory is 10 min old: a full read goes first
+        await wait_until(lambda: self.codex.detail_reads == 2)
+        self.assertEqual(self.svc.tick(), [])
+        self.assertEqual(self.store.list_credits(), [])
+        self.assertEqual(self.titles(), ["1 unused Codex reset credit"])   # from the first read; no reminder
+
+    async def test_secondary_with_fresh_primary_is_quiet(self):
+        svc = self.make(role="secondary", shared_primary_age=timedelta(minutes=5))
+        self.codex.queue(snap_weekly(70), snap_weekly(81))
+        await svc.read_now(CODEX)
+        await svc.read_now(CODEX)
+        self.assertEqual(self.notifier.sent, [])
+        self.assertEqual([e.kind for e in self.store.list_events(T0 - timedelta(days=1))], ["threshold"])
+
+    async def test_reset_across_unhealthy_read(self):
+        self.codex.queue(snap_weekly(90, resets_at=R), unhealthy("unavailable"), snap_weekly(0, resets_at=R + WEEK))
+        self.advance_to(R - timedelta(hours=1))
+        await self.svc.read_now(CODEX)
+        self.advance_to(R - timedelta(minutes=30))
+        await self.svc.read_now(CODEX)
+        latest = self.store.latest_snapshot(CODEX)
+        self.assertEqual((latest.windows, latest.data_as_of, latest.health.since),
+                         ((), R - timedelta(hours=1), R - timedelta(minutes=30)))
+        self.advance_to(R + timedelta(minutes=5))
+        await self.svc.read_now(CODEX)
+        # One scheduled reset and no early reset, plus the source-recovered that ends the unhealthy read.
+        self.assertEqual(sorted(e.kind for e in self.store.list_events(R)), ["scheduled-reset", "source-recovered"])
+
+    async def test_concurrent_reads_share_one(self):
+        self.claude.queue(snap_claude(30), delay=0.1)
+        a, b = await asyncio.gather(self.svc.read_now(CLAUDE), self.svc.read_now(CLAUDE))
+        self.assertEqual((self.claude.reads, a), (1, b))
+
+    async def test_full_read_needs_a_full_read_in_flight(self):
+        self.codex.queue(snap_weekly(30), snap_weekly(31), delay=0.1)
+        routine, full = await asyncio.gather(self.svc.read_now(CODEX), self.svc.read_now(CODEX, True))
+        self.assertEqual((self.codex.reads, self.codex.detail_reads), (2, 1))   # the full read ran after the routine one
+        self.assertEqual(([w.used_percent for w in routine.windows], [w.used_percent for w in full.windows]),
+                         ([30.0], [31.0]))
+        self.codex.queue(snap_weekly(32), delay=0.1)
+        full, routine = await asyncio.gather(self.svc.read_now(CODEX, True), self.svc.read_now(CODEX))
+        self.assertEqual((self.codex.reads, self.codex.detail_reads, routine), (3, 2, full))   # one full read for both
+
+    async def test_restart_respects_claude_cadence(self):
+        self.store.set_meta("last_read_started:claude", to_iso(self.clock.now() - timedelta(minutes=3)))
+        await self.svc.start()
+        self.svc.tick()
+        await asyncio.sleep(0.1)
+        self.assertEqual(self.claude.reads, 0)
+        self.clock.advance(timedelta(minutes=7))
+        self.svc.tick()
+        await wait_until(lambda: self.claude.reads == 1)
+
+    async def test_failed_event_send_retried_next_tick(self):
+        self.notifier.fail_next = 1
+        self.codex.queue(snap_weekly(70), snap_weekly(81))
+        with mock.patch.object(self.store, "record_sent", wraps=self.store.record_sent) as record:
+            await self.svc.read_now(CODEX)
+            await self.svc.read_now(CODEX)
+            self.assertEqual(self.notifier.sent, [])
+            self.clock.advance(timedelta(minutes=1))
+            self.assertEqual([n.title for n in self.svc.tick()], ["Codex weekly limit at 81 %"])
+            self.clock.advance(timedelta(minutes=1))
+            self.assertEqual(self.svc.tick(), [])
+        [e] = self.store.list_events(T0 - timedelta(days=1))
+        # The key is recorded once, after the send that worked.
+        self.assertEqual([list(c.args[0]) for c in record.call_args_list], [[e.key]])
+
+    async def test_held_event_expires_with_its_window(self):
+        svc = self.make(quiet_hours=QuietHours(time(22, 30), time(7, 30)))
+        self.advance(timedelta(hours=15))   # 02:00 in Berlin
+        five_resets = self.clock.now() + timedelta(hours=1)   # 03:00 in Berlin
+        weekly_resets = self.clock.now() + timedelta(days=5)
+        self.codex.queue(snap_codex(70, 70, five_resets, weekly_resets), snap_codex(81, 85, five_resets, weekly_resets))
+        await svc.read_now(CODEX)
+        await svc.read_now(CODEX)
+        sent = []
+        while self.clock.now() <= datetime(2026, 11, 29, 6, 31, tzinfo=UTC):   # every minute until 07:31 in Berlin
+            sent += [n.title for n in svc.tick()]
+            self.advance(timedelta(minutes=1))
+            await asyncio.sleep(0)
+        self.assertEqual(sent, ["Codex weekly limit at 85 %"])
+        self.assertEqual(self.titles(), sent)
+
+    async def test_refresh_refused_with_seconds_left(self):
+        await self.svc.read_now(CLAUDE)
+        self.clock.advance(timedelta(minutes=1))
+        self.assertEqual(self.svc.refresh("claude"), (False, 60))
+        self.clock.advance(timedelta(minutes=1))
+        self.assertEqual(self.svc.refresh("claude"), (True, 0))
+        await wait_until(lambda: self.claude.reads == 2)
+        on_demand = self.make(claude_helper_mode="on-demand")
+        self.clock.advance(timedelta(minutes=5))
+        self.assertEqual(on_demand.refresh("claude"), (False, 600))   # 15 min after the read refresh started
+        self.claude.queue(unhealthy("rate-limited", retry_at=self.clock.now() + timedelta(minutes=30)))
+        await self.svc.read_now(CLAUDE)
+        self.assertEqual(self.svc.refresh("claude"), (False, 1800))
+
+    async def test_prune_at_startup_and_daily(self):
+        with mock.patch.object(self.store, "prune") as prune:
+            await self.svc.start()
+            self.clock.advance(timedelta(hours=24))
+            self.svc.tick()
+        self.assertEqual(prune.call_count, 2)
+
+    async def test_close_closes_providers(self):
+        await self.svc.start()
+        await self.svc.close()
+        self.assertEqual((self.claude.closed, self.codex.closed), (True, True))
+
+    async def test_wall_clock_jump_triggers_refresh(self):    # Review Focus 1
+        self.svc.tick()
+        self.clock.advance(timedelta(hours=3))
+        self.monotonic.advance(60)
+        self.svc.tick()
+        await wait_until(lambda: (self.codex.reads, self.claude.reads) == (1, 1))
+
+    async def test_old_copy_warning_once(self):
+        scans = []
+        svc = self.make(binaries=lambda: scans.append(1) or [FoundBinary(Path("/x/claude"), (2, 1, 226), "native")])
+        svc.tick()
+        await wait_until(lambda: svc.warnings() != [])
+        svc.tick()
+        svc.tick()
+        self.assertEqual(len(scans), 1)   # the scan runs in asyncio.to_thread; later ticks neither rescan nor resend
+        self.assertEqual([w["code"] for w in svc.warnings()], ["old-claude-copy"])
+        self.assertEqual([n.title for n in self.notifier.sent].count("Older Claude Code copies found"), 1)
+
+    async def test_scans_hourly(self):
+        scans = []
+        svc = self.make(binaries=lambda: scans.append(1) or [])
+        svc.tick()
+        await wait_until(lambda: len(scans) == 1)
+        for _ in range(59):
+            self.advance(timedelta(minutes=1))
+            svc.tick()
+            await asyncio.sleep(0.005)
+        await asyncio.sleep(0.05)
+        self.assertEqual(len(scans), 1)
+        self.advance(timedelta(minutes=1))
+        svc.tick()
+        await wait_until(lambda: len(scans) == 2)
+
+    # --- the flow per read ---
+
+    async def test_state_and_signals(self):
+        self.codex.queue(snap_weekly(70), snap_weekly(81))
+        await self.svc.read_now(CODEX)
+        await self.svc.read_now(CODEX)
+        doc = self.api.snapshot_changed[-1]
+        self.assertEqual(json.loads(self.state_json.read_text()), doc)
+        self.assertEqual(doc["providers"]["claude"], None)
+        self.assertEqual([e["kind"] for e in self.api.events], ["threshold"])
+        [event] = self.store.list_events(T0)
+        self.assertEqual(self.api.events[0], {"kind": "threshold", "provider": "codex", "window_key": "codex:10080",
+                                              "at": to_iso(event.at), "key": event.key, "notify": True,
+                                              "detail": event.detail})
+        self.assertEqual(self.svc.get_snapshot()["providers"]["codex"], doc["providers"]["codex"])
+
+    async def test_snapshots_keep_whole_seconds(self):
+        self.clock.advance(timedelta(milliseconds=500))
+        snap = await self.svc.read_now(CODEX)
+        self.assertEqual(snap, self.store.latest_snapshot(CODEX))   # what the sentinel saw is what was stored
+        self.assertEqual(snap.taken_at, T0)
+        self.codex.queue(unhealthy("unavailable"), unhealthy("unavailable"))
+        self.clock.advance(timedelta(minutes=1))
+        first = await self.svc.read_now(CODEX)
+        self.clock.advance(timedelta(minutes=1))
+        second = await self.svc.read_now(CODEX)
+        self.assertEqual((first.health.since, second.health.since), (first.taken_at, first.taken_at))
+        self.assertEqual(first.taken_at, T0 + timedelta(minutes=1))
+        # "unavailable" waits for its second read in a row, which the second read is.
+        self.assertEqual(self.titles(), ["Tokenoia can't read Codex usage"])
+
+    async def test_failed_claude_reads_store_their_backoff(self):
+        for code in ("sign-in-claude", "unavailable"):   # sign-in-claude restarts the helper: it backs off too
+            with self.subTest(code=code):
+                delays = []
+                for _ in range(4):
+                    self.claude.queue(unhealthy(code))
+                    snap = await self.svc.read_now(CLAUDE)
+                    delays.append(snap.health.retry_at - snap.taken_at)
+                    self.assertEqual(self.store.latest_snapshot(CLAUDE).health.retry_at, snap.health.retry_at)
+                self.assertEqual(delays, [timedelta(minutes=m) for m in (20, 40, 60, 60)])
+                self.claude.queue(snap_claude(10))
+                await self.svc.read_now(CLAUDE)   # a healthy read starts the backoff over
+
+    async def test_restart_waits_for_retry_at_and_seeds_the_backoff(self):
+        self.store.add_snapshot(replace(unhealthy("unavailable", retry_at=T0 + timedelta(minutes=40)),
+                                        health=Health(False, "unavailable", "x", T0 + timedelta(minutes=40), T0)))
+        self.store.set_meta("last_read_started:claude", to_iso(T0))
+        svc = self.make()   # a restart
+        await svc.start()
+        self.claude.queue(unhealthy("unavailable"))
+        self.advance(timedelta(minutes=39))
+        svc.tick()
+        await asyncio.sleep(0.05)
+        self.assertEqual(self.claude.reads, 0)
+        self.advance(timedelta(minutes=1))
+        svc.tick()
+        await wait_until(lambda: self.claude.reads == 1)
+        latest = self.store.latest_snapshot(CLAUDE)
+        self.assertEqual(latest.health.retry_at - latest.taken_at, timedelta(minutes=60))   # 2 x 40, capped
+
+    async def test_closing_read_is_neither_stored_nor_notified(self):
+        await self.svc.close()
+        self.codex.queue(replace(unhealthy("unavailable"), health=SHUTTING_DOWN))
+        snap = await self.svc.read_now(CODEX)
+        self.assertEqual(snap.health, SHUTTING_DOWN)
+        self.assertIsNone(self.store.latest_snapshot(CODEX))
+        self.assertEqual((self.notifier.sent, self.api.snapshot_changed), ([], []))
+
+    # --- the delivery gate ---
+
+    async def test_event_already_sent_is_dropped(self):
+        self.store.record_sent(["threshold:codex:codex:10080:2026-12-03T12:00:00Z:80"], T0)   # the other machine
+        self.codex.queue(snap_weekly(70), snap_weekly(81))
+        await self.svc.read_now(CODEX)
+        await self.svc.read_now(CODEX)
+        self.svc.tick()
+        self.assertEqual(self.notifier.sent, [])
+
+    async def test_muted_event_recorded_here_only(self):
+        svc = self.make(mute_notifications=True)
+        self.codex.queue(snap_weekly(70), snap_weekly(81))
+        await svc.read_now(CODEX)
+        await svc.read_now(CODEX)
+        [event] = self.store.list_events(T0)
+        self.assertTrue(self.store.is_sent(event.key))
+        self.assertNotIn(("sent", event.key), {(i.kind, i.id) for i in self.store.export_sync_items()})
+        self.clock.advance(timedelta(minutes=1))
+        self.assertEqual((svc.tick(), self.notifier.sent), ([], []))
+
+    async def test_startup_hold_keeps_events_for_two_minutes(self):
+        svc = self.make(shared=True)   # a primary: it holds notifications for 2 min after its startup pull
+        self.codex.queue(snap_weekly(70), snap_weekly(81), snap_weekly(82), snap_weekly(96))
+        await svc.read_now(CODEX)
+        await svc.read_now(CODEX)
+        self.assertEqual(self.notifier.sent, [])
+        self.advance(timedelta(minutes=1, seconds=59))
+        self.assertEqual(svc.tick(), [])
+        self.advance(timedelta(seconds=1))
+        self.assertEqual([n.title for n in svc.tick()], ["Codex weekly limit at 81 %"])
+        # A held event that the other machine sent meanwhile is dropped.
+        svc = self.make(shared=True)
+        await svc.read_now(CODEX)
+        await svc.read_now(CODEX)
+        [key] = [e.key for e in self.store.list_events(T0) if e.detail["used"] == 96.0]
+        remote = SharedItem("sent", key, {"at": to_iso(self.clock.now())}, self.clock.now(), "m2")
+        path = self.dir / "shared" / SHARED_FILE
+        write_shared(path, merge(read_shared(path), SharedDoc({("sent", key): remote})), "m2")
+        self.sync.pull()
+        self.advance(timedelta(minutes=2))
+        self.assertEqual(svc.tick(), [])
+        self.assertEqual(self.titles(), ["Codex weekly limit at 81 %"])
+
+    async def test_held_events_go_out_whenever_quiet_hours_are_over(self):
+        # With the system zone, the end of quiet hours worked out at 01:30 CET is an hour late once the clocks go
+        # forward at 02:00; the tick at 04:00 CEST is outside quiet hours all the same.
+        self.use_zone("Europe/Berlin")
+        svc = self.make(tz=None, quiet_hours=QuietHours(time(1, 0), time(4, 0)))
+        self.advance_to(datetime(2027, 3, 28, 0, 30, tzinfo=UTC))   # 01:30 CET, the night the clocks go forward
+        self.codex.queue(snap_weekly(70, resets_at=R + 20 * WEEK), snap_weekly(81, resets_at=R + 20 * WEEK))
+        await svc.read_now(CODEX)
+        await svc.read_now(CODEX)
+        self.advance(timedelta(minutes=30))
+        self.assertEqual(svc.tick(), [])   # 03:00 CEST
+        self.advance(timedelta(minutes=59))
+        self.assertEqual(svc.tick(), [])   # 03:59 CEST
+        self.advance(timedelta(minutes=1))
+        self.assertEqual([n.title for n in svc.tick()], ["Codex weekly limit at 81 %"])   # 04:00 CEST = 02:00 UTC
+
+    async def test_held_event_expires_after_six_hours(self):
+        svc = self.make(quiet_hours=QuietHours(time(22, 0), time(7, 0)))
+        self.advance(timedelta(hours=11, minutes=30))   # 22:30 in Berlin
+        self.codex.queue(snap_weekly(70), snap_weekly(81))
+        await svc.read_now(CODEX)
+        await svc.read_now(CODEX)
+        for _ in range(9 * 60):   # until 07:30
+            self.assertEqual(svc.tick(), [])
+            self.advance(timedelta(minutes=1))
+            await asyncio.sleep(0)
+        self.assertEqual(self.notifier.sent, [])
+
+    # --- credit reminders ---
+
+    async def test_stale_reminder_beats_a_missed_expiry(self):
+        self.codex.queue(snap_with_credit(expires=self.clock.now() + timedelta(hours=24, minutes=5), available=1),
+                         replace(unhealthy("unavailable"), provider=CODEX))
+        await self.svc.read_now(CODEX, with_credit_details=True)
+        self.advance(timedelta(minutes=10))
+        self.assertEqual(self.svc.tick(), [])
+        await wait_until(lambda: self.codex.detail_reads == 2)   # it failed: the inventory isn't fresh
+        self.advance(timedelta(minutes=1))
+        self.assertEqual([n.title for n in self.svc.tick()], ["Codex reset credit expires in 23 h 54 min"])
+        self.assertEqual(self.codex.detail_reads, 2)
+
+    async def test_switched_off_codex_gets_no_credit_reminder(self):
+        self.store.sync_credits([credit(self.clock.now() + timedelta(hours=23))], self.clock.now())
+        svc = self.make(codex_enabled=False)
+        self.assertEqual(svc.tick(), [])
+        self.assertEqual((self.notifier.sent, self.codex.reads), ([], 0))
+
+    # --- scheduling ---
+
+    async def test_codex_startup_checks_the_account_and_reads_in_full(self):
+        await self.svc.start()
+        await wait_until(lambda: self.codex.reads == 1)
+        self.assertEqual((self.codex.account_checks, self.codex.detail_reads), (1, 1))
+        self.assertGreaterEqual(self.codex.restarts, 1)   # maybe_restart() before each read
+        self.advance(timedelta(minutes=59))
+        self.svc.tick()
+        await asyncio.sleep(0.05)
+        self.assertEqual(self.codex.account_checks, 1)
+        self.advance(timedelta(minutes=1))
+        self.svc.tick()
+        await wait_until(lambda: self.codex.account_checks == 2)
+
+    async def test_codex_refresh_checks_a_signed_out_account_again(self):
+        self.codex.account = Health(False, "sign-in-codex", "Sign in to Codex with your ChatGPT account.")
+        await self.svc.start()
+        await wait_until(lambda: self.codex.reads == 1)
+        self.assertEqual(self.svc.refresh("codex"), (False, 120))
+        self.advance(timedelta(minutes=2))
+        self.assertEqual(self.svc.refresh("codex"), (True, 0))
+        await wait_until(lambda: self.codex.reads == 2)
+        self.assertEqual((self.codex.account_checks, self.codex.detail_reads), (2, 2))
+
+    async def test_codex_full_reads(self):
+        self.codex.queue(snap_weekly(10, credits_available=1), snap_weekly(10, credits_available=2))
+        await self.svc.start()
+        await wait_until(lambda: self.codex.reads == 1)   # at startup, in full
+        self.advance(timedelta(minutes=5))
+        self.svc.tick()
+        # The routine read's count differs from the one before: a full read follows at once.
+        await wait_until(lambda: (self.codex.reads, self.codex.detail_reads) == (3, 2))
+        for _ in range(5):
+            self.advance(timedelta(minutes=5))
+            self.svc.tick()
+            await wait_until(lambda: self.codex.reads == 3 + _ + 1)
+        self.assertEqual(self.codex.detail_reads, 2)   # 25 min after the last full read
+        self.advance(timedelta(minutes=5))
+        self.svc.tick()
+        await wait_until(lambda: self.codex.detail_reads == 3)   # 30 min after it
+
+    async def test_codex_interval_follows_activity(self):
+        self.codex.queue(snap_weekly(10), snap_weekly(20))
+        await self.svc.start()
+        await wait_until(lambda: self.codex.reads == 1)
+        self.advance(timedelta(seconds=61))
+        self.svc.tick()
+        await asyncio.sleep(0.05)
+        self.assertEqual(self.codex.reads, 1)   # idle: every 5 min
+        self.advance(timedelta(minutes=4))
+        self.svc.tick()
+        await wait_until(lambda: self.codex.reads == 2)   # 10 → 20 %: active, every 60 s
+        self.advance(timedelta(seconds=60))
+        self.svc.tick()
+        await wait_until(lambda: self.codex.reads == 3)
+
+    async def test_codex_errors_back_off(self):
+        self.codex.queue(*[replace(unhealthy("unavailable"), provider=CODEX)] * 3)
+        await self.svc.start()
+        await wait_until(lambda: self.codex.reads == 1)
+        for minutes, reads in ((9, 1), (1, 2), (19, 2), (1, 3)):   # 10 min after the first failure, then 20
+            self.advance(timedelta(minutes=minutes))
+            self.svc.tick()
+            await wait_until(lambda: self.codex.reads >= reads)
+            await asyncio.sleep(0.05)
+            self.assertEqual(self.codex.reads, reads)
+
+    async def test_rate_limits_update_runs_through_the_flow(self):
+        self.codex.queue(snap_weekly(70))
+        await self.svc.read_now(CODEX)
+        bucket = {"limitId": "codex", "planType": "plus", "primary": None,
+                  "secondary": {"usedPercent": 81, "windowDurationMins": 10080, "resetsAt": int(R.timestamp())}}
+        self.clock.advance(timedelta(seconds=30))
+        self.codex.on_notification("account/rateLimits/updated", {"rateLimits": bucket})
+        await wait_until(lambda: self.notifier.sent != [])
+        self.assertEqual(self.titles(), ["Codex weekly limit at 81 %"])
+        latest = self.store.latest_snapshot(CODEX)
+        self.assertEqual(([w.used_percent for w in latest.windows], latest.taken_at, latest.account, self.codex.reads),
+                         ([81.0], T0 + timedelta(seconds=30), "acct", 1))
+
+    async def test_unparsable_rate_limits_update_brings_the_next_read_forward(self):
+        await self.svc.start()
+        await wait_until(lambda: self.codex.reads == 1)
+        self.codex.on_notification("account/rateLimits/updated", {"rateLimits": {"limitId": "other"}})
+        self.advance(timedelta(seconds=30))
+        self.svc.tick()
+        await asyncio.sleep(0.05)
+        self.assertEqual(self.codex.reads, 1)   # no sooner than 60 s after the read before
+        self.advance(timedelta(seconds=30))
+        self.svc.tick()
+        await wait_until(lambda: self.codex.reads == 2)
+
+    async def test_resume_reads_claude_only_when_due(self):
+        self.claude.queue(unhealthy("rate-limited", retry_at=self.clock.now() + timedelta(hours=4)))
+        await self.svc.read_now(CLAUDE)
+        self.svc.tick()
+        self.clock.advance(timedelta(hours=3))
+        self.svc.tick()
+        await wait_until(lambda: self.codex.reads == 1)
+        await asyncio.sleep(0.05)
+        self.assertEqual(self.claude.reads, 1)
+
+    async def test_resume_pulls_and_holds(self):
+        self.store.add_offer(Offer("a1", CLAUDE, "Free reset", T0 + timedelta(hours=72), None, False, T0, "m1"))
+        svc = self.make(shared=True, codex=None, claude=None)
+        self.advance(timedelta(minutes=2))
+        self.assertEqual([n.key for n in svc.tick()], ["offer:a1:72h"])   # the startup hold is over
+        self.store.add_offer(Offer("b2", CLAUDE, "Other reset", T0 + timedelta(hours=75), None, False, T0, "m1"))
+        self.clock.advance(timedelta(hours=3))   # asleep for 3 h
+        with mock.patch.object(self.sync, "pull", wraps=self.sync.pull) as pull:
+            self.assertEqual(svc.tick(), [])   # pulled again, and held for 2 min
+        pull.assert_called_once_with()
+        self.advance(timedelta(minutes=2))
+        self.assertEqual([n.key for n in svc.tick()], ["offer:b2:72h"])
+
+    async def test_start_resumes_redeems_before_the_loops(self):
+        redeemer = FakeRedeemer(self.codex)
+        svc = self.make(redeemer=redeemer)
+        await svc.start()
+        self.assertEqual(redeemer.resumed_after_reads, 0)
+        await wait_until(lambda: self.codex.reads == 1)
+
+    # --- binaries ---
+
+    async def test_resolver_picks_the_floor_then_the_newest_copy(self):
+        new, old, unknown = self.executable("new"), self.executable("old"), self.executable("unknown")
+        copies = [[FoundBinary(old, (2, 1, 226), "path"), FoundBinary(new, (2, 1, 332), "vscode")],
+                  [FoundBinary(unknown, None, "path"), FoundBinary(old, (2, 1, 226), "native")], []]
+        for found, expected in zip(copies, (new, old, None)):
+            with self.subTest(found=found):
+                svc = self.make(binaries=lambda found=found: found)
+                chosen = await asyncio.to_thread(svc.resolve_claude_binary)
+                self.assertEqual(chosen.path if chosen else None, expected)
+
+    async def test_resolver_scans_first_and_after_its_file_went(self):
+        old, new = self.executable("old"), self.executable("new")
+        scans = []
+        svc = self.make(binaries=lambda: scans.append(1) or [FoundBinary(p, (2, 1, 330 + i), "path")
+                                                              for i, p in enumerate((old, new)) if p.exists()])
+        self.assertEqual((await asyncio.to_thread(svc.resolve_claude_binary)).path, new)
+        self.assertEqual((await asyncio.to_thread(svc.resolve_claude_binary)).path, new)
+        self.assertEqual(len(scans), 1)   # the cached list
+        new.unlink()   # an editor update removed it: the next start's resolve scans again
+        self.assertEqual((await asyncio.to_thread(svc.resolve_claude_binary)).path, old)
+        self.assertEqual(len(scans), 2)
+
+    async def test_resolver_waits_for_the_scan_in_flight(self):
+        copy = self.executable("claude")
+        scans, release = [], threading.Event()
+
+        def scan():
+            scans.append(1)
+            release.wait(5)
+            return [FoundBinary(copy, (2, 1, 332), "path")]
+
+        svc = self.make(binaries=scan)
+        svc.tick()   # the scan starts in a worker thread
+        await wait_until(lambda: scans)
+        resolving = asyncio.ensure_future(asyncio.to_thread(svc.resolve_claude_binary))
+        await asyncio.sleep(0.05)
+        self.assertFalse(resolving.done())
+        release.set()
+        self.assertEqual((await resolving).path, copy)
+        self.assertEqual(len(scans), 1)
+
+    async def test_configured_claude_binary(self):
+        configured = self.executable("my-claude", 'echo "2.1.332 (Claude Code)"')
+        scans = []
+        svc = self.make(claude_binary=configured, binaries=lambda: scans.append(1) or [])
+        self.assertEqual(await asyncio.to_thread(svc.resolve_claude_binary),
+                         FoundBinary(configured, (2, 1, 332), "config"))
+        self.assertEqual(scans, [])
+        svc = self.make(claude_binary=self.dir / "bin" / "missing")
+        self.assertIsNone(await asyncio.to_thread(svc.resolve_claude_binary))
+
+    async def test_old_copy_warning_lists_each_copy(self):
+        svc = self.make(binaries=lambda: [FoundBinary(Path("/a/claude"), (2, 1, 226), "path"),
+                                          FoundBinary(Path("/b/claude"), (2, 1, 332), "vscode"),
+                                          FoundBinary(Path("/c/claude"), (2, 1, 300), "npm")])
+        svc.tick()
+        await wait_until(lambda: svc.warnings() != [])
+        [warning] = svc.warnings()
+        self.assertEqual(warning["copies"], [{"path": "/a/claude", "version": "2.1.226"},
+                                             {"path": "/c/claude", "version": "2.1.300"}])
+        self.assertIn("/a/claude (2.1.226)", warning["message"])
+        self.assertIn("/c/claude (2.1.300)", warning["message"])
+        svc.tick()
+        [n] = self.notifier.sent
+        self.assertEqual((n.key, n.title, n.body), (
+            "old-claude-copy:2.1.226,2.1.300", "Older Claude Code copies found",
+            "Update 2 older Claude Code install(s) to 2.1.329 or newer: they can sign you out when several run at "
+            "once."))
+        self.assertEqual(self.api.snapshot_changed[-1]["warnings"], [warning])
+
+    # --- the off switch ---
+
+    async def test_switched_off_codex_is_never_read(self):
+        svc = self.make(codex_enabled=False)
+        await svc.start()
+        await wait_until(lambda: self.claude.reads == 1)
+        svc.tick()
+        self.assertEqual((self.codex.reads, self.codex.account_checks), (0, 0))
+        self.assertEqual(list(svc.get_snapshot()["providers"]), ["claude"])
+        self.assertEqual(list(json.loads(self.state_json.read_text())["providers"]), ["claude"])
+        self.assertEqual(svc.refresh("codex"), (False, 0))
+
+    async def test_switched_off_claude_is_never_scanned_or_read(self):
+        scans = []
+        svc = self.make(claude_enabled=False, binaries=lambda: scans.append(1) or [
+            FoundBinary(Path("/x/claude"), (2, 1, 226), "native")])
+        await svc.start()
+        await wait_until(lambda: self.codex.reads == 1)
+        svc.tick()
+        await asyncio.sleep(0.05)
+        self.assertEqual((self.claude.reads, scans, svc.warnings()), (0, [], []))
+        self.assertEqual(list(svc.get_snapshot()["providers"]), ["codex"])
+
+    # --- the D-Bus handlers ---
+
+    async def test_history_and_offers(self):
+        self.codex.queue(snap_weekly(47), snap_weekly(48))
+        await self.svc.read_now(CODEX)
+        self.clock.advance(timedelta(minutes=1))
+        await self.svc.read_now(CODEX)
+        self.assertEqual(self.svc.get_history("codex", "codex:10080", T0),
+                         [(T0, 47.0), (T0 + timedelta(minutes=1), 48.0)])
+        self.store.add_offer(Offer("a1", CLAUDE, "Free reset", R, None, False, T0, "m2"))
+        changed = len(self.api.snapshot_changed)
+        self.assertTrue(self.svc.mark_offer_used("a1"))
+        self.assertFalse(self.svc.mark_offer_used("zz"))
+        offer = self.store.list_offers(include_used=True)[0]
+        self.assertEqual((offer.used, offer.machine_id), (True, "m1"))
+        self.assertEqual(self.api.snapshot_changed[changed]["offers"], [])   # the document lists unused offers
+
+    async def test_redeem_is_off_unless_enabled(self):
+        svc = self.make(redeemer=FakeRedeemer(self.codex))
+        with self.assertRaises(NotImplementedError):
+            await svc.request_redeem("cr-1")
+        with self.assertRaises(NotImplementedError):
+            await svc.confirm_redeem("att-1")
+
+    async def test_redeem_handlers(self):
+        redeemer = FakeRedeemer(self.codex)
+        svc = self.make(codex_redeem_enabled=True, redeemer=redeemer)
+        self.assertEqual(await svc.request_redeem("cr-1"), {
+            "eligible": True, "attempt_id": "att-1", "credit_title": "Referral reset",
+            "expires_text": "Thu 03 Dec 13:00 (12:00 UTC)", "resets_text": "your weekly limit"})
+        redeemer.request_error = ValueError("That reset credit isn't available any more.")
+        self.assertEqual(await svc.request_redeem("cr-1"),
+                         {"eligible": False, "reason": "That reset credit isn't available any more."})
+        self.codex.queue(replace(snap_weekly(0), credits=(), credits_available=0))
+        self.assertEqual(await svc.confirm_redeem("att-1"),
+                         {"outcome": "reset", "message": "Reset done. Your Codex limits are back."})
+        # The store, the sentinel and state.json see the result.
+        self.assertEqual((self.codex.detail_reads, self.store.latest_snapshot(CODEX).credits_available), (1, 0))
+        redeemer.confirm_error = KeyError("att-2")
+        with self.assertRaises(KeyError):
+            await svc.confirm_redeem("att-2")
+
+    # --- shutdown ---
+
+    async def test_close_order(self):
+        await self.svc.start()
+        await wait_until(lambda: (self.claude.reads, self.codex.reads) == (1, 1))
+        self.claude.queue(snap_claude(20), delay=30)
+        self.assertEqual(self.svc.refresh("claude"), (False, 120))
+        self.advance(timedelta(minutes=10))
+        self.svc.tick()   # the Claude loop's next read starts, and hangs
+        await wait_until(lambda: self.claude.reads == 2)
+        await self.svc.close()
+        self.assertEqual([c for c in self.calls if c != "codex close"],
+                         ["api.close", "api.cancel_pending", "claude read cancelled", "claude close"])
+        self.assertGreater(self.calls.index("codex close"), self.calls.index("api.cancel_pending"))
+        self.assertEqual(self.store.latest_snapshot(CLAUDE).windows[0].used_percent, 10.0)   # nothing stored after
+
+    async def test_close_finishes_even_when_cancelled(self):
+        self.codex.close_delay = 0.2
+        closing = asyncio.ensure_future(self.svc.close())
+        await wait_until(lambda: "codex close" in self.calls)
+        closing.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await closing
+        self.assertTrue(self.codex.closed)   # the provider's close() ran to its end all the same
+
+    async def test_close_failure_logged_by_type(self):
+        self.claude.close_error = RuntimeError("a private detail")
+        with self.assertLogs("tokenoia.service", "WARNING") as logs:
+            await self.svc.close()
+        self.assertTrue(self.codex.closed)
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn("RuntimeError", logs.output[0])
+        self.assertNotIn("private", logs.output[0])
+
+
+if __name__ == "__main__":
+    unittest.main()
