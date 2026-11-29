@@ -10,8 +10,9 @@ APP_DIR = $(HOME)/.local/share/applications
 test:
 	PYTHONPATH=src python3 -m unittest discover -s tests -t . -v
 
+# The marker is set inside dbus-run-session, on the private bus only: without it the itests package refuses to load.
 test-integration:
-	PYTHONPATH=src dbus-run-session -- python3 -m unittest discover -s itests -t . -v
+	PYTHONPATH=src dbus-run-session -- env TOKENOIA_ITEST_BUS=1 python3 -m unittest discover -s itests -t . -v
 
 # The package copy replaces the earlier one, so no removed module lingers, and leaves out the bytecode caches. The
 # launcher runs the system Python in isolated mode, which ignores PYTHONPATH and the user's site-packages.
