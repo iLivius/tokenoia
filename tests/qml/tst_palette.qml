@@ -41,9 +41,4 @@ TestCase {
         compare(Palette.opaque(Palette.resolve("transparent", false, 90).bg), "#0e1016")
         compare(Palette.opaque("#ffffff"), "#ffffff")
     }
-
-    function test_popupTint() {
-        compare(Palette.popupTint(90), "#73161820")
-        compare(Palette.popupTint(0), "#ff161820")
-    }
 }

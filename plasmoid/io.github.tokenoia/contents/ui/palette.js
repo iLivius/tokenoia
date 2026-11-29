@@ -61,11 +61,6 @@ function text(level, pal) {
     return level === "warn" ? pal.wa : level === "critical" ? pal.cr : pal.tx
 }
 
-// The Transparent theme's tint over Plasma's own popup background; never below 45 % opacity.
-function popupTint(transparency) {
-    return _withOpacity("161820", Math.max(45, _opacity(transparency)))
-}
-
 // A palette colour without its alpha ("#400e1016" becomes "#0e1016"), for what must stay legible over anything,
 // such as a tooltip in the Transparent theme.
 function opaque(colour) {

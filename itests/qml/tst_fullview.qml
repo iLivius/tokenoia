@@ -67,11 +67,11 @@ TestCase {
         compare(alpha(at90.color), 0x1a)
     }
 
-    // Over Plasma's own popup background the tint keeps at least 45 % opacity, so white text stays readable.
-    function test_plasma_popup_tint_keeps_its_floor() {
-        const tint = background(createTemporaryObject(fullC, tc, {theme: "transparent", transparency: 90}))
-        compare(alpha(tint.color), 0x73)
-        compare(tint.border.width, 0)
+    // In Plasma's popup, which only the System, Light and Dark themes use, Plasma's frame is the edge.
+    function test_plasma_popup_draws_no_edge() {
+        const bg = background(createTemporaryObject(fullC, tc, {theme: "dark"}))
+        verify(Qt.colorEqual(bg.color, "#16181d"))
+        compare(bg.border.width, 0)
     }
 
     // On its own background the text gets the soft shadow from 70 % transparency up.

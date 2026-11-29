@@ -111,16 +111,29 @@ PlasmoidItem {
         }
     }
 
-    // A click on the panel view: Tokenoia's own popup in the Transparent theme, Plasma's otherwise.
+    // Opens or closes the popup: Tokenoia's own in the Transparent theme, Plasma's otherwise.
     function setPopupOpen(open: bool) {
         if (!root.usesOwnPopup) {
             root.expanded = open
-        } else if (open) {
+            return
+        }
+        // Plasma's popup never shows in this theme, neither beside the own popup nor instead of it.
+        root.expanded = false
+        if (open) {
             root.ownPopup.visible = true
             // A Plasma dialog doesn't activate itself, and without focus neither Esc nor a click outside reaches it.
             root.ownPopup.requestActivate()
         } else {
             root.ownPopup.visible = false
+        }
+    }
+
+    // In the Transparent theme, whatever opens Plasma's popup, such as the widget's keyboard shortcut, opens or closes
+    // the widget's own popup instead. Setting expanded back runs this handler again, which then does nothing.
+    onExpandedChanged: {
+        if (root.expanded && root.usesOwnPopup) {
+            root.expanded = false
+            root.setPopupOpen(!(root.ownPopup?.visible ?? false))
         }
     }
 

@@ -1,8 +1,8 @@
 // The popup, following the mockups' popup(), and the whole widget on the desktop: "Tokenoia" with Refresh and ⋮, a
 // ProviderCard per provider in the chosen look, the credits and offers, the even-pace legend and the age of the data.
-// In Plasma's popup it paints the chosen theme over Plasma's own background. On the desktop, and in the panel's own
-// popup in the Transparent theme, it draws its own rounded background instead, which goes as clear as the setting
-// says. The ⋮ menu reports choices as signals; main.qml saves them. Spec:
+// In Plasma's popup (the System, Light and Dark themes) it paints the theme over Plasma's own background. On the
+// desktop, and in the panel's own popup in the Transparent theme, it draws its own rounded background instead, which
+// goes as clear as the setting says. The ⋮ menu reports choices as signals; main.qml saves them. Spec:
 // docs/superpowers/specs/2026-11-29-tokenoia-phase2-glance-design.md 8.3 and 8.4.
 pragma ComponentBehavior: Bound
 
@@ -81,11 +81,9 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: root.desktop ? 12 : 10
-        // Over Plasma's own background, the Transparent theme's tint keeps at least 45 % opacity, so white text stays
-        // readable over a light Plasma style. A click opens the widget's own popup in that theme, so Plasma's popup
-        // shows it only when Plasma opens the popup itself, as from the widget's keyboard shortcut.
-        color: !root.ownBackground && root.theme === "transparent" ? Palette.popupTint(root.transparency)
-                                                                    : root.pal.bg
+        // In a panel the Transparent theme always shows in the widget's own popup (main.qml), so its glass never lies
+        // over Plasma's popup background, where white text could get lost on a light Plasma style.
+        color: root.pal.bg
         // Plasma's popup has a frame of its own; on its own background the view draws its edge itself.
         border.width: root.ownBackground ? 1 : 0
         border.color: root.pal.bd

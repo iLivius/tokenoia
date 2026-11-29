@@ -18,6 +18,8 @@ _QUOTED_IMPORT = re.compile(r'^\s*import\s+"([^"]+)"', re.MULTILINE)
 
 def _block(text: str, opening: str) -> str:
     """The QML block that `opening` (ending in "{") starts, from its opening brace to the matching closing one."""
+    if opening not in text:
+        raise AssertionError(f"no {opening!r} block")
     start = text.index(opening) + len(opening) - 1
     depth = 0
     for end in range(start, len(text)):
@@ -131,6 +133,22 @@ class PlasmoidPackageTest(unittest.TestCase):
         full = _own_lines(_block(main, "fullRepresentation: FullView {"))
         self.assertIn("ownBackground: root.planar", full)
         self.assertLessEqual(full - {"desktop: root.planar", "ownBackground: root.planar"}, own)
+
+    def test_transparent_theme_never_shows_plasmas_popup(self) -> None:
+        """While the Transparent theme uses the widget's own popup, whatever opens Plasma's popup (the widget's keyboard
+        shortcut, say) sets expanded back and opens or closes the own popup instead; and the own popup's path keeps
+        expanded false before it shows or hides, so the two popups never show together."""
+        main = (UI / "main.qml").read_text(encoding="utf-8")
+        redirect = _block(main, "onExpandedChanged: {")
+        for word in ("if (root.expanded && root.usesOwnPopup)", "root.expanded = false",
+                     "root.setPopupOpen(!(root.ownPopup?.visible ?? false))"):
+            self.assertIn(word, redirect)
+        self.assertLess(redirect.index("root.expanded = false"), redirect.index("root.setPopupOpen("))
+        route = _block(main, "function setPopupOpen(open: bool) {")
+        own_path = route[route.index("return"):]
+        closed = own_path.index("root.expanded = false")
+        self.assertLess(closed, own_path.index("ownPopup.visible = true"))
+        self.assertLess(closed, own_path.index("ownPopup.visible = false"))
 
 
 if __name__ == "__main__":
