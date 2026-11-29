@@ -31,10 +31,11 @@ Item {
 
     signal refreshRequested()
     // From the ⋮ menu: a look ("cockpit" or "bars") or a theme ("system", "light", "dark" or "transparent") was picked,
-    // or "Transparency…", whose popover should open by `anchor`.
+    // "Transparency…", whose popover should open by `anchor`, or "Configure Tokenoia…", for the widget's settings.
     signal lookChosen(string choice)
     signal themeChosen(string choice)
     signal transparencyRequested(Item anchor)
+    signal configureRequested()
 
     // Where the ⋮ menu opens, so the right-click menu can open the transparency popover there too.
     readonly property Item menuAnchor: menuButton
@@ -125,19 +126,19 @@ Item {
                 PlasmaComponents.Menu {
                     id: menu
 
-                    // Set by "Transparency…": the popover opens once the menu has gone, so the two never fight over
-                    // focus.
-                    property bool transparencyPending: false
+                    // Set by the entries that open a window of their own ("Transparency…", "Configure Tokenoia…"):
+                    // the request runs once the menu has gone, so the two never fight over focus.
+                    property var afterClose: null
 
                     // Under the button with the right edges aligned, as in the mockup.
                     x: menuButton.width - width
                     y: menuButton.height
                     closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutsideParent
                     onClosed: {
-                        if (transparencyPending) {
-                            transparencyPending = false
-                            root.transparencyRequested(menuButton)
-                        }
+                        const request = afterClose
+                        afterClose = null
+                        if (request)
+                            request()
                     }
 
                     PlasmaComponents.MenuItem {
@@ -195,13 +196,20 @@ Item {
                     }
                     PlasmaComponents.MenuItem {
                         text: "Transparency…"
-                        onTriggered: menu.transparencyPending = true
+                        onTriggered: menu.afterClose = () => root.transparencyRequested(menuButton)
                     }
                     PlasmaComponents.MenuSeparator {}
                     PlasmaComponents.MenuItem {
                         text: "Refresh"
                         icon.name: "view-refresh"
                         onTriggered: root.refreshRequested()
+                    }
+                    // Plasma adds this to the right-click menu itself; here it is the way to the settings from the
+                    // popup and from the desktop widget.
+                    PlasmaComponents.MenuItem {
+                        text: "Configure Tokenoia…"
+                        icon.name: "configure"
+                        onTriggered: menu.afterClose = () => root.configureRequested()
                     }
                 }
             }

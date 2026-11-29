@@ -49,6 +49,8 @@ PlasmoidItem {
         onLookChosen: choice => Plasmoid.configuration.look = choice
         onThemeChosen: choice => Plasmoid.configuration.theme = choice
         onTransparencyRequested: anchor => popover.open(anchor)
+        // The same action as the right-click menu's "Configure Tokenoia…", which Plasma adds there.
+        onConfigureRequested: Plasmoid.internalAction("configure")?.trigger()
     }
 
     // The right-click menu; Plasma adds "Configure Tokenoia…" itself. Plasma shows it as a QMenu, and an Action's

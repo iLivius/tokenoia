@@ -81,6 +81,13 @@ class PlasmoidPackageTest(unittest.TestCase):
         for key in ("cfg_look", "cfg_theme", "cfg_transparency"):
             self.assertIn(key, page)
 
+    def test_kebab_menu_opens_settings(self) -> None:
+        """The ⋮ menu ends with "Configure Tokenoia…", which main.qml hands to Plasma's own configure action."""
+        full = (UI / "FullView.qml").read_text(encoding="utf-8")
+        self.assertIn('text: "Configure Tokenoia…"', full)
+        main = (UI / "main.qml").read_text(encoding="utf-8")
+        self.assertIn('internalAction("configure")', main)
+
 
 if __name__ == "__main__":
     unittest.main()
