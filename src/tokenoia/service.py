@@ -42,6 +42,9 @@ from tokenoia.shared import HEARTBEAT_EVERY, SharedSync, is_shared_name
 from tokenoia.state_doc import build_state, write_state_json
 from tokenoia.store import SNOOZE, Store
 from tokenoia.timeutil import Clock, SystemClock, parse_iso, to_iso
+from tokenoia.tray import TrayItem
+from tokenoia.tray_view import tray_content
+from tokenoia.widgets import WidgetPresence
 
 log = logging.getLogger(__name__)
 
@@ -55,6 +58,10 @@ CODEX_REFRESH_GAP = timedelta(minutes=2)   # the least time between a Codex read
 CODEX_UPDATE_GAP = timedelta(seconds=60)   # the least time between reads that a rate-limits notification brings on
 FRESH_INVENTORY = timedelta(minutes=5)     # a credit reminder wants a full Codex read at most this old
 ACTIVITY_SPAN = timedelta(minutes=15)      # the samples that tell whether Codex is in use
+NO_TRAY_GRACE = timedelta(seconds=60)      # how long a host may take to show up before "no tray" is said
+NO_TRAY = Notification("no-tray", "No tray found",
+                       "Tokenoia can't show its tray item. To see it in the top bar, switch on Ubuntu AppIndicators "
+                       "in the Extensions app, then log out and back in.")
 EVENT_TTL = timedelta(hours=6)             # an event notification not shown by then is dropped
 
 
@@ -83,7 +90,9 @@ class Service:
                  codex: CodexProvider | None = None, redeemer: Redeemer | None = None, api: DBusApi | None = None,
                  monotonic: Callable[[], float] = time.monotonic,
                  binaries: Callable[[], list[FoundBinary]] | None = None, state_json: Path | None = None,
-                 machine_id: str = "") -> None:
+                 machine_id: str = "", desktop: str = "",
+                 presence_watch: Callable[[str, Callable[[], None]], int] | None = None,
+                 presence_unwatch: Callable[[int], None] | None = None) -> None:
         self._config = config
         self._store = store
         self._clock = clock
@@ -96,6 +105,13 @@ class Service:
         self._monotonic = monotonic
         self._state_json = state_json
         self._machine_id = machine_id
+        self._desktop = desktop
+        self.tray: TrayItem | None = None   # assigned after construction by run_service, unless tray_show is "never"
+        self._started_at: datetime | None = None
+        # Without watch functions, a widget's claim lasts until it says false.
+        self._presence = WidgetPresence(presence_watch or (lambda sender, on_vanished: 0),
+                                        presence_unwatch or (lambda watch_id: None),
+                                        lambda active: self._refresh_tray(self._clock.now()))
         self._sentinel = Sentinel(config.thresholds)
         self._cadence = cadence_for(config)
         self._gate = DeliveryGate(config, store, notifier, tz, shared)
@@ -140,6 +156,7 @@ class Service:
                 log.warning("Resuming the interrupted redeem attempts failed (%s)", type(e).__name__)
         if self._closing:
             return
+        self._started_at = self._clock.now()
         self._publish(self._clock.now())   # so that state.json follows this run's config from the start
         loop = asyncio.get_running_loop()
         if self._claude is not None:
@@ -165,6 +182,7 @@ class Service:
                 self._shared.beat()   # beat() pushes
             else:
                 self._shared.push()
+        self._refresh_tray(now)   # the tray item's tooltip countdowns move with the clock
         return sent
 
     async def read_now(self, provider: Provider, with_credit_details: bool = False) -> ProviderSnapshot:
@@ -226,6 +244,10 @@ class Service:
             return False, math.ceil(wait.total_seconds())
         self._spawn(self._refresh(p))
         return True, 0
+
+    def set_widget_active(self, sender: str, instance: str, active: bool) -> None:
+        """Record that a panel widget shows the numbers (or stopped), so the tray item steps aside (WidgetPresence)."""
+        self._presence.set_active(sender, instance, active)
 
     async def request_redeem(self, credit_id: str) -> dict:
         redeemer = self._redeem_on()
@@ -541,9 +563,14 @@ class Service:
     def _local_notifications(self, now: datetime) -> list[Notification]:
         """Return the notifications about this machine alone, which the gate's deliver_local sends with shared=False:
         no other machine gates them, and their keys stay here. One is about older Claude Code copies, when there are
-        some."""
-        n = self._copies.old_copy_notification()
-        return [] if n is None else [n]
+        some; another says that no tray is there to show the tray item, on GNOME after NO_TRAY_GRACE."""
+        found = []
+        if (n := self._copies.old_copy_notification()) is not None:
+            found.append(n)
+        if (self.tray is not None and self._started_at is not None and not self.tray.host_available()
+                and now - self._started_at >= NO_TRAY_GRACE and "GNOME" in self._desktop.split(":")):
+            found.append(NO_TRAY)
+        return found
 
     def _reminder_credits(self, credits: list[Credit], now: datetime, snoozing: bool, gated: bool,
                           quiet_until: datetime | None) -> tuple[list[Credit], bool]:
@@ -597,6 +624,19 @@ class Service:
                 log.warning("state.json can't be written: %s", e.strerror or type(e).__name__)
         if self.api is not None:
             self.api.emit_snapshot_changed(doc)
+        self._refresh_tray(now, doc)
+
+    def _refresh_tray(self, now: datetime, doc: dict | None = None) -> None:
+        """Show the view of the state document (built here unless the caller has it) in the tray item."""
+        if self.tray is not None:
+            view = (doc or self._state_doc(now))["view"]
+            self.tray.update(tray_content(view, self._presence.active, self._config.tray_show))
+
+    def _refresh_all(self) -> None:
+        """The tray's Refresh: read every provider that is switched on, as the widget's refresh does."""
+        for p in Provider:
+            if self._config.enabled(p):
+                self.refresh(p)
 
     def _state_doc(self, now: datetime) -> dict:
         providers = [p for p in Provider if self._config.enabled(p)]
@@ -825,11 +865,16 @@ async def _main(env: Mapping[str, str]) -> int:
                                 muted=config.mute_notifications)
         # Built on the loop's thread, so the notifier's actions arrive on the default main context, which the loop
         # runs. They can only come for a notification the service sent, so service is set by then.
+        presence_watch, presence_unwatch = _presence_watching(connection)
         notifier = DBusNotifier(connection, lambda key, action_id, token: service.on_action(key, action_id, token))
         service = Service(config, store, notifier, clock, shared=shared, claude=claude, codex=codex,
                           redeemer=redeemer, binaries=lambda: find_claude_binaries(Path.home(), env.get("PATH", "")),
-                          state_json=state_json_path(env), machine_id=machine)
+                          state_json=state_json_path(env), machine_id=machine,
+                          desktop=env.get("XDG_CURRENT_DESKTOP", ""), presence_watch=presence_watch,
+                          presence_unwatch=presence_unwatch)
         service.api = DBusApi(connection, service)
+        if config.tray_show != "never":
+            service.tray = TrayItem(connection, service._refresh_all)
         if shared is not None:
             try:
                 watch = _SharedWatch(config.shared_folder, shared.pull)
@@ -849,10 +894,30 @@ async def _main(env: Mapping[str, str]) -> int:
             if service is not None:   # done already after a signal; not after a start() that raised
                 await service.close()
         finally:
+            if service is not None and service.tray is not None:
+                service.tray.close()
             if watch is not None:
                 watch.close()
             store.close()
     return 0
+
+
+def _presence_watching(connection: Gio.DBusConnection) -> tuple[Callable[[str, Callable[[], None]], int],
+                                                                Callable[[int], None]]:
+    """The closures WidgetPresence watches bus names with. Gio calls the vanished callback from the main context,
+    never inside the watch call, so the caller can store the id first. unwatch runs from within that callback, so it
+    is deferred: unwatching inside GDBus's own dispatch isn't safe."""
+    def watch(sender: str, on_vanished: Callable[[], None]) -> int:
+        return Gio.bus_watch_name_on_connection(connection, sender, Gio.BusNameWatcherFlags.NONE, None,
+                                                lambda *_: on_vanished())
+
+    def unwatch(watch_id: int) -> None:
+        def later() -> bool:
+            Gio.bus_unwatch_name(watch_id)
+            return False
+        GLib.idle_add(later)
+
+    return watch, unwatch
 
 
 def _notify_start_failure(error: ConfigError) -> None:

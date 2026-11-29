@@ -211,8 +211,10 @@ class MainTest(unittest.IsolatedAsyncioTestCase):
         with (mock.patch.object(service_module.Gio, "bus_get_sync"),
               mock.patch.object(service_module, "_own_name", mock.AsyncMock(return_value=True)),
               mock.patch.object(service_module, "DBusNotifier"), mock.patch.object(service_module, "DBusApi"),
+              mock.patch.object(service_module, "TrayItem") as tray_item,
               mock.patch.object(Service, "start", side_effect=RuntimeError("the start failed")),
               mock.patch.object(Service, "close", new_callable=mock.AsyncMock) as close):
             with self.assertRaisesRegex(RuntimeError, "the start failed"):
                 await service_module._main(env)
         close.assert_awaited_once()
+        tray_item.return_value.close.assert_called_once()
