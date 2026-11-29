@@ -380,14 +380,14 @@ Tokenoia runs as three processes:
 - A quiet-hours setting.
 - No repeated banners through replaces_id updates.
 
-### 7.7 User interface (structure decided; look decided later)
+### 7.7 User interface (structure and look decided)
 
 #### 7.7.1 KDE panel widget
 
 A pure QML Plasma 6 widget (PlasmoidItem).
 
 - **Compact view:**
-  - a provider glyph with two mini meters (5h and weekly) and their %, colored by threshold;
+  - a provider glyph with two mini meters (5h and weekly) and their %, colored by threshold, drawn in the chosen look (7.7.6);
   - a small badge when a credit or offer expires within 72 h.
 - **Popup:** provider summary rows, countdowns, credits and offers with their expiry, a Refresh button, and "Open dashboard".
 - **Performance:**
@@ -424,8 +424,8 @@ A custom StatusNotifierItem plus dbusmenu, implemented in the service with Gio. 
   - a history chart (24 h / 7 d / 30 d) with an even-pace guide;
   - a timeline of reset events;
   - settings: thresholds, intervals, notifications, quiet hours, the feed opt-in, binary paths, and the Claude config directory.
-- **Behaviour:** follows the system light/dark theme. Its app_id equals the .desktop file name. It shares design tokens with the panel widget.
-- **Visual direction:** the user picks from two or three mockups before Phase 3.
+- **Behaviour:** follows the system light/dark theme unless the user picks another theme (7.7.6). Its app_id equals the .desktop file name. It shares design tokens with the panel widget.
+- **Visual direction:** chosen in the design round, 2026-11-29 (7.7.6).
 
 #### 7.7.4 CLI
 
@@ -440,6 +440,25 @@ The name is a joke about checking your usage obsessively, and the copy can carry
 - **Voice:** wry and lightly conspiratorial, for example "Suspicious activity: your burn rate is up 40 %" or "All quiet. Your weekly limit is fine."
 - **Facts first:** a joke never replaces the information. Every notification and label still states the numbers, the times and what to do, in plain words. Errors and the redeem confirmation stay strictly plain.
 - **Release codenames (optional fun):** King Crimson song titles, starting with v1.0 "21st Century Schizoid Man", then "Discipline", "Red", "Starless". These are codenames only; the app's name and UI stay free of clinical terms.
+
+#### 7.7.6 Look and themes (decided 2026-11-29)
+
+The user chose from live mockups of the panel widget, the tray item, the dashboard and the desktop widget.
+
+- **Looks**, the "masks" (selectable on each surface):
+  - **Cockpit**, the default: an instrument cluster. Each window is a 240° dial with a colored arc, ticks every 10 %, and an amber and a red band just outside the ring at the thresholds. The popup's dials sit on a dial face; the dashboard's larger dials add a needle. In the compact view, each provider shows its glyph and two mini dials (5h and weekly) with the % inside.
+  - **Bars:** the same facts as rounded horizontal bars, with the % beside each bar.
+- **Even-pace marker:** shows how much of the window's time has passed. On a dial it is a small triangle just outside the ring, pointing in (a notch across the ring on mini dials); on a bar, a thin tick across it. It is drawn in the text color. Each marker has the tooltip "Even pace: N % of this window has passed". The popup and the dashboard carry the legend "Even pace: how much of the window has passed. Past this mark, you'll run out before the reset."
+- **Colors:** blue below the lower threshold, amber from it, red from the upper one (the service's thresholds, 80 and 95 % by default). The amber and red fills are brighter than the amber and red text, so light themes don't turn muddy. Provider glyphs are neutral letters on a color: "C" for Claude, "X" for Codex.
+- **Themes:** Light, Dark and Transparent on every surface, plus System, the default, which follows the desktop's light or dark theme. A Transparency slider (0–90 %, or 0–100 % on the desktop widget) sets how see-through the Transparent theme is, and moving it switches to that theme. Transparent text is white; on the desktop widget it gets a soft shadow from 70 % up.
+- **Menu:** a right-click on any surface, or its ⋮ button, opens the desktop's native menu: Look (Cockpit, Bars), Theme (System, Light, Dark, Transparent), Transparency…, then the surface's own actions (Refresh, Open dashboard, Configure Tokenoia…). Native menus stay legible over any background and close on a click outside, on Esc and after a choice. They can't hold a slider, so Transparency… opens a small popover with the slider and Done. Each surface's settings page shows the same choices.
+- **Limits set by the desktop:**
+  - Plasma draws the panel popup's frame and the blur behind it. The Transparent theme clears Tokenoia's own background inside that frame, so the popup never gets clearer than the Plasma style.
+  - The desktop widget draws its own background, so it can go fully clear.
+  - The dashboard gets no blur, so a transparent dashboard is hard to read over busy windows. It starts in the System theme.
+  - The desktop draws the tray's menu and tooltip in its own style. The tray icon is the two-bar meter in both looks (Claude left, Codex right, each showing its fuller window), because dials don't read at 22 px.
+- **Priorities:** the panel widget with its popup and the dashboard get the most polish; the desktop widget comes after them.
+- **Design tokens:** one palette (light, dark and transparent, taken from the mockups) shared by every QML surface.
 
 ### 7.8 D-Bus API (shape decided; names left to the builder)
 
@@ -586,3 +605,18 @@ The user often runs Tokenoia on both machines at once, with the same accounts. E
 - The design round starts now, alongside the rest of Phase 1, instead of waiting for Phase 3.
 - The .deb starts Tokenoia at login for every user by default, with a one-command opt-out (7.10).
 - The LICENSE copyright holder is the user's own name, as in their git settings.
+
+**From the user, design round, 2026-11-29**
+- Cockpit is the starting look, with Bars selectable on every surface (7.7.6).
+- Every surface comes in light, dark and transparent, and the user can set how transparent (7.7.6).
+- Look, theme and transparency are chosen from a right-click (or ⋮) menu that the settings mirror (7.7.6).
+- Menus stay legible in every theme, including over transparent backgrounds, and close on a click outside, on Esc and after a choice (7.7.6).
+- The panel widget with its popup and the dashboard matter most; the desktop widget less (7.7.6).
+
+**By Claude, from the design round, 2026-11-29 (the user can override any of these)**
+- "Masks" are the Look and Theme choices, set on each surface separately. To confirm with the user (7.7.6).
+- A fourth theme, System, is the default and follows the desktop's light or dark theme (7.7.6).
+- The menus are the desktop's native ones, and Transparency… opens a popover, because native menus can't hold a slider (7.7.6).
+- The panel popup keeps Plasma's frame and blur, so its transparency is capped by the Plasma style; the dashboard starts in the System theme (7.7.6).
+- The tray icon is the two-bar meter in both looks (7.7.6).
+- The UI colors follow the service's thresholds rather than fixed numbers (7.7.6).

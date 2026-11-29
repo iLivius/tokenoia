@@ -1,0 +1,125 @@
+<h2 class="sr-only">Mockup of the Tokenoia dashboard window in the Cockpit and Bars looks, with light, dark and transparent themes, provider gauges, reset credits, a history chart and a reset timeline.</h2>
+<style>
+.tk{position:relative;padding:.25rem 0 .5rem}
+.tk *{box-sizing:border-box}
+.tk .num{font-variant-numeric:tabular-nums}
+.tk .seg{display:inline-flex;border:0.5px solid var(--border-strong);border-radius:var(--radius);overflow:hidden}
+.tk .seg button{border:0;border-radius:0;padding:4px 10px;font-size:13px;background:transparent;color:var(--text-secondary)}
+.tk .seg button.on{background:var(--bg-accent);color:var(--text-accent)}
+.tk .tkm{position:absolute;z-index:30;min-width:210px;padding:4px 0;border-radius:6px;font-size:13px}
+.tk .mi{position:relative;padding:5px 16px 5px 30px;cursor:default;white-space:nowrap}
+.tk .mi:hover{background:var(--hi);color:var(--ht)!important}
+.tk .mh{padding:6px 16px 2px 30px;font-size:11px}
+.tk .tkp{position:absolute;z-index:31;width:240px;padding:10px 12px;border-radius:6px}
+.tk .ib{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:6px;cursor:pointer}
+.tk .chip{padding:3px 9px;border-radius:6px;font-size:12px;cursor:pointer;white-space:nowrap}
+</style>
+<div class="tk" id="tkC">
+<div id="tkC-c" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px"></div>
+<div id="tkC-d" style="position:relative;border-radius:12px;overflow:hidden"></div>
+</div>
+<script>
+(()=>{
+const S={look:'cockpit',theme:'dark',alpha:40,range:'7d',ser:'claude'};
+const PAL={light:{bg:'#ffffff',bg2:'#f2f3f5',tx:'#1c1f24',mu:'#5d6570',tr:'#e1e4e8',bd:'#d6dae0',ok:'#1f6feb',wa:'#b45f00',waf:'#f0a020',cr:'#cf2e2e',crf:'#e5484d',pace:'#1c1f24',face:'#fafaf7',bez:'#c9ced6',tick:'#4a5059',hot:'#fff1dc'},
+dark:{bg:'#16181d',bg2:'#262a31',tx:'#eef0f3',mu:'#9ba4b0',tr:'#2d323a',bd:'#30353e',ok:'#4cc2ff',wa:'#ffb224',cr:'#ff5d52',pace:'#ffffff',face:'#0b0d11',bez:'#2f343c',tick:'#bfc6cf',hot:'#3a2c12'},
+glass:{bg:'rgba(14,16,22,@)',bg2:'rgba(255,255,255,.1)',tx:'#ffffff',mu:'rgba(255,255,255,.78)',tr:'rgba(255,255,255,.24)',bd:'rgba(255,255,255,.2)',ok:'#7fd6ff',wa:'#ffc75a',cr:'#ff8178',pace:'#ffffff',face:'rgba(0,0,0,.25)',bez:'rgba(255,255,255,.3)',tick:'rgba(255,255,255,.85)',hot:'rgba(255,199,90,.2)'}};
+const MP={light:{bg:'#ffffff',tx:'#232629',mu:'#6c737a',bd:'#bfc4c9',hi:'#3daee9',ht:'#ffffff'},dark:{bg:'#292c30',tx:'#fcfcfc',mu:'#a3abb3',bd:'#4a4f55',hi:'#3daee9',ht:'#ffffff'}};
+const R=Math.PI/180,AN=p=>150+2.4*Math.max(0,Math.min(100,p)),PT=(c,r,a)=>[c+r*Math.cos(a*R),c+r*Math.sin(a*R)],F=n=>n.toFixed(1);
+const ARC=(c,r,p0,p1)=>{const a=AN(p0),b=AN(p1),s=PT(c,r,a),e=PT(c,r,b);return `M${F(s[0])} ${F(s[1])}A${r} ${r} 0 ${b-a>180?1:0} 1 ${F(e[0])} ${F(e[1])}`;};
+const COL=(v,p)=>v>=95?p.cr:v>=80?p.wa:p.ok,CF=(v,p)=>v>=95?(p.crf||p.cr):v>=80?(p.waf||p.wa):p.ok;
+const pal=t=>{const p=Object.assign({},PAL[t]);p.bg=p.bg.replace('@',(1-S.alpha/100).toFixed(2));return p;};
+const I=(n,z)=>`<i class="ti ${n}" style="font-size:${z||18}px" aria-hidden="true"></i>`;
+function DIAL(s,w,p,o){o=o||{};const c=s/2,v=Math.min(100,w.p),k=CF(v,p),sw=o.sw||Math.max(3,s*.075),r=s/2-sw/2-(o.face?s*.13:o.mini?1.5:s*.07),h=o.face?s:Math.ceil(c+r*.5+sw/2+(o.mini?1.5:s*.12));
+let g=`<svg width="${s}" height="${h}" viewBox="0 0 ${s} ${h}" style="display:block;margin:0 auto;overflow:visible" aria-hidden="true">`;
+if(o.face)g+=`<circle cx="${c}" cy="${c}" r="${c-1}" fill="${p.face}" stroke="${p.bez}" stroke-width="1.5"/>`;
+g+=`<path d="${ARC(c,r,0,100)}" fill="none" stroke="${p.tr}" stroke-width="${sw}" stroke-linecap="round"/>`;
+if(o.ticks){for(let i=0;i<=100;i+=10){const m=i%50===0,a=AN(i),q=PT(c,r-sw/2-2,a),z=PT(c,r-sw/2-2-(m?s*.07:s*.04),a);g+=`<line x1="${F(q[0])}" y1="${F(q[1])}" x2="${F(z[0])}" y2="${F(z[1])}" stroke="${p.tick}" stroke-width="${m?1.6:1}"/>`;}
+g+=`<path d="${ARC(c,r+sw/2+2.5,80,95)}" fill="none" stroke="${p.waf||p.wa}" stroke-width="2"/><path d="${ARC(c,r+sw/2+2.5,95,100)}" fill="none" stroke="${p.crf||p.cr}" stroke-width="2"/>`;}
+if(v>0)g+=`<path d="${ARC(c,r,0,v)}" fill="none" stroke="${k}" stroke-width="${sw}" stroke-linecap="round"/>`;
+const a=AN(w.e);
+if(o.mini){const q=PT(c,r-sw/2-1,a),z=PT(c,r+sw/2+1.5,a);g+=`<line x1="${F(q[0])}" y1="${F(q[1])}" x2="${F(z[0])}" y2="${F(z[1])}" stroke="${p.pace}" stroke-width="2"/>`;}
+else{const ts=Math.max(3.5,s*.05),ro=r+sw/2,u=[Math.cos(a*R),Math.sin(a*R)],n=[-u[1],u[0]],t=[c+u[0]*(ro-1),c+u[1]*(ro-1)],b=[c+u[0]*(ro+ts*1.7),c+u[1]*(ro+ts*1.7)];
+g+=`<path d="M${F(t[0])} ${F(t[1])}L${F(b[0]+n[0]*ts)} ${F(b[1]+n[1]*ts)}L${F(b[0]-n[0]*ts)} ${F(b[1]-n[1]*ts)}Z" fill="${p.pace}" stroke="${o.face?p.face:'none'}" stroke-width="1"><title>Even pace: ${w.e}% of this window has passed</title></path>`;}
+const fg=v>=80?COL(v,p):(o.fg||p.tx);
+if(o.needle){const q=PT(c,r-sw/2-5,AN(v));g+=`<line x1="${c}" y1="${c}" x2="${F(q[0])}" y2="${F(q[1])}" stroke="${p.tx}" stroke-width="2.2" stroke-linecap="round"/><circle cx="${c}" cy="${c}" r="${F(s*.045)}" fill="${p.bez}" stroke="${p.tx}" stroke-width="1.5"/><text x="${c}" y="${F(c+r*.52)}" text-anchor="middle" font-size="${Math.round(s*.17)}" font-weight="500" fill="${fg}" class="num">${w.p}<tspan font-size="${Math.round(s*.09)}" fill="${p.mu}">%</tspan></text>`;}
+else if(o.mini)g+=`<text x="${c}" y="${F(c+4)}" text-anchor="middle" font-size="11" font-weight="500" fill="${fg}" class="num">${w.p}</text>`;
+else g+=`<text x="${c}" y="${F(c+s*.07)}" text-anchor="middle" font-size="${Math.round(s*.22)}" font-weight="500" fill="${fg}" class="num">${w.p}<tspan font-size="${Math.round(s*.11)}" fill="${p.mu}">%</tspan></text>`;
+if(o.label)g+=`<text x="${c}" y="${F(c+r*(o.needle?.86:.8))}" text-anchor="middle" font-size="11" fill="${p.mu}">${w.l}</text>`;
+return g+'</svg>';}
+function BAR(w,p,h){const v=Math.min(100,w.p),k=CF(v,p),x=Math.max(2,Math.round(h*.4));return `<div style="position:relative;height:${h}px;border-radius:${h/2}px;background:${p.tr}"><div style="position:absolute;left:0;top:0;bottom:0;width:${v}%;border-radius:${h/2}px;background:${k}"></div><div title="Even pace: ${w.e}% of this window has passed" style="position:absolute;left:calc(${w.e}% - 1px);top:-${x}px;width:2px;height:${h+2*x}px;border-radius:1px;background:${p.pace}"></div></div>`;}
+const GL=(d,z)=>`<span style="position:relative;flex:none;display:inline-block;width:${z}px;height:${z}px;border-radius:${Math.round(z*.28)}px;background:${d.gc};color:#fff;font-size:${Math.max(11,Math.round(z*.6))}px;font-weight:500;line-height:${z}px;text-align:center">${d.g}</span>`;
+function MENU(extra){const m=MP[S.theme==='light'?'light':'dark'],ck=on=>`<i class="ti ti-check" style="position:absolute;left:9px;top:50%;transform:translateY(-50%);font-size:14px;visibility:${on?'visible':'hidden'}" aria-hidden="true"></i>`,
+it=(a,l,on)=>`<div class="mi" role="menuitem" data-act="${a}" style="color:${m.tx}">${on===undefined?'':ck(on)}${l}</div>`,hd=t=>`<div class="mh" style="color:${m.mu}">${t}</div>`,sp=`<div style="height:1px;margin:4px 0;background:${m.bd}"></div>`;
+return `<div class="tkm" role="menu" style="background:${m.bg};border:1px solid ${m.bd};--hi:${m.hi};--ht:${m.ht}">${hd('Look')}${it('look:cockpit','Cockpit',S.look==='cockpit')}${it('look:bars','Bars',S.look==='bars')}${sp}${hd('Theme')}${it('theme:light','Light',S.theme==='light')}${it('theme:dark','Dark',S.theme==='dark')}${it('theme:glass','Transparent',S.theme==='glass')}${it('alpha:1','Transparency…')}${sp}${extra.map(x=>it(x[0]+':1',x[1])).join('')}</div>`;}
+function POP(){const m=MP[S.theme==='light'?'light':'dark'];return `<div class="tkp" style="background:${m.bg};color:${m.tx};border:1px solid ${m.bd}"><div style="display:flex;justify-content:space-between;font-size:13px"><span>Transparency</span><span class="num" data-pv>${S.alpha}%</span></div><input type="range" min="0" max="90" step="5" value="${S.alpha}" aria-label="Transparency" style="width:100%;margin:8px 0 6px;accent-color:#3daee9"><div style="display:flex;align-items:center;gap:8px"><span style="flex:1;font-size:11px;color:${m.mu}">Switches to the transparent theme</span><span data-done style="padding:3px 10px;border-radius:5px;border:1px solid ${m.bd};font-size:12px;cursor:pointer">Done</span></div></div>`;}
+function WIRE(root,render,extra){let menu=null,pop=null;
+const close=()=>{if(menu){menu.remove();menu=null;}},closeP=()=>{if(pop){pop.remove();pop=null;}};
+const put=(el,x,y)=>{const W=root.clientWidth,H=root.clientHeight;el.style.left=Math.max(4,Math.min(x,W-el.offsetWidth-4))+'px';el.style.top=Math.max(4,Math.min(y,H-el.offsetHeight-4))+'px';};
+const mk=h=>{const d=document.createElement('div');d.innerHTML=h;const el=d.firstElementChild;root.appendChild(el);return el;};
+const open=(x,y)=>{close();closeP();menu=mk(MENU(extra));put(menu,x,y);
+menu.addEventListener('click',e=>{const it=e.target.closest('.mi');if(!it)return;const [k,v]=it.dataset.act.split(':'),x0=parseFloat(menu.style.left),y0=parseFloat(menu.style.top);close();
+if(k==='alpha'){openP(x0,y0);return;}if(k==='look'||k==='theme'){S[k]=v;render();}});};
+const openP=(x,y)=>{pop=mk(POP());put(pop,x,y);const sl=pop.querySelector('input');sl.focus();
+sl.addEventListener('input',()=>{S.alpha=+sl.value;S.theme='glass';pop.querySelector('[data-pv]').textContent=S.alpha+'%';render();});
+pop.querySelector('[data-done]').addEventListener('click',closeP);};
+root.addEventListener('contextmenu',e=>{if(!e.target.closest('.surf'))return;e.preventDefault();const b=root.getBoundingClientRect();open(e.clientX-b.left,e.clientY-b.top);});
+root.addEventListener('click',e=>{const k=e.target.closest('.kebab');if(!k)return;const b=root.getBoundingClientRect(),q=k.getBoundingClientRect();open(q.right-b.left-212,q.bottom-b.top+4);});
+document.addEventListener('mousedown',e=>{if(menu&&!menu.contains(e.target))close();if(pop&&!pop.contains(e.target))closeP();});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){close();closeP();}});}
+function CTRL(el,render){const seg=(k,o)=>`<span class="seg">${o.map(x=>`<button data-set="${k}:${x[0]}">${x[1]}</button>`).join('')}</span>`;
+el.innerHTML=`${seg('look',[['cockpit','Cockpit'],['bars','Bars']])}${seg('theme',[['light','Light'],['dark','Dark'],['glass','Transparent']])}<label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--text-secondary)">Transparency<input type="range" min="0" max="90" step="5" data-alpha style="width:96px"><span class="num" data-av></span></label><span style="font-size:12px;color:var(--text-muted)">Right-click the window, or use ⋮</span>`;
+el.addEventListener('click',e=>{const b=e.target.closest('[data-set]');if(!b)return;const [k,v]=b.dataset.set.split(':');S[k]=v;render();});
+el.addEventListener('input',e=>{if(!e.target.matches('[data-alpha]'))return;S.alpha=+e.target.value;S.theme='glass';render();});
+return ()=>{el.querySelectorAll('[data-set]').forEach(b=>{const [k,v]=b.dataset.set.split(':');b.classList.toggle('on',S[k]===v);});const sl=el.querySelector('[data-alpha]');if(document.activeElement!==sl)sl.value=S.alpha;el.querySelector('[data-av]').textContent=S.alpha+'%';};}
+const WP=`<svg viewBox="0 0 640 400" preserveAspectRatio="xMidYMid slice" style="position:absolute;inset:0;width:100%;height:100%" aria-hidden="true"><rect width="640" height="400" fill="#33406e"/><circle cx="470" cy="112" r="54" fill="#f2b880"/><path d="M0 250 130 160 230 232 350 128 480 240 640 170V400H0Z" fill="#4a5a92"/><path d="M0 296 160 222 280 286 400 214 540 292 640 262V400H0Z" fill="#6b5a9a"/><path d="M0 338 190 296 340 346 490 304 640 338V400H0Z" fill="#232a52"/></svg>`;
+const D=[{n:'Claude',pl:'Max',g:'C',gc:'#c4673f',age:'3 min ago',ex:'Extra usage: off',w:[{l:'5-hour',p:82,e:46,r:'14:05',i:'2 h 41 m',fc:'Limit around 11:55'},{l:'Weekly',p:48,e:53,r:'Wed 18:00',i:'3 d 7 h'}],m:[{l:'Fable',p:31,e:53}]},
+{n:'Codex',pl:'Plus',g:'X',gc:'#2f8a73',age:'40 s ago',ex:'2 reset credits · the next expires in 2 d 9 h',w:[{l:'5-hour',p:22,e:31,r:'14:51',i:'3 h 27 m'},{l:'Weekly',p:9,e:10,r:'Sat 19:00',i:'6 d 7 h'}],m:[]}];
+const CR=[{t:'Codex reset credit',x:'Tue 1 Dec, 20:30 (19:30 UTC)',i:'2 d 9 h',hot:1,ic:'ti-ticket',b:['Redeem…']},{t:'Codex reset credit',x:'Sun 20 Dec, 20:30 (19:30 UTC)',i:'21 d',ic:'ti-ticket',b:['Redeem…']},{t:'Claude free full reset',x:'Thu 10 Dec, 23:00 (22:00 UTC)',i:'11 d',ic:'ti-gift',b:['Open claude.ai','Mark used']}];
+const TL=[['Sat 28 Nov, 19:00','Codex weekly reset','scheduled','ti-rotate-clockwise'],['Thu 26 Nov, 10:12','Claude 5-hour reset early','global or unannounced','ti-bolt'],['Wed 25 Nov, 18:00','Claude weekly reset','scheduled','ti-rotate-clockwise'],['Mon 23 Nov, 09:40','New Codex reset credit','expires Sun 20 Dec','ti-ticket']];
+const WIN={light:['#dfe1e3','#232629','#eff0f1','#ffffff','#d3d7dc'],dark:['#2a2e32','#fcfcfc','#16181d','#1e2127','#2c3139']};
+const H0=11.4,DAYS=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const work=t=>{const c=((H0+t)%24+24)%24,d=((Math.floor((H0+t)/24)%7)+7)%7;return c<9||c>=19?0:(d===0||d===6?.5:1);};
+function series(k){const s0=k==='claude'?-89.4:-16.4,now=k==='claude'?48:9,ends=k==='claude'?[91,84,77,93,70]:[76,88,64,81,72],pts=[],gd=[];
+for(let j=5;j>=0;j--){const s=s0-168*j,e=s+168,lim=Math.min(e,0);let tot=0,sf=0;for(let t=s;t<e;t+=.5)tot+=work(t)*.5;for(let t=s;t<lim;t+=.5)sf+=work(t)*.5;
+const sc=j===0?now/sf:ends[j-1]/tot;let u=0;pts.push([s,0]);for(let t=s;t<lim;t+=.5){u+=work(t)*.5*sc;pts.push([t+.5,Math.min(100,u)]);}gd.push([s,e]);}
+return {pts,gd};}
+function chart(p){const W=600,Hh=150,pl=30,pr=8,pt=8,pb=20,span={'24h':24,'7d':168,'30d':720}[S.range],t0=-span,X=t=>pl+(t-t0)/span*(W-pl-pr),Y=u=>pt+(1-u/100)*(Hh-pt-pb),q=series(S.ser);
+let g=`<svg viewBox="0 0 ${W} ${Hh}" width="100%" style="display:block" aria-hidden="true">`;
+[0,50,100].forEach(u=>{g+=`<line x1="${pl}" x2="${W-pr}" y1="${F(Y(u))}" y2="${F(Y(u))}" stroke="${p.bd}"/><text x="${pl-6}" y="${F(Y(u)+4)}" text-anchor="end" font-size="11" fill="${p.mu}">${u}</text>`;});
+g+=`<line x1="${pl}" x2="${W-pr}" y1="${F(Y(80))}" y2="${F(Y(80))}" stroke="${p.waf||p.wa}" stroke-dasharray="2 3"/><line x1="${pl}" x2="${W-pr}" y1="${F(Y(95))}" y2="${F(Y(95))}" stroke="${p.crf||p.cr}" stroke-dasharray="2 3"/>`;
+q.gd.forEach(([s,e])=>{const a=Math.max(s,t0),b=Math.min(e,0);if(b<=a)return;g+=`<line x1="${F(X(a))}" y1="${F(Y((a-s)/1.68))}" x2="${F(X(b))}" y2="${F(Y((b-s)/1.68))}" stroke="${p.pace}" stroke-width="1.2" stroke-dasharray="4 4" opacity=".75"/>`;});
+const vis=q.pts.filter(z=>z[0]>=t0);g+=`<path d="${vis.map((z,i)=>(i?'L':'M')+F(X(z[0]))+' '+F(Y(z[1]))).join('')}" fill="none" stroke="${p.ok}" stroke-width="2" stroke-linejoin="round"/>`;
+const lab=(t,s)=>{g+=`<text x="${F(X(t))}" y="${Hh-5}" text-anchor="middle" font-size="11" fill="${p.mu}">${s}</text>`;};
+if(S.range==='24h'){for(let t=Math.ceil((H0+t0)/6)*6-H0;t<0;t+=6)lab(t,String(((H0+t)%24+24)%24).padStart(2,'0')+':00');}
+else if(S.range==='7d'){for(let m=Math.floor((H0+t0)/24);m<=0;m++){const t=m*24+12-H0;if(t>t0+6&&t<-3)lab(t,DAYS[((m%7)+7)%7]);}}
+else{const base=new Date(2026,10,29,11,24).getTime();for(let m=Math.ceil((H0+t0)/24);m<=0;m+=7){const t=m*24-H0,d=new Date(base+t*36e5);lab(t,d.getDate()+' '+MON[d.getMonth()]);}}
+return g+'</svg>';}
+const head=(d,p)=>`<div style="display:flex;align-items:center;gap:8px">${GL(d,20)}<span style="font-size:15px;font-weight:500">${d.n}</span><span style="font-size:12px;color:${p.mu}">${d.pl}</span><span style="flex:1"></span><span style="font-size:11px;color:${p.mu}">read ${d.age}</span></div>`;
+const models=(d,p)=>d.m.map(m=>`<div style="display:grid;grid-template-columns:96px 1fr 36px;gap:10px;align-items:center;margin-top:12px;font-size:12px"><span style="color:${p.mu}">${m.l} · weekly</span>${BAR(m,p,5)}<span class="num" style="text-align:right">${m.p}%</span></div>`).join('');
+function card(d,p,cb,cbd){const body=S.look==='cockpit'
+?`<div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:10px">${d.w.map(w=>`<div style="text-align:center">${DIAL(132,w,p,{face:1,ticks:1,needle:1,label:1})}<div style="font-size:11px;color:${p.mu};margin-top:6px">resets ${w.r}</div><div class="num" style="font-size:12px">in ${w.i}</div><div style="font-size:11px;margin-top:3px;color:${w.fc?COL(w.p,p):p.mu}">${w.fc?w.fc+' at this pace':'Lasts until the reset'}</div></div>`).join('')}</div>`
+:d.w.map(w=>`<div style="margin-top:14px"><div style="display:flex;align-items:baseline;gap:6px"><span style="font-size:13px;color:${p.mu}">${w.l}</span><span style="flex:1"></span><span class="num" style="font-size:22px;font-weight:500;color:${w.p>=80?COL(w.p,p):p.tx}">${w.p}%</span></div><div style="margin-top:6px">${BAR(w,p,10)}</div><div style="display:flex;gap:8px;font-size:11px;color:${p.mu};margin-top:7px"><span>resets ${w.r} · in <span class="num">${w.i}</span></span><span style="flex:1"></span><span style="color:${w.fc?COL(w.p,p):p.mu}">${w.fc||'Lasts until the reset'}</span></div></div>`).join('');
+return `<div style="padding:12px;border-radius:10px;background:${cb};border:1px solid ${cbd}">${head(d,p)}${body}${models(d,p)}<div style="font-size:11px;color:${p.mu};margin-top:12px">${d.ex}</div></div>`;}
+function dash(){const t=S.theme,p=pal(t),a=1-S.alpha/100,g=t==='glass',w=WIN[t]||[],tb=g?`rgba(24,26,34,${Math.min(1,a+.15).toFixed(2)})`:w[0],tt=g?'#fff':w[1],body=g?`rgba(14,16,22,${a.toFixed(2)})`:w[2],cb=g?'rgba(255,255,255,.07)':(S.look==='cockpit'&&t==='dark'?'#101216':w[3]),cbd=g?'rgba(255,255,255,.14)':w[4];
+const box=(h,x)=>`<div style="margin-top:12px;padding:12px;border-radius:10px;background:${cb};border:1px solid ${cbd}${x||''}">${h}</div>`;
+const chip=(k,v,l)=>`<span class="chip" data-${k}="${v}" style="${S[k==='rg'?'range':'ser']===v?`background:${p.bg2};color:${p.tx};border:1px solid ${p.bd}`:`color:${p.mu};border:1px solid transparent`}">${l}</span>`;
+return `<div class="surf" style="position:relative;margin:22px 26px;border-radius:10px;overflow:hidden;border:1px solid ${t==='light'?'#b4b9bf':'rgba(255,255,255,.14)'};color:${p.tx}">
+<div style="display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;background:${tb};color:${tt}"><span style="display:inline-flex;gap:2px">${GL(D[0],14)}${GL(D[1],14)}</span><span style="flex:1;text-align:center;font-size:13px">Tokenoia</span>${I('ti-minus',16)}${I('ti-square',13)}${I('ti-x',16)}</div>
+<div style="background:${body};padding:14px">
+<div style="display:flex;align-items:flex-start;gap:10px"><div style="flex:1"><div style="font-size:17px;font-weight:500">Claude's 5-hour window is running hot</div><div style="font-size:12px;color:${p.mu};margin-top:3px">At this pace it reaches the limit around 11:55, before the 14:05 reset. Everything else is on track.</div></div><span style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;border:1px solid ${p.bd};font-size:12px">${I('ti-refresh',14)}Refresh</span><span class="ib kebab" title="Look, theme and transparency" style="border:1px solid ${p.bd}">${I('ti-dots-vertical',16)}</span></div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px">${D.map(d=>card(d,p,cb,cbd)).join('')}</div>
+${box(`<div style="display:flex;align-items:center"><span style="font-size:14px;font-weight:500">Reset credits and offers</span><span style="flex:1"></span><span style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:${p.mu}">${I('ti-plus',14)}Add offer</span></div>${CR.map(c=>`<div style="display:flex;align-items:center;gap:10px;margin-top:11px;font-size:13px"><span style="display:inline-flex;color:${c.hot?p.wa:p.mu}">${I(c.ic,17)}</span><span style="flex:1;min-width:0;line-height:1.35">${c.t}<br><span class="num" style="font-size:11px;color:${c.hot?p.wa:p.mu}">expires ${c.x} · in ${c.i}</span></span>${c.b.map(x=>`<span style="padding:4px 10px;border-radius:6px;border:1px solid ${p.bd};font-size:12px;white-space:nowrap">${x}</span>`).join('')}</div>`).join('')}`)}
+${box(`<div style="display:flex;align-items:center;gap:4px;margin-bottom:8px"><span style="font-size:14px;font-weight:500;margin-right:8px">History</span>${chip('sr','claude','Claude weekly')}${chip('sr','codex','Codex weekly')}<span style="flex:1"></span>${chip('rg','24h','24 h')}${chip('rg','7d','7 d')}${chip('rg','30d','30 d')}</div>${chart(p)}<div style="display:flex;gap:14px;margin-top:6px;font-size:11px;color:${p.mu}"><span style="display:inline-flex;align-items:center;gap:5px"><span style="width:14px;height:2px;background:${p.ok}"></span>Used</span><span style="display:inline-flex;align-items:center;gap:5px"><span style="width:14px;border-top:1.5px dashed ${p.pace}"></span>Even pace</span><span style="display:inline-flex;align-items:center;gap:5px"><span style="width:14px;border-top:1.5px dotted ${p.waf||p.wa}"></span>80 % and 95 % alerts</span></div>`)}
+${box(`<div style="font-size:14px;font-weight:500">Reset timeline</div>${TL.map(e=>`<div style="display:grid;grid-template-columns:128px 18px 1fr;gap:8px;align-items:center;margin-top:9px;font-size:12px"><span class="num" style="color:${p.mu}">${e[0]}</span><span style="display:inline-flex;color:${p.ok}">${I(e[3],15)}</span><span>${e[1]} <span style="color:${p.mu}">· ${e[2]}</span></span></div>`).join('')}`)}
+<div style="display:flex;align-items:center;gap:7px;margin-top:12px;font-size:11px;color:${p.mu}">${S.look==='bars'?`<span style="flex:none;width:2px;height:12px;border-radius:1px;background:${p.pace}"></span>`:`<svg width="10" height="9" viewBox="0 0 10 9" style="flex:none" aria-hidden="true"><path d="M5 9L0 0H10Z" fill="${p.pace}"/></svg>`}<span>Even pace: how much of the window has passed. Past this mark, you'll run out before the reset.</span></div>
+</div></div>`;}
+const ED=`<div style="position:absolute;left:-24px;top:150px;width:56%;height:380px;border-radius:8px;background:#1f2329;border:1px solid #39404a;padding:46px 0 0 48px" aria-hidden="true">${[70,52,84,40,66,30,58,76,44,62,36,80].map((v,i)=>`<div style="height:6px;width:${v}%;margin:12px 0;border-radius:3px;background:${['#5fa8d3','#c792ea','#9ccc65','#d7dae0'][i%4]};opacity:.8"></div>`).join('')}</div>`;
+const root=document.getElementById('tkC'),dEl=document.getElementById('tkC-d');let sync=()=>{};
+function render(){sync();dEl.innerHTML=WP+ED+dash();}
+dEl.addEventListener('click',e=>{const c=e.target.closest('.chip');if(!c)return;if(c.dataset.rg)S.range=c.dataset.rg;if(c.dataset.sr)S.ser=c.dataset.sr;render();});
+sync=CTRL(document.getElementById('tkC-c'),render);
+WIRE(root,render,[['refresh','Refresh'],['settings','Settings…']]);
+render();
+})();
+</script>

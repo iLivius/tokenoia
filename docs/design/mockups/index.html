@@ -1,0 +1,13 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Tokenoia mockups, design round 2026-11-29</title>
+<style>body{margin:0;background:#f5f4ef;font-family:system-ui,sans-serif}iframe{border:0;width:680px;display:block;margin:12px auto;background:transparent}</style></head>
+<body><nav style="text-align:center;margin:14px 0 0;font-size:14px">Design round 2026-11-29 (spec 7.7.6): <a href="?f=panel-widget.html">Panel widget</a> · <a href="?f=tray-item.html">Tray item</a> · <a href="?f=dashboard.html">Dashboard</a> · <a href="?f=desktop-widget.html">Desktop widget</a> — serve this folder over HTTP (python3 -m http.server) and open index.html</nav><iframe id="f"></iframe>
+<script>
+const name=new URLSearchParams(location.search).get('f')||'panel-widget.html';
+const dark=new URLSearchParams(location.search).get('dark')==='1';
+const pre=`<!doctype html><html${dark?' data-mode="dark"':''}><head><meta charset="utf-8">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.19.0/dist/tabler-icons.min.css">
+<style>:root{--text-primary:${dark?'#f5f4ef':'#1f1e1d'};--text-secondary:${dark?'#b8b5a9':'#5f5e5a'};--text-muted:${dark?'#8a877d':'#8a877d'};--border:rgba(0,0,0,.12);--border-strong:${dark?'rgba(255,255,255,.3)':'rgba(0,0,0,.25)'};--bg-accent:${dark?'#0c447c':'#e6f1fb'};--text-accent:${dark?'#b5d4f4':'#185fa5'};--radius:8px;--surface-2:#fff;--bg-neutral:rgba(0,0,0,.05)}
+body{margin:0;font-family:system-ui,sans-serif;color:var(--text-primary);background:${dark?'#262624':'#faf9f5'}}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+button{font:inherit;border:0.5px solid var(--border-strong);border-radius:var(--radius);background:transparent;color:var(--text-primary);padding:6px 12px;cursor:pointer}</style></head><body>`;
+fetch(name).then(r=>r.text()).then(t=>{const f=document.getElementById('f');f.srcdoc=pre+t+'</body></html>';f.onload=()=>{const h=()=>{f.style.height=(f.contentDocument.documentElement.scrollHeight+4)+'px'};h();setInterval(h,500);};});
+</script></body></html>
