@@ -6,9 +6,10 @@ the tray and the panel widget never disagree about a number or a colour. Spec: d
 """
 
 import html
-import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+
+from tokenoia.view import round_half_up
 
 SIZES = (16, 22, 32, 44, 64)
 REFRESH_ID = 101  # the dbusmenu id of "Refresh"
@@ -35,15 +36,11 @@ def _fullest(provider: dict) -> dict | None:
     return max(meters, key=lambda m: m["used"], default=None) if provider["state"] == "ok" else None
 
 
-def _round(value: float) -> int:
-    return math.floor(value + 0.5)
-
-
 def label(view: dict) -> str:
     parts = []
     for p in view["providers"]:
         meter = _fullest(p)
-        parts.append(f"{p['glyph']} {_round(meter['used'])}%" if meter else f"{p['glyph']} –")
+        parts.append(f"{p['glyph']} {round_half_up(meter['used'])}%" if meter else f"{p['glyph']} –")
     return " · ".join(parts)
 
 
@@ -75,7 +72,7 @@ def pixmap(size: int, bars: Sequence[tuple[float, str]]) -> bytes:
     height = round(0.9 * size)
     cells = [_CLEAR] * (size * size)
     for (left, width), (used, lvl) in zip(_bar_geometry(size, len(bars)), bars):
-        filled = _round(height * min(max(used, 0.0), 100.0) / 100)
+        filled = round_half_up(height * min(max(used, 0.0), 100.0) / 100)
         for y in range(top, top + height):
             colour = FILLS.get(lvl, FILLS["normal"]) if y >= top + height - filled else TRACK
             for x in range(left, left + width):

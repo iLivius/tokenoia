@@ -4,6 +4,7 @@ Levels, the meters shown at a glance, the forecast, the expiry badge, the items 
 all come from build_view, so no surface works out its own numbers and the surfaces never disagree. It is pure: the
 caller passes the clock and the zone. Spec: docs/superpowers/specs/2026-11-29-tokenoia-phase2-glance-design.md 7.1.
 """
+import math
 from collections.abc import Sequence
 from datetime import datetime, timedelta, tzinfo
 from typing import Any
@@ -19,6 +20,12 @@ FORECAST_MIN_FRACTION = 0.05
 _MAIN_KINDS = ("5h", "weekly", "monthly")
 _GLYPHS = {Provider.CLAUDE: "C", Provider.CODEX: "X"}
 _WAITING_MESSAGE = "Waiting for the first reading"
+
+
+def round_half_up(value: float) -> int:
+    """Round to the nearest whole number, halves up, as the widget's Math.round does: every surface shows the same
+    digits for the same number (Python's round() sends halves to the even neighbour, so 82.5 would read 82)."""
+    return math.floor(value + 0.5)
 
 
 def level(used: float, thresholds: Sequence[int]) -> str:
@@ -116,7 +123,7 @@ def _meter(provider: Provider, w: dict, main: bool, glance: bool, stale: bool, u
             "used": used, "level": "normal" if stale else level(used, thresholds),
             "starts_at": to_iso(starts) if starts else None, "resets_at": to_iso(resets) if resets else None,
             "resets_text": resets_text, "forecast_at": forecast_at, "forecast_text": forecast_text,
-            "row_text": f"{provider.display} {short} {round(used)}% · {resets_part}"}
+            "row_text": f"{provider.display} {short} {round_half_up(used)}% · {resets_part}"}
 
 
 def _decapitalised(label: str) -> str:

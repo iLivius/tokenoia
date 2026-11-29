@@ -10,6 +10,7 @@ from tokenoia.view import (
     build_view,
     level,
     pace,
+    round_half_up,
 )
 
 NOW = datetime(2026, 11, 29, 10, 24, tzinfo=UTC)
@@ -202,6 +203,13 @@ class ViewTest(unittest.TestCase):
         m = _meters(_view(_codex(_win("codex:10080", "weekly", 9, None, 10080))))[0]
         self.assertEqual(m["row_text"], "Codex weekly 9% · no reset time reported")
         self.assertIsNone(m["resets_text"])
+
+    def test_row_text_rounds_halves_up(self):
+        # As the tray label and the widget's Math.round do, so every surface shows the same digits.
+        self.assertEqual([round_half_up(x) for x in (82.5, 0.5, 81.5, 82.4, 0.0, 104.5)], [83, 1, 82, 82, 0, 105])
+        m = _meters(_view(_doc(claude=_section([_win("five_hour", "5h", 82.5, "2026-11-29T13:05:00Z", 300)]))))[0]
+        self.assertEqual(m["row_text"], "Claude 5h 83% · resets 13:05")
+        self.assertEqual(m["used"], 82.5)   # the number itself stays as read
 
     def _view_of_codex_rows(self):
         return _view(self._credits_doc([]))

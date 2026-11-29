@@ -55,6 +55,7 @@ TestCase {
     function test_digits() {
         compare(make({used: 82, level: "warn"}).digitsText, "82")
         compare(make({used: 82.4}).digitsText, "82")
+        compare(make({used: 82.5}).digitsText, "83")   // halves up, as the tray label and the row texts round
     }
 
     function test_height_grows_with_face() {

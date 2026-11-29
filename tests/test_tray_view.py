@@ -35,6 +35,11 @@ class TrayViewTest(unittest.TestCase):
             _win("weekly_scoped:fable", "model-weekly", 85, "2026-12-03T18:00:00Z", 10080, label="Weekly · Fable"))))
         self.assertEqual(label(view), "C 85%")
 
+    def test_label_and_rows_round_alike(self):
+        view = _view(_doc(claude=_claude(_win("five_hour", "5h", 82.5, "2026-11-29T13:05:00Z", 300))))
+        self.assertEqual(label(view), "C 83%")
+        self.assertEqual(tray_content(view, False, "auto").rows, ("Claude 5h 83% · resets 13:05",))
+
     def test_label_over_100(self):
         view = _view(_codex(_win("codex:300", "5h", 104, "2026-11-29T13:05:00Z", 300)))
         self.assertEqual(label(view), "X 104%")
