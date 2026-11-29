@@ -1,7 +1,9 @@
+import json
 import os
 import time
 import unittest
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from tokenoia.timeutil import (
@@ -9,6 +11,7 @@ from tokenoia.timeutil import (
     SystemClock,
     format_countdown,
     format_local,
+    format_short_local,
     format_utc,
     from_epoch,
     parse_iso,
@@ -16,6 +19,7 @@ from tokenoia.timeutil import (
 )
 
 BERLIN = ZoneInfo("Europe/Berlin")
+NOW = datetime(2026, 11, 29, 10, 24, tzinfo=UTC)  # a Sunday
 
 
 class TimeutilTest(unittest.TestCase):
@@ -39,6 +43,26 @@ class TimeutilTest(unittest.TestCase):
                             (timedelta(minutes=45), "45 min"), (timedelta(seconds=30), "<1 min")]:
             with self.subTest(text=text):
                 self.assertEqual(format_countdown(delta), text)
+
+    def test_countdown_cases_fixture(self):
+        # Task 11's QML test reads the same file, so the JavaScript countdown cannot drift from this one.
+        cases = json.loads((Path(__file__).parent / "fixtures" / "countdown_cases.json").read_text())
+        for seconds, text in cases:
+            with self.subTest(seconds=seconds):
+                self.assertEqual(format_countdown(timedelta(seconds=seconds)), text)
+
+    def test_format_short_local(self):
+        at = lambda s: datetime.fromisoformat(s + "+00:00")
+        self.assertEqual(format_short_local(at("2026-11-29T13:05:00"), NOW, UTC), "13:05")
+        self.assertEqual(format_short_local(at("2026-11-29T08:00:00"), NOW, UTC), "08:00")
+        self.assertEqual(format_short_local(at("2026-12-03T18:00:00"), NOW, UTC), "Thu 18:00")
+        self.assertEqual(format_short_local(at("2026-12-05T19:00:00"), NOW, UTC), "Sat 19:00")
+        self.assertEqual(format_short_local(at("2026-12-06T18:00:00"), NOW, UTC), "Sun 06 Dec 18:00")
+        self.assertEqual(format_short_local(at("2026-11-28T18:00:00"), NOW, UTC), "Sat 28 Nov 18:00")
+
+    def test_format_short_local_compares_local_dates(self):
+        # 23:30 UTC on Sunday is already Monday 00:30 in Berlin, so it reads as tomorrow, not as today's 23:30.
+        self.assertEqual(format_short_local(datetime(2026, 11, 29, 23, 30, tzinfo=UTC), NOW, BERLIN), "Mon 00:30")
 
     def test_fake_clock(self):
         c = FakeClock(datetime(2026, 11, 28, 10, 0, tzinfo=UTC))
