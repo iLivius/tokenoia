@@ -437,6 +437,47 @@ class ClaudeHelperTest(unittest.IsolatedAsyncioTestCase):
         await p.close()
         self.assertIn("EXIT", self.log_text().splitlines())   # it exited on its own before close() returned
 
+    async def test_start_cancelled_inside_the_spawn(self):
+        # The cancel lands right after the fork, while asyncio connects the pipes, where asyncio would SIGKILL the
+        # child. It is adopted instead and exits on the EOF of its stdin, and the lock stays taken until it has.
+        h = self.helper("slow-exit")   # exits 1 s after EOF
+        spawn = asyncio.create_subprocess_exec
+
+        async def cancel_then_spawn(*args, **kwargs):
+            starting.cancel()
+            return await spawn(*args, **kwargs)
+
+        with patch("asyncio.create_subprocess_exec", cancel_then_spawn):
+            starting = asyncio.create_task(h.start())
+            with self.assertRaises(asyncio.CancelledError):
+                await starting
+        self.assertTrue(h.running)
+        with self.assertRaises(HelperBusy):
+            await self.helper("ok").start()
+        self.assertTrue(await h.stop())
+        self.assertEqual(h.returncode, 0)   # not -9
+        self.assertEqual([line for line in self.log_text().splitlines() if line in ("START", "EOF", "EXIT", "SIGTERM")],
+                         ["START", "EOF", "EXIT"])
+        await self.helper("ok").start()   # the lock went once the child had exited
+
+    async def test_spawn_failing_after_a_cancel_releases_the_lock(self):
+        h = self.helper("ok")
+
+        async def cancel_then_fail(*args, **kwargs):
+            starting.cancel()
+            await asyncio.sleep(0)   # start() takes the cancel first
+            raise FileNotFoundError("no such file")
+
+        # Nobody waits for the failure: asyncio logs no "exception in shielded future" for it.
+        with patch("asyncio.create_subprocess_exec", cancel_then_fail), self.assertNoLogs("asyncio"):
+            starting = asyncio.create_task(h.start())
+            with self.assertRaises(asyncio.CancelledError):
+                await starting
+            self.assertTrue(await h.stop())   # once the spawn has failed
+            await asyncio.sleep(0)   # the failed task's done callbacks run
+        self.assertFalse(h.running)
+        await self.helper("ok").start()   # no child, so no lock
+
     async def test_close_reaches_a_helper_whose_stop_was_cancelled(self):
         p = self.provider("stubborn")   # ignores EOF, exits on SIGTERM
         await p.read()

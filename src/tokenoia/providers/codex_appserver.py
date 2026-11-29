@@ -10,11 +10,14 @@ import contextlib
 import itertools
 import json
 import logging
+import os
 import re
+import signal
 from collections.abc import Callable, Mapping
 from datetime import datetime
 
 from tokenoia.providers.binaries import child_env
+from tokenoia.providers.spawn import ShieldedSpawn
 
 log = logging.getLogger(__name__)
 
@@ -93,6 +96,7 @@ class AppServerClient:
         self._env = child_env(env)
         self._client_version = client_version
         self._proc: asyncio.subprocess.Process | None = None
+        self._spawning: ShieldedSpawn | None = None   # the spawn, which a cancelled start() leaves running
         self._readers: list[asyncio.Task] = []
         self._ids = itertools.count()
         self._pending: dict[int, asyncio.Future] = {}   # request id -> the future its answer (or None) completes
@@ -109,25 +113,25 @@ class AppServerClient:
 
     @property
     def running(self) -> bool:
-        """Whether the child has been spawned and not yet seen to exit."""
-        return self._proc is not None and self._proc.returncode is None
+        """Whether the child is being spawned, or has been spawned and not yet seen to exit."""
+        return self._spawn_pending() or (self._proc is not None and self._proc.returncode is None)
 
     async def start(self) -> dict:
         """Spawn the child, run the handshake (initialize, then initialized) and return the initialize result.
 
         A spawn failure raises OSError, such as FileNotFoundError or PermissionError. No initialize result within
         START_TIMEOUT seconds raises TimeoutError; a child that exits first, ConnectionError; an error answer, RpcError.
-        After any of those the child's stdin is closed, so it exits on its own; stop() waits for it.
+        After any of those the child's stdin is closed, so it exits on its own; stop() waits for it. A cancel during
+        the spawn leaves the spawn running: its child is adopted all the same, its stdin closed.
         """
-        if self._proc is not None:
+        if self._proc is not None or self._spawn_pending():
             raise RuntimeError("this app-server client was already started")
         pipe = asyncio.subprocess.PIPE
         # A session of its own, so a Ctrl+C in the terminal running the service doesn't reach the child.
-        self._proc = await asyncio.create_subprocess_exec(
-            *self._argv, stdin=pipe, stdout=pipe, stderr=pipe, env=self._env, start_new_session=True,
-            limit=STREAM_LIMIT)
-        log.debug("Started the Codex app-server")
-        self._readers = [asyncio.create_task(self._read_stdout()), asyncio.create_task(self._drain_stderr())]
+        self._spawning = ShieldedSpawn(self._argv, adopt=self._adopt, abandon=lambda _: self._close_stdin(),
+                                       stdin=pipe, stdout=pipe, stderr=pipe, env=self._env, start_new_session=True,
+                                       limit=STREAM_LIMIT)
+        await self._spawning.result()
         params = {"clientInfo": {"name": "tokenoia", "title": "Tokenoia", "version": self._client_version}}
         try:
             async with self._lock:
@@ -151,10 +155,13 @@ class AppServerClient:
             return await self._request(method, params, timeout)
 
     async def stop(self) -> None:
-        """Close the child's stdin and wait up to STOP_TIMEOUT seconds for it to exit.
+        """Close the child's stdin and wait up to STOP_TIMEOUT seconds for it to exit, after the spawn, if one is in
+        progress.
 
         A child that still runs then is left running, never signalled, and returncode stays None.
         """
+        if self._spawning is not None:
+            await self._spawning.wait()
         if self._proc is None:
             return
         self._close_stdin()
@@ -170,10 +177,21 @@ class AppServerClient:
         if self._proc is None or self._proc.returncode is not None:
             return
         log.debug("Sending SIGTERM to the Codex app-server")
+        # Not Popen.send_signal, which polls first and so can reap an exited child behind the child watcher's back.
+        # The watcher hasn't seen this one exit (returncode is None), so its pid is still its own.
         with contextlib.suppress(ProcessLookupError):
-            self._proc.terminate()
+            os.kill(self._proc.pid, signal.SIGTERM)
         if not await self._wait(TERM_TIMEOUT):
             log.warning("The Codex app-server still runs %g s after SIGTERM", TERM_TIMEOUT)
+
+    def _adopt(self, proc: asyncio.subprocess.Process) -> None:
+        """Take on the child that the spawn returned, and start reading its output."""
+        self._proc = proc
+        log.debug("Started the Codex app-server")
+        self._readers = [asyncio.create_task(self._read_stdout()), asyncio.create_task(self._drain_stderr())]
+
+    def _spawn_pending(self) -> bool:
+        return self._spawning is not None and self._spawning.pending
 
     async def _request(self, method: str, params: dict | None, timeout: float) -> dict:
         if self._proc is None:

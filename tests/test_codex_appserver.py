@@ -302,6 +302,26 @@ class CodexAppServerTest(unittest.IsolatedAsyncioTestCase):
         await p.close()
         self.assertIn("EXIT", self.log_text().splitlines())   # it exited on its own before close() returned: no SIGKILL
 
+    async def test_start_cancelled_inside_the_spawn(self):
+        # The cancel lands right after the fork, while asyncio connects the pipes, where asyncio would SIGKILL the
+        # child. It is adopted instead, and exits on the EOF of its stdin.
+        c = self.client("ok")
+        spawn = asyncio.create_subprocess_exec
+
+        async def cancel_then_spawn(*args, **kwargs):
+            starting.cancel()
+            return await spawn(*args, **kwargs)
+
+        with mock.patch("asyncio.create_subprocess_exec", cancel_then_spawn):
+            starting = asyncio.create_task(c.start())
+            with self.assertRaises(asyncio.CancelledError):
+                await starting
+        self.assertTrue(c.running)
+        await c.stop()
+        self.assertEqual(c.returncode, 0)   # not -9
+        self.assertEqual([line for line in self.log_text().splitlines() if line in ("START", "EOF", "EXIT")],
+                         ["START", "EOF", "EXIT"])
+
     async def test_child_env_and_session(self):
         record, wrapper = self.tmp / "child.json", self.tmp / "codex"
         wrapper.write_text(

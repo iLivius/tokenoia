@@ -21,6 +21,7 @@ import json
 import logging
 import os
 import re
+import signal
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -31,6 +32,7 @@ from tokenoia.model import Health, Provider, ProviderSnapshot
 from tokenoia.paths import claude_probe_dir
 from tokenoia.providers.binaries import child_env
 from tokenoia.providers.claude_parse import account_from_initialize, parse_get_usage, parse_usage_report
+from tokenoia.providers.spawn import ShieldedSpawn
 from tokenoia.timeutil import Clock, format_local
 
 log = logging.getLogger(__name__)
@@ -197,6 +199,7 @@ class ClaudeHelper:
         self._tz = tz
         self._usage_timeout = usage_timeout
         self._proc: asyncio.subprocess.Process | None = None
+        self._spawning: ShieldedSpawn | None = None   # the latest spawn, which a cancelled start() leaves running
         self._readers: list[asyncio.Task] = []
         self._reaper: asyncio.Task | None = None   # releases the lock once the child has exited
         self._lock_fd: int | None = None
@@ -221,9 +224,9 @@ class ClaudeHelper:
 
     @property
     def running(self) -> bool:
-        """Whether a child was spawned and hasn't been seen to exit, its output read to the end. Until then the
-        helper holds the lock."""
-        return self._reaper is not None and not self._reaper.done()
+        """Whether a child is being spawned, or was spawned and hasn't been seen to exit, its output read to the end.
+        Until then the helper holds the lock."""
+        return self._spawn_pending() or (self._reaper is not None and not self._reaper.done())
 
     async def start(self) -> tuple[str | None, str | None]:
         """Spawn the child, send initialize and return (account key, plan) from its reply.
@@ -231,9 +234,10 @@ class ClaudeHelper:
         Raises HelperBusy when another helper holds the lock, and OSError when the spawn fails: no child runs then.
         Raises HelperFailed when the reply doesn't come within START_TIMEOUT seconds, is an error, or shows that
         plugins or MCP servers loaded (which is written to the capabilities file). A child that exits at once with an
-        unknown-option error naming --safe-mode is spawned again, once, with ISOLATION_FALLBACK_FLAGS.
+        unknown-option error naming --safe-mode is spawned again, once, with ISOLATION_FALLBACK_FLAGS. A cancel during
+        a spawn leaves the spawn running: its child is adopted all the same, its stdin closed.
         """
-        if self._proc is not None:
+        if self._proc is not None or self._spawn_pending():
             raise RuntimeError("this Claude helper was already started")
         try:
             await self._spawn(CLAUDE_FLAGS)
@@ -279,11 +283,14 @@ class ClaudeHelper:
             return snapshot
 
     async def stop(self, timeout: float | None = None) -> bool:
-        """Close the child's stdin and wait up to timeout seconds (None: STOP_TIMEOUT, read now) for it to exit.
+        """Close the child's stdin and wait up to timeout seconds (None: STOP_TIMEOUT, read now) for it to exit, after
+        the spawn, if one is in progress.
 
         Return True once it has exited, and when none was started. It never signals the child: one that still runs is
         left running, and keeps the lock until it exits.
         """
+        if self._spawning is not None:
+            await self._spawning.wait()
         if self._proc is None:
             return True
         self._close_stdin()
@@ -300,8 +307,10 @@ class ClaudeHelper:
         if self._proc is None or self._proc.returncode is not None:
             return
         log.debug("Sending SIGTERM to Claude Code")
+        # Not Popen.send_signal, which polls first and so can reap an exited child behind the child watcher's back.
+        # The watcher hasn't seen this one exit (returncode is None), so its pid is still its own.
         with contextlib.suppress(ProcessLookupError):
-            self._proc.terminate()
+            os.kill(self._proc.pid, signal.SIGTERM)
         await asyncio.wait([self._reaper], timeout=TERM_TIMEOUT)
         if self._proc.returncode is None:
             log.warning("Claude Code still runs %g s after SIGTERM", TERM_TIMEOUT)
@@ -309,7 +318,9 @@ class ClaudeHelper:
     async def _spawn(self, flags: list[str]) -> None:
         """Take the lock, then spawn the child with flags and start reading its output.
 
-        Raises HelperBusy when the lock is taken, and OSError when the spawn fails, after releasing the lock.
+        Raises HelperBusy when the lock is taken, and OSError when the spawn fails, after releasing the lock. A cancel
+        leaves the spawn running, and keeps the lock: the reaper of the child it adopts releases it, and a spawn that
+        fails does.
         """
         self._acquire_lock()
         try:
@@ -317,12 +328,17 @@ class ClaudeHelper:
             probe.mkdir(parents=True, exist_ok=True)
             pipe = asyncio.subprocess.PIPE
             # A session of its own, so a Ctrl+C in the terminal running the service doesn't reach the child.
-            proc = await asyncio.create_subprocess_exec(
-                str(self._binary), *flags, stdin=pipe, stdout=pipe, stderr=pipe, cwd=probe, env=child_env(self._env),
-                start_new_session=True, limit=STREAM_LIMIT)
-        except BaseException:
+            self._spawning = ShieldedSpawn(
+                [str(self._binary), *flags], adopt=lambda proc: self._adopt(proc, flags),
+                abandon=lambda _: self._close_stdin(), failed=self._release_lock, stdin=pipe, stdout=pipe,
+                stderr=pipe, cwd=probe, env=child_env(self._env), start_new_session=True, limit=STREAM_LIMIT)
+        except BaseException:   # nothing was spawned
             self._release_lock()
             raise
+        await self._spawning.result()
+
+    def _adopt(self, proc: asyncio.subprocess.Process, flags: list[str]) -> None:
+        """Take on the child that the spawn returned: read its output, and release the lock once it has exited."""
         log.debug("Started Claude Code%s", "" if flags is CLAUDE_FLAGS else " with the isolation fallback flags")
         # A respawn comes only after the earlier child's reaper, and so its readers, finished: nothing of it is left.
         self._proc, self._stdin_closed, self._stdout_ended = proc, False, False
@@ -449,6 +465,9 @@ class ClaudeHelper:
         """Wait up to timeout seconds for the child to exit and its output to be read. Return whether it was."""
         await asyncio.wait([self._reaper], timeout=timeout)
         return self._reaper.done()
+
+    def _spawn_pending(self) -> bool:
+        return self._spawning is not None and self._spawning.pending
 
     def _rejected_safe_mode(self) -> bool:
         text = b"".join(self._stderr).decode("utf-8", "replace")
