@@ -196,6 +196,24 @@ class DBusNotifierTest(unittest.TestCase):
         self.assertTrue(spin_until(lambda: self.actions))
         self.assertEqual(self.actions, [("k2", "default", None)])
 
+    def test_owner_change_forgets_open_notifications(self):
+        # A restarted server numbers its notifications from 1 again, so an id of the old one must not fire its key.
+        self.fake.next_id = 1
+        self.assertEqual(self.notifier.send(N), 1)
+        self.fake.stop()   # releases the name
+        other = FakeNotificationServer()
+        other.next_id = 1
+        other.start()
+        self.addCleanup(other.stop)
+        # The bus sends NameOwnerChanged before anything the new owner emits, so it is handled before this signal.
+        other.emit("ActionInvoked", 1, "default")
+        spin_until(lambda: self.actions, 0.3)
+        self.assertEqual(self.actions, [])
+        self.assertEqual(self.notifier.send(Notification("k2", "T", "B")), 1)
+        other.emit("ActionInvoked", 1, "default")
+        self.assertTrue(spin_until(lambda: self.actions))
+        self.assertEqual(self.actions, [("k2", "default", None)])
+
     def test_action_handler_error_logged(self):
         def fail(*action):
             self.actions.append(action)
