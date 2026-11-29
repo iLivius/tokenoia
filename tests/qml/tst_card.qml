@@ -98,4 +98,43 @@ TestCase {
         verify(hasText(createTemporaryObject(legendC, tc, {pal: tc.pal, look: "cockpit"}), sentence))
         verify(hasText(createTemporaryObject(legendC, tc, {pal: tc.pal, look: "bars"}), sentence))
     }
+
+    // Every Text under item, hidden ones included.
+    function textsUnder(item) {
+        var found = item.styleColor !== undefined ? [item] : []
+        for (var i = 0; i < item.children.length; i++)
+            found = found.concat(textsUnder(item.children[i]))
+        return found
+    }
+
+    // The desktop widget puts a text-shadow colour in pal.shadow; every Text but the glyph's letter is then raised.
+    function test_text_shadow() {
+        var p = sampleView().providers[0]
+        var failed = sampleView().providers[0]
+        failed.state = "error"
+        failed.message = "Sign in again to keep reading Claude usage."
+        var raised = Palette.resolve("transparent", false, 80)
+        raised.shadow = "#99000000"
+        var views = [
+            createTemporaryObject(cardC, tc, {provider: p, look: "cockpit", pal: raised, nowMs: tc.nowMs}),
+            createTemporaryObject(cardC, tc, {provider: p, look: "bars", pal: raised, nowMs: tc.nowMs}),
+            createTemporaryObject(cardC, tc, {provider: failed, look: "cockpit", pal: raised, nowMs: tc.nowMs}),
+            createTemporaryObject(itemsC, tc, {items: sampleView().items, pal: raised, nowMs: tc.nowMs}),
+            createTemporaryObject(legendC, tc, {pal: raised, look: "cockpit"})
+        ]
+        for (var v of views) {
+            var texts = textsUnder(v)
+            verify(texts.length > 0)
+            for (var t of texts) {
+                if (t.text === p.glyph) {
+                    compare(t.style, Text.Normal, "glyph letter")
+                    continue
+                }
+                compare(t.style, Text.Raised, t.text)
+                verify(Qt.colorEqual(t.styleColor, "#99000000"), t.text)
+            }
+        }
+        for (var plain of textsUnder(card(p, "cockpit")))
+            compare(plain.style, Text.Normal, plain.text)
+    }
 }

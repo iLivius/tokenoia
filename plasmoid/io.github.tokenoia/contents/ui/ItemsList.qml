@@ -10,6 +10,10 @@ Item {
     property var pal
     property real nowMs: Date.now()
 
+    // The desktop widget's text shadow: FullView puts its colour in pal.shadow from 70 % transparency up.
+    readonly property int textStyle: pal && pal.shadow ? Text.Raised : Text.Normal
+    readonly property color textStyleColor: pal && pal.shadow ? pal.shadow : "transparent"
+
     implicitHeight: col.height
     height: implicitHeight
 
@@ -29,6 +33,8 @@ Item {
             text: "Reset credits and offers"
             font.pixelSize: 12
             color: root.pal.mu
+            style: root.textStyle
+            styleColor: root.textStyleColor
         }
         Repeater {
             id: rep
@@ -44,6 +50,8 @@ Item {
                     text: modelData.kind === "offer" ? "★" : "↺"
                     font.pixelSize: 13
                     color: modelData.hot ? root.pal.wa : root.pal.mu
+                    style: root.textStyle
+                    styleColor: root.textStyleColor
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
@@ -52,6 +60,8 @@ Item {
                     text: modelData.title
                     font.pixelSize: 12
                     color: root.pal.tx
+                    style: root.textStyle
+                    styleColor: root.textStyleColor
                 }
                 Rectangle {
                     id: chipBox
@@ -66,6 +76,8 @@ Item {
                         text: modelData.expires_text + " · in " + root.countdownOf(modelData)
                         font.pixelSize: 11
                         color: modelData.hot ? root.pal.wa : root.pal.mu
+                        style: root.textStyle
+                        styleColor: root.textStyleColor
                     }
                 }
             }

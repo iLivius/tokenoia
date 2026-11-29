@@ -1,4 +1,4 @@
-"""The Plasma widget's package files: metadata.json and the KConfigXT defaults."""
+"""The Plasma widget's package files: metadata.json, the KConfigXT defaults and the QML that wires them up."""
 import json
 import re
 import unittest
@@ -9,8 +9,11 @@ import tokenoia
 
 ROOT = Path(__file__).resolve().parent.parent
 PKG = ROOT / "plasmoid" / "io.github.tokenoia"
+UI = PKG / "contents" / "ui"
 _UNSTABLE = ("org.kde.plasma.workspace.dbus", "org.kde.plasma.plasma5support")
 _KCFG = "{http://www.kde.org/standards/kcfg/1.0}"
+# A quoted import names a file or folder relative to the importing file: import "format.js" as Format.
+_QUOTED_IMPORT = re.compile(r'^\s*import\s+"([^"]+)"', re.MULTILINE)
 
 
 class PlasmoidPackageTest(unittest.TestCase):
@@ -43,17 +46,29 @@ class PlasmoidPackageTest(unittest.TestCase):
 
     def test_unstable_imports_only_in_bridge(self) -> None:
         """Only Bridge.qml may import the Plasma modules that carry no stability promise."""
-        ui = PKG / "contents" / "ui"
-        bridge = ui / "Bridge.qml"
+        bridge = UI / "Bridge.qml"
         self.assertTrue(bridge.is_file())
         text = bridge.read_text(encoding="utf-8")
         for module in _UNSTABLE:
             self.assertIn(module, text)
-        for path in sorted(ui.iterdir()):
+        for path in sorted(UI.iterdir()):
             if path.suffix in (".qml", ".js") and path.name != "Bridge.qml":
                 content = path.read_text(encoding="utf-8")
                 for module in _UNSTABLE:
                     self.assertNotIn(module, content, f"{path.name} imports {module}")
+
+    def test_views_exist_and_main_wires_them(self) -> None:
+        """main.qml puts CompactView in the panel and FullView in the popup or on the desktop, with no applet frame."""
+        for name in ("main.qml", "CompactView.qml", "FullView.qml"):
+            self.assertTrue((UI / name).is_file(), name)
+        main = (UI / "main.qml").read_text(encoding="utf-8")
+        for word in ("compactRepresentation", "fullRepresentation", "NoBackground"):
+            self.assertIn(word, main)
+        qml = sorted(UI.glob("*.qml"))
+        self.assertTrue(qml)
+        for path in qml:
+            for target in _QUOTED_IMPORT.findall(path.read_text(encoding="utf-8")):
+                self.assertTrue((path.parent / target).exists(), f"{path.name} imports missing {target}")
 
 
 if __name__ == "__main__":

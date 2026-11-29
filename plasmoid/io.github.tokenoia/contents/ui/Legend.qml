@@ -9,6 +9,9 @@ Item {
     property string look: "cockpit"
     property var pal
     readonly property string sentence: "Even pace: how much of the window has passed. Past this mark, you'll run out before the reset."
+    // The desktop widget's text shadow: FullView puts its colour in pal.shadow from 70 % transparency up.
+    readonly property int textStyle: pal && pal.shadow ? Text.Raised : Text.Normal
+    readonly property color textStyleColor: pal && pal.shadow ? pal.shadow : "transparent"
 
     implicitHeight: row.height + 12
     height: implicitHeight
@@ -49,6 +52,8 @@ Item {
             text: root.sentence
             font.pixelSize: 11
             color: root.pal.mu
+            style: root.textStyle
+            styleColor: root.textStyleColor
         }
     }
 }

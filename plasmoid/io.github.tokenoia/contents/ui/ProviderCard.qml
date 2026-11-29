@@ -45,6 +45,9 @@ Item {
     }
     readonly property string message: (provider && provider.state !== "ok" && provider.message) ? provider.message : ""
     readonly property real pad: cockpit ? 10 : 0
+    // The desktop widget's text shadow: FullView puts its colour in pal.shadow from 70 % transparency up.
+    readonly property int textStyle: pal && pal.shadow ? Text.Raised : Text.Normal
+    readonly property color textStyleColor: pal && pal.shadow ? pal.shadow : "transparent"
 
     implicitHeight: box.height
     height: implicitHeight
@@ -93,12 +96,16 @@ Item {
                     text: root.provider ? root.provider.name : ""
                     font.pixelSize: 14; font.weight: Font.Medium
                     color: root.pal.tx
+                    style: root.textStyle
+                    styleColor: root.textStyleColor
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     text: root.provider ? (root.provider.plan || "") : ""
                     font.pixelSize: 12
                     color: root.pal.mu
+                    style: root.textStyle
+                    styleColor: root.textStyleColor
                 }
                 Item {
                     width: Math.max(0, parent.width - x - noteText.width - 8)
@@ -112,6 +119,8 @@ Item {
                     text: root.headNote
                     font.pixelSize: 11
                     color: root.pal.mu
+                    style: root.textStyle
+                    styleColor: root.textStyleColor
                 }
             }
 
@@ -123,6 +132,8 @@ Item {
                 text: root.message
                 font.pixelSize: 12
                 color: root.pal.tx
+                style: root.textStyle
+                styleColor: root.textStyleColor
             }
 
             // Cockpit: two columns of dials with the reset time and countdown beneath.
@@ -162,12 +173,16 @@ Item {
                                 text: "resets " + modelData.resets_text
                                 font.pixelSize: 11
                                 color: root.pal.mu
+                                style: root.textStyle
+                                styleColor: root.textStyleColor
                             }
                             Text {
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 text: "in " + root.countdownOf(modelData)
                                 font.pixelSize: 12
                                 color: root.pal.tx
+                                style: root.textStyle
+                                styleColor: root.textStyleColor
                             }
                         }
                     }
@@ -197,6 +212,8 @@ Item {
                                 elide: Text.ElideRight
                                 font.pixelSize: 12
                                 color: root.pal.mu
+                                style: root.textStyle
+                                styleColor: root.textStyleColor
                             }
                             Bar {
                                 id: b
@@ -219,6 +236,8 @@ Item {
                                 font.weight: root.cockpit ? Font.Normal : Font.Medium
                                 color: (!root.cockpit && root.levelOf(modelData) !== "normal" && !root.muted)
                                        ? Palette.text(root.levelOf(modelData), root.pal) : root.pal.tx
+                                style: root.textStyle
+                                styleColor: root.textStyleColor
                             }
                         }
                         Text {
@@ -228,6 +247,8 @@ Item {
                             text: "resets " + modelData.resets_text + " · in " + root.countdownOf(modelData)
                             font.pixelSize: 11
                             color: root.pal.mu
+                            style: root.textStyle
+                            styleColor: root.textStyleColor
                         }
                     }
                 }
@@ -243,6 +264,8 @@ Item {
                         text: "⚠"
                         font.pixelSize: 13
                         color: root.muted ? root.pal.mu : Palette.text(root.levelOf(modelData), root.pal)
+                        style: root.textStyle
+                        styleColor: root.textStyleColor
                     }
                     Text {
                         width: body.width - 20
@@ -250,6 +273,8 @@ Item {
                         text: modelData.label + ": " + modelData.forecast_text
                         font.pixelSize: 12
                         color: root.muted ? root.pal.mu : Palette.text(root.levelOf(modelData), root.pal)
+                        style: root.textStyle
+                        styleColor: root.textStyleColor
                     }
                 }
             }

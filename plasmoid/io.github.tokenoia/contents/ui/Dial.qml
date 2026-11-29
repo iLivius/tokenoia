@@ -29,6 +29,9 @@ Item {
     readonly property string paceTooltip: paceAngle === null ? "" : "Even pace: " + Math.round(pace) + " % of this window has passed"
     readonly property bool paceHovered: paceHover.hovered
     readonly property string digitsText: String(Math.round(used))
+    // The desktop widget's text shadow: FullView puts its colour in pal.shadow from 70 % transparency up.
+    readonly property int textStyle: pal && pal.shadow ? Text.Raised : Text.Normal
+    readonly property color textStyleColor: pal && pal.shadow ? pal.shadow : "transparent"
 
     // Geometry, as in the mockup.
     readonly property real c: size / 2
@@ -185,6 +188,8 @@ Item {
         font.pixelSize: fs
         font.weight: Font.Medium
         color: root.loud ? Palette.text(root.level, root.pal) : root.pal.tx
+        style: root.textStyle
+        styleColor: root.textStyleColor
         text: root.mini ? root.digitsText
               : root.digitsText + "<span style='font-size:" + pfs + "px;color:" + root.pal.mu + "'>%</span>"
     }
@@ -197,6 +202,8 @@ Item {
         horizontalAlignment: Text.AlignHCenter
         font.pixelSize: 11
         color: root.pal.mu
+        style: root.textStyle
+        styleColor: root.textStyleColor
         text: root.label
     }
 
