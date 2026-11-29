@@ -23,9 +23,9 @@ from tokenoia.identity import machine_id
 from tokenoia.model import Offer, Provider
 from tokenoia.paths import config_path, db_path, state_dir, state_json_path
 from tokenoia.providers.binaries import child_env, find_claude_binaries, newest_copy, pick_claude
+from tokenoia.state_doc import build_view_or_none
 from tokenoia.store import Store
 from tokenoia.timeutil import Clock, SystemClock, format_countdown, format_local, format_utc, parse_iso
-from tokenoia.view import build_view
 
 EXPIRY_ERROR = "The expiry must be a future date and time, e.g. 2026-12-10T22:00Z"
 TITLE_ERROR = "The title must not be empty"
@@ -213,7 +213,7 @@ def _status(args: argparse.Namespace, ctx: _Context) -> int:
                 # The saved view's countdowns and levels are as old as the file; an invalid config keeps it.
                 config = _load_config(ctx)
                 if config is not None:
-                    doc = {**doc, "view": build_view(doc, config.thresholds, ctx.clock.now())}
+                    doc = {**doc, "view": build_view_or_none(doc, config.thresholds, ctx.clock.now())}
                 doc = {**doc, "stale": True}
             print(json.dumps(doc, ensure_ascii=False), file=ctx.out)
             return 0

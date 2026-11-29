@@ -635,6 +635,8 @@ class Service:
             return
         try:   # the tray is a view: its failure never reaches a read, the start, a tick or a D-Bus handler
             view = (doc or self._state_doc(now))["view"]
+            if view is None:   # build_state logged why; the item keeps what it showed
+                return
             self.tray.update(tray_content(view, self._presence.active, self._config.tray_show))
         except Exception as e:
             log.warning("The tray item can't be updated (%s)", type(e).__name__)

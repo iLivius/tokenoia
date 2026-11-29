@@ -1,6 +1,7 @@
 import copy
 import io
 import json
+import math
 import os
 import tempfile
 import time
@@ -171,6 +172,17 @@ class CliStatusTest(unittest.TestCase):
         self.assertEqual((code, json.loads(out)["view"]), (0, {"saved": True}))
         self.assertTrue(err)
         json.loads(out)
+
+    def test_status_json_saved_view_that_cannot_be_rebuilt(self):
+        doc = copy.deepcopy(DOC)
+        doc["providers"]["claude"]["windows"][0]["used_percent"] = math.inf
+        write_state_json(self.state_json, doc)
+        with self.assertLogs("tokenoia.state_doc", "WARNING") as logs:
+            code, out, err = self.cli("status", "--json", bus_call=raise_connection_error)
+        got = json.loads(out)
+        self.assertEqual((code, got["stale"], got["view"]), (0, True, None))
+        self.assertEqual(got["providers"]["claude"]["windows"][0]["used_percent"], math.inf)
+        self.assertEqual(logs.output, ["WARNING:tokenoia.state_doc:The view can't be built (OverflowError)"])
 
     def test_fallback_to_state_json(self):
         write_state_json(self.state_json, {**DOC, "generated_at": "2026-11-28T10:00:00Z"})

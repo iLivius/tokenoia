@@ -4,6 +4,7 @@ The service writes it to state.json, which the CLI reads while the service is do
 (GetSnapshot and SnapshotChanged). It never contains an account, not even its hash.
 """
 import json
+import logging
 import os
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
@@ -13,6 +14,8 @@ from pathlib import Path
 from tokenoia.model import Credit, Offer, Provider, ProviderSnapshot, snapshot_to_dict
 from tokenoia.timeutil import to_iso
 from tokenoia.view import build_view
+
+log = logging.getLogger(__name__)
 
 VERSION = 1
 
@@ -30,7 +33,7 @@ def build_state(snapshots: Mapping[Provider, ProviderSnapshot | None], credits: 
 
     Every section has "last_good": the latest healthy reading ({taken_at, data_as_of, windows}) from last_good, when
     the section's health isn't ok, and null otherwise. "view" is build_view of the finished document, with thresholds
-    and tz (None: the system's zone).
+    and tz (None: the system's zone), or null when that fails (build_view_or_none).
     """
     sections = {}
     for provider in Provider:
@@ -55,8 +58,19 @@ def build_state(snapshots: Mapping[Provider, ProviderSnapshot | None], credits: 
                     "link": o.link, "used": o.used} for o in offers],
         "warnings": [dict(w) for w in warnings],
     }
-    doc["view"] = build_view(doc, thresholds, now, tz)
+    doc["view"] = build_view_or_none(doc, thresholds, now, tz)
     return doc
+
+
+def build_view_or_none(doc: dict, thresholds: Sequence[int], now: datetime, tz: tzinfo | None = None) -> dict | None:
+    """build_view, or None when it raises: state.json, GetSnapshot and every publish need the document, and neither a
+    bug in the view nor an odd reading (Python's json takes NaN and Infinity, which the view can't round) may stop
+    them. The tray, the widget and the CLI do without a view. The log names the exception's type only."""
+    try:
+        return build_view(doc, thresholds, now, tz)
+    except Exception as e:
+        log.warning("The view can't be built (%s)", type(e).__name__)
+        return None
 
 
 def _last_good(snapshot: ProviderSnapshot | None) -> dict | None:

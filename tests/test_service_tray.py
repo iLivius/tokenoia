@@ -2,6 +2,7 @@
 the "no tray" notice. The tray is a fake that records its updates; nothing here touches a bus.
 """
 import json
+import math
 import tempfile
 import unittest
 from datetime import timedelta
@@ -134,6 +135,23 @@ class ServiceTrayTest(unittest.IsolatedAsyncioTestCase):
                          ["used_percent"], 81.0)
         self.assertIn("The tray item can't be updated (RuntimeError)", logs.output[0])
         svc.tray = None   # the close at teardown publishes again
+
+    async def test_view_failure_still_publishes(self):
+        # A reading the view can't take (Infinity): state.json and SnapshotChanged still go out, without a view, and
+        # the tray keeps what it showed rather than failing. Without readers, the start publishes and reads nothing.
+        svc = Service(Config(), self.store, self.notifier, self.clock, BERLIN, api=self.api, monotonic=self.monotonic,
+                      state_json=self.dir / "run" / "state.json", machine_id="m1")
+        svc.tray = self.tray
+        self.services = [*self.services, svc]
+        self.store.add_snapshot(snap_weekly(math.inf))
+        with self.assertLogs("tokenoia", "WARNING") as logs:
+            await svc.start()
+        saved = json.loads((self.dir / "run" / "state.json").read_text())
+        self.assertIsNone(saved["view"])
+        self.assertEqual(saved["providers"]["codex"]["windows"][0]["used_percent"], math.inf)
+        self.assertIsNone(self.api.snapshot_changed[-1]["view"])
+        self.assertEqual(self.tray.contents, [])
+        self.assertEqual(logs.output, ["WARNING:tokenoia.state_doc:The view can't be built (OverflowError)"])
 
     async def test_no_tray_notice_waits_for_grace(self):
         svc = self.make(desktop="ubuntu:GNOME")

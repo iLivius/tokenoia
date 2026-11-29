@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import stat
 import tempfile
@@ -95,6 +96,18 @@ class StateDocTest(unittest.TestCase):
         doc = json.loads((fixtures / "state_doc.json").read_text(encoding="utf-8"))
         sample = json.loads((fixtures / "view_sample.json").read_text(encoding="utf-8"))
         self.assertEqual(build_view(doc, (80, 95), parse_iso(doc["generated_at"]), UTC), sample)
+
+    def test_view_failure_leaves_view_null(self):
+        # Python's json reads NaN and Infinity, which the view can't round: the document still goes out, viewless.
+        for value, error in ((math.nan, "ValueError"), (math.inf, "OverflowError")):
+            with self.subTest(value=value):
+                odd = replace(S_CLAUDE, windows=(replace(S_CLAUDE.windows[0], used_percent=value),))
+                with self.assertLogs("tokenoia.state_doc", "WARNING") as logs:
+                    doc = build_state({Provider.CLAUDE: odd, Provider.CODEX: S_CODEX}, [], [OFFER], [], "primary", T0)
+                self.assertIsNone(doc["view"])
+                self.assertEqual(doc["providers"]["codex"]["windows"][0]["used_percent"], 47.0)
+                self.assertEqual(doc["offers"][0]["id"], "a1b2c3d4")
+                self.assertEqual(logs.output, [f"WARNING:tokenoia.state_doc:The view can't be built ({error})"])
 
     def test_missing_provider_is_null(self):
         doc = build_state({}, [CR1], [], [], "primary", T0)
