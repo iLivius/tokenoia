@@ -58,7 +58,7 @@ function text(level, pal) {
     return level === "warn" ? pal.wa : level === "critical" ? pal.cr : pal.tx
 }
 
-// Tint behind the popup in transparent mode; never more see-through than 55 %.
+// Tint behind the popup in transparent mode; never below 45 % opacity.
 function popupTint(transparency) {
     return _withOpacity("161820", Math.max(0.45, _opacity(transparency)))
 }

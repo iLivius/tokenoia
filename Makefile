@@ -1,4 +1,4 @@
-.PHONY: test test-qml test-integrationinstall-user uninstall-user
+.PHONY: test test-qml test-integration install-user uninstall-user
 
 # The user install. Every path is under $(HOME); the tests swap SYSTEMCTL for a stand-in.
 SYSTEMCTL ?= systemctl
