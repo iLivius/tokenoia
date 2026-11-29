@@ -60,7 +60,7 @@ def menu_label(text: str) -> str:
 
 def _bar_geometry(size: int, count: int) -> list[tuple[int, int]]:
     """(left, width) of each bar, scaled from the 22 px layout: width 7, gap 4, top 1, height 20."""
-    gap = max(1, round(0.12 * size))
+    gap = max(1, round(0.18 * size))
     if count == 1:
         width = 2 * round(0.25 * size)  # even, so it centres exactly
         return [((size - width) // 2, width)]

@@ -84,6 +84,12 @@ class TrayViewTest(unittest.TestCase):
         self.assertEqual(px(13, 20), bytes([0xff, 0x3d, 0xae, 0xe9]))
         self.assertEqual(px(13, 1), bytes([0x80, 0x80, 0x80, 0x80]))
         self.assertEqual(px(10, 10), bytes(4))
+        track, fill, clear = bytes([0x80, 0x80, 0x80, 0x80]), bytes([0xff, 0x3d, 0xae, 0xe9]), bytes(4)
+        # exact edges: left bar x 2..8, gap x 9..12, right bar x 13..19 (the Phase 0 icon)
+        self.assertEqual([px(x, 20) for x in (1, 2, 8, 9)], [clear, fill, fill, clear])
+        self.assertEqual([px(x, 20) for x in (12, 13, 19, 20)], [clear, fill, fill, clear])
+        self.assertEqual([px(x, 20) for x in range(9, 13)], [clear] * 4)
+        self.assertEqual([px(2, y) for y in (0, 1, 20, 21)], [clear, track, fill, clear])
         # 34 % of 20 rows = 7 filled rows: 14..20
         self.assertEqual(px(2, 14), bytes([0xff, 0x3d, 0xae, 0xe9]))
         self.assertEqual(px(2, 13), bytes([0x80, 0x80, 0x80, 0x80]))
