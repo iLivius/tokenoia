@@ -1,7 +1,8 @@
 .PHONY: test test-qml test-integration install-user uninstall-user
 
-# The user install. Every path is under $(HOME); the tests swap SYSTEMCTL for a stand-in.
+# The user install. Every path is under $(HOME); the tests swap SYSTEMCTL and KPACKAGETOOL for stand-ins.
 SYSTEMCTL ?= systemctl
+KPACKAGETOOL ?= kpackagetool6
 LIB_DIR = $(HOME)/.local/lib/tokenoia
 BIN_DIR = $(HOME)/.local/bin
 UNIT_DIR = $(HOME)/.config/systemd/user
@@ -35,11 +36,18 @@ install-user:
 	chmod 755 "$(BIN_DIR)/tokenoia"
 	install -D -m 644 data/tokenoia.service "$(UNIT_DIR)/tokenoia.service"
 	install -D -m 644 data/io.github.tokenoia.desktop "$(APP_DIR)/io.github.tokenoia.desktop"
+	@if command -v $(KPACKAGETOOL) >/dev/null 2>&1; then \
+		$(KPACKAGETOOL) -t Plasma/Applet -u plasmoid/io.github.tokenoia \
+			|| $(KPACKAGETOOL) -t Plasma/Applet -i plasmoid/io.github.tokenoia; \
+	else \
+		echo "Plasma widget skipped: $(KPACKAGETOOL) not found"; \
+	fi
 	$(SYSTEMCTL) --user daemon-reload
 
 # The service stops before its files go, and it may not be installed or enabled at all. The data in
-# ~/.local/state/tokenoia and the settings in ~/.config/tokenoia stay.
+# ~/.local/state/tokenoia and the settings in ~/.config/tokenoia stay. The widget may not be installed either.
 uninstall-user:
+	-$(KPACKAGETOOL) -t Plasma/Applet -r io.github.tokenoia
 	-$(SYSTEMCTL) --user disable --now tokenoia.service
 	rm -rf "$(LIB_DIR)"
 	rm -f "$(BIN_DIR)/tokenoia" "$(UNIT_DIR)/tokenoia.service" "$(APP_DIR)/io.github.tokenoia.desktop"
