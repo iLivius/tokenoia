@@ -216,6 +216,19 @@ class ViewTest(unittest.TestCase):
             "Codex weekly 9% · resets Sat 19:00",
             "Codex: 2 resets, next expires in 3 d 10 h", "Claude: Free full reset, expires in 11 d 11 h"])
 
+    def test_short_keeps_acronyms(self):
+        view = _view(_codex(
+            _win("gpt-x:300", "5h", 5, "2026-11-29T13:05:00Z", 300, label="GPT-X · 5-hour"),
+            _win("gpt-5:10080", "other", 5, "2026-12-05T19:00:00Z", 10080, label="GPT-5-Codex-Mini · Weekly"),
+            _win("f", "model-weekly", 5, "2026-12-05T19:00:00Z", 10080, label="Weekly · Fable")))
+        self.assertEqual([m["short"] for m in _meters(view)],
+                         ["GPT-X · 5-hour", "GPT-5-Codex-Mini · Weekly", "weekly · Fable"])
+
+    def test_credits_line_uses_available_count(self):
+        doc = self._credits_doc([])
+        doc["providers"]["codex"]["credits_available"] = 3
+        self.assertIn("Codex: 3 resets, next expires in 3 d 10 h", _view(doc)["summary"])
+
     def test_waiting_and_error_states(self):
         lg = {"taken_at": "2026-11-29T09:00:00Z", "data_as_of": "2026-11-29T09:00:00Z",
               "windows": [_win("weekly_all", "weekly", 99, "2026-12-03T18:00:00Z", 10080)]}

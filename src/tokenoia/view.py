@@ -49,8 +49,10 @@ def build_view(doc: dict, thresholds: Sequence[int], now: datetime, tz: tzinfo |
     attention = (any(m["glance"] and not m["stale"] and (m["level"] == "critical" or m["forecast_at"])
                      for p in providers for m in p["meters"])
                  or any(parse_iso(i["expires_at"]) - now <= ATTENTION_EXPIRY_WITHIN for i in hot))
+    codex = doc["providers"].get(Provider.CODEX.value) or {}
     return {"thresholds": list(thresholds), "attention": attention, "badge": _badge(hot, now),
-            "providers": providers, "items": items, "summary": _summary(providers, items, now)}
+            "providers": providers, "items": items,
+            "summary": _summary(providers, items, codex.get("credits_available"), now)}
 
 
 def _provider_view(provider: Provider, section: dict | None, thresholds: Sequence[int], now: datetime,
@@ -105,7 +107,7 @@ def _meter(provider: Provider, w: dict, main: bool, glance: bool, stale: bool, u
     minutes = w.get("duration_minutes")
     starts = resets - timedelta(minutes=minutes) if resets and minutes else None
     resets_text = format_short_local(resets, now, tz) if resets else None
-    short = w["kind"] if main else w["label"][:1].lower() + w["label"][1:]
+    short = w["kind"] if main else _decapitalised(w["label"])
     resets_part = f"resets {resets_text}" if resets_text else "no reset time reported"
     forecast_at = forecast_text = None
     if glance and not stale:
@@ -115,6 +117,13 @@ def _meter(provider: Provider, w: dict, main: bool, glance: bool, stale: bool, u
             "starts_at": to_iso(starts) if starts else None, "resets_at": to_iso(resets) if resets else None,
             "resets_text": resets_text, "forecast_at": forecast_at, "forecast_text": forecast_text,
             "row_text": f"{provider.display} {short} {round(used)}% · {resets_part}"}
+
+
+def _decapitalised(label: str) -> str:
+    """Lowercase the first letter of "Weekly · Fable", but leave acronyms such as "GPT-X · 5-hour" alone."""
+    if len(label) > 1 and label[1].islower():
+        return label[0].lower() + label[1:]
+    return label
 
 
 def _forecast(used: float, starts: datetime | None, resets: datetime | None, now: datetime,
@@ -169,20 +178,19 @@ def _badge(hot: list[dict], now: datetime) -> dict | None:
     return {"count": len(hot), "next_expires_at": soonest["expires_at"], "text": text}
 
 
-def _summary(providers: list[dict], items: list[dict], now: datetime) -> list[str]:
+def _summary(providers: list[dict], items: list[dict], credits_available: int | None, now: datetime) -> list[str]:
     lines: list[str] = []
     for p in providers:
         if p["state"] == "ok":
             lines += [m["row_text"] for m in p["meters"] if m["glance"]]
         else:
             lines.append(f"{p['name']}: {p['message']}")
-    credits = [i for i in items if i["kind"] == "credit"]
-    if credits:
-        n = len(credits)
-        line = f"Codex: {n} {'reset' if n == 1 else 'resets'}"
-        if credits[0]["expires_at"]:
-            line += f", next expires in {format_countdown(parse_iso(credits[0]['expires_at']) - now)}"
-        lines.append(line)
+    # The count is the service's own (what `tokenoia status` prints); the expiry comes from the soonest listed credit.
+    credits = [i for i in items if i["kind"] == "credit" and i["expires_at"]]
+    n = credits_available if credits_available is not None else len([i for i in items if i["kind"] == "credit"])
+    if n and credits:
+        lines.append(f"Codex: {n} {'reset' if n == 1 else 'resets'}, next expires in "
+                     f"{format_countdown(parse_iso(credits[0]['expires_at']) - now)}")
     for i in items:
         if i["kind"] == "offer":
             when = f", expires in {format_countdown(parse_iso(i['expires_at']) - now)}" if i["expires_at"] else ""
