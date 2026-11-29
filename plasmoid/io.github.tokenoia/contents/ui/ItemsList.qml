@@ -1,5 +1,6 @@
 // "Reset credits and offers": each item's title and a chip with its expiry, amber when it is about
-// to lapse. Follows the mockups' credits(). Pure QtQuick.
+// to lapse. Follows the mockups' credits(). Pure QtQuick. Every text is plain: a title is the user's
+// or the service's words, never markup.
 import QtQuick
 import "format.js" as Format
 
@@ -18,9 +19,10 @@ Item {
     height: implicitHeight
 
     function rowAt(i) { return rep.itemAt(i) }
-    function countdownOf(it) {
+    // "Wed 02 Dec 20:30 · in 3 d 10 h", or "no expiry" for an item that has none.
+    function chipOf(it) {
         var e = Format.parseIso(it.expires_at)
-        return e === null ? "" : Format.countdown(e - root.nowMs)
+        return e === null || !it.expires_text ? "no expiry" : it.expires_text + " · in " + Format.countdown(e - root.nowMs)
     }
 
     Column {
@@ -31,6 +33,7 @@ Item {
 
         Text {
             text: "Reset credits and offers"
+            textFormat: Text.PlainText
             font.pixelSize: 12
             color: root.pal.mu
             style: root.textStyle
@@ -48,6 +51,7 @@ Item {
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     text: modelData.kind === "offer" ? "★" : "↺"
+                    textFormat: Text.PlainText
                     font.pixelSize: 13
                     color: modelData.hot ? root.pal.wa : root.pal.mu
                     style: root.textStyle
@@ -58,6 +62,7 @@ Item {
                     width: parent.width - 21 - chipBox.width - 16
                     elide: Text.ElideRight
                     text: modelData.title
+                    textFormat: Text.PlainText
                     font.pixelSize: 12
                     color: root.pal.tx
                     style: root.textStyle
@@ -73,7 +78,8 @@ Item {
                     Text {
                         id: chipText
                         anchors.centerIn: parent
-                        text: modelData.expires_text + " · in " + root.countdownOf(modelData)
+                        text: root.chipOf(modelData)
+                        textFormat: Text.PlainText
                         font.pixelSize: 11
                         color: modelData.hot ? root.pal.wa : root.pal.mu
                         style: root.textStyle

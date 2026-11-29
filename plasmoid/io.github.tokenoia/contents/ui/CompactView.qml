@@ -1,7 +1,9 @@
 // The panel view, following the mockups' compact(): per provider its glyph, then a 30 px mini dial per glance meter
 // (Cockpit) or a 34 px bar with its percentage (Bars). The providers sit in a row, or stack in a vertical panel.
 // It always takes the panel's own colours, whatever the Theme setting: Light or Dark text on a panel of the other
-// kind would be unreadable (design 6.4). It has no timer of its own; the pace marks move with main.qml's clock.
+// kind would be unreadable (design 6.4). It has no timer of its own; the pace marks move with main.qml's clock. The
+// marks show no tooltip of their own here: Plasma shows the widget's tooltip, and one drawn inside the panel would be
+// cut off at its edge.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -97,6 +99,7 @@ MouseArea {
                 Text {
                     visible: block.glance.length === 0
                     text: "–"
+                    textFormat: Text.PlainText
                     font.pixelSize: 12
                     color: root.pal.mu
                 }
@@ -119,6 +122,7 @@ MouseArea {
                             level: root.levelOf(modelData)
                             pal: root.palOf(modelData)
                             accessibleName: modelData.row_text
+                            paceTipEnabled: false
                         }
                     }
                 }
@@ -150,9 +154,11 @@ MouseArea {
                                 level: root.levelOf(cell.modelData)
                                 pal: root.palOf(cell.modelData)
                                 accessibleName: cell.modelData.row_text
+                                paceTipEnabled: false
                             }
                             Text {
                                 text: Math.round(cell.modelData.used) + "%"
+                                textFormat: Text.PlainText
                                 font.pixelSize: 11
                                 lineHeight: 11
                                 lineHeightMode: Text.FixedHeight

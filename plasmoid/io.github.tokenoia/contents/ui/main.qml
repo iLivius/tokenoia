@@ -37,7 +37,7 @@ PlasmoidItem {
 
     fullRepresentation: FullView {
         doc: bridge.doc
-        fromService: bridge.fromService
+        serviceUp: bridge.serviceUp
         errorText: bridge.errorText
         refreshNote: bridge.refreshNote
         look: Plasmoid.configuration.look

@@ -62,3 +62,9 @@ function text(level, pal) {
 function popupTint(transparency) {
     return _withOpacity("161820", Math.max(0.45, _opacity(transparency)))
 }
+
+// A palette colour without its alpha ("#400e1016" becomes "#0e1016"), for what must stay legible over anything,
+// such as a tooltip in the Transparent theme.
+function opaque(colour) {
+    return colour.length === 9 ? "#" + colour.slice(3) : colour
+}

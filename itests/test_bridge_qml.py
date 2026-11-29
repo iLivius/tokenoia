@@ -1,14 +1,15 @@
 """The widget's Bridge.qml on a private bus: qmltestrunner runs the QML tests in itests/qml, which make the real
-Bridge.qml, against a stand-in Tokenoia service that answers with tokenoia's own introspection XML.
+Bridge.qml, against a stand-in Tokenoia service that answers with tokenoia's own introspection XML. FullView, which
+imports Kirigami and Plasma's components, is checked in the same runner.
 
 Bridge.qml talks through plasma-workspace's QML D-Bus module, whose calling conventions carry no stability promise
 (on 6.6.7 a bare "s" signature sends an empty body, and replies come wrapped), so only a run against the installed
 module shows that the calls arrive. The tests run a bus of their own inside make test-integration's: that one reads
 the host's service files, so Qt and the Plasma modules could start host services on it, while this one can start
-nothing. The runner gets a temporary HOME, XDG folders and runtime folder, and an empty PATH, so the bridge's fallback
-(tokenoia status --json) never finds a tokenoia, the user's own included.
+nothing. The runner gets a temporary HOME, XDG folders and runtime folder, the system's XDG search paths alone, and an
+empty PATH, so the bridge's fallback (tokenoia status --json) never finds a tokenoia, the user's own included.
 
-They skip when qmltestrunner or the Plasma modules Bridge.qml imports are missing, as in CI.
+They skip when qmltestrunner or the Plasma and Kirigami modules are missing, as in CI.
 """
 import json
 import os
@@ -33,7 +34,8 @@ from tokenoia.model import Offer, Provider
 from tokenoia.state_doc import build_state
 
 QML = Path(__file__).resolve().parent / "qml"
-MODULES = ("org.kde.plasma.workspace.dbus", "org.kde.plasma.plasma5support")
+MODULES = ("org.kde.plasma.workspace.dbus", "org.kde.plasma.plasma5support", "org.kde.kirigami",
+           "org.kde.plasma.components")
 T0 = datetime(2026, 11, 29, 10, 0, tzinfo=UTC)
 OFFER = Offer("o1", Provider.CLAUDE, "Free full reset", datetime(2026, 12, 10, 22, 0, tzinfo=UTC), None, False, T0,
               "m1")
@@ -156,6 +158,7 @@ class BridgeBusTest(unittest.TestCase):
         self.env.update(HOME=str(home), PATH=str(empty), XDG_CONFIG_HOME=str(home / ".config"),
                         XDG_DATA_HOME=str(home / ".local" / "share"), XDG_CACHE_HOME=str(home / ".cache"),
                         XDG_STATE_HOME=str(home / ".local" / "state"), XDG_RUNTIME_DIR=str(runtime),
+                        XDG_DATA_DIRS="/usr/local/share:/usr/share", XDG_CONFIG_DIRS="/etc/xdg",
                         DBUS_SESSION_BUS_ADDRESS=self.address, QT_QPA_PLATFORM="offscreen")
 
     def run_qml(self, name: str) -> None:
@@ -185,6 +188,9 @@ class BridgeBusTest(unittest.TestCase):
 
     def test_bridge_without_the_service(self):
         self.run_qml("tst_bridge_down.qml")
+
+    def test_full_view(self):
+        self.run_qml("tst_fullview.qml")
 
 
 if __name__ == "__main__":

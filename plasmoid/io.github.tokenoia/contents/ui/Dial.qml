@@ -1,7 +1,7 @@
 // The usage dial: a 240 degree ring (150 to 390 degrees, clockwise from 3 o'clock), drawn from the
 // mockups' DIAL geometry. Pure QtQuick + Shapes so qmltestrunner loads it without Plasma; colours come
-// from the palette object in `pal`. The even-pace marker's tooltip text is exposed as `paceTooltip`
-// and `paceHovered`, so the parent can bind a ToolTip without this file importing Controls.
+// from the palette object in `pal`. The even-pace marker shows its tooltip on hover, drawn here rather
+// than with Controls' ToolTip.
 import QtQuick
 import QtQuick.Shapes
 import "palette.js" as Palette
@@ -21,6 +21,9 @@ Item {
     property bool needle: false
     property string label: ""
     property string accessibleName: ""
+    // The even-pace tooltip; the panel turns it off, where Plasma shows its own tooltip and a tip drawn inside the
+    // panel would be cut off at its edge.
+    property bool paceTipEnabled: true
 
     readonly property real clampedUsed: Math.max(0, Math.min(100, used))
     readonly property real valueAngle: 150 + 2.4 * clampedUsed
@@ -28,6 +31,7 @@ Item {
     readonly property color fillColor: Palette.fill(level, pal)
     readonly property string paceTooltip: paceAngle === null ? "" : "Even pace: " + Math.round(pace) + " % of this window has passed"
     readonly property bool paceHovered: paceHover.hovered
+    readonly property bool paceTipVisible: paceTipEnabled && paceHovered && paceTooltip !== ""
     readonly property string digitsText: String(Math.round(used))
     // The desktop widget's text shadow: FullView puts its colour in pal.shadow from 70 % transparency up.
     readonly property int textStyle: pal && pal.shadow ? Text.Raised : Text.Normal
@@ -39,9 +43,21 @@ Item {
     readonly property real r: size / 2 - sw / 2 - (face ? size * 0.13 : mini ? 1.5 : size * 0.07)
     readonly property real a0: paceAngle === null ? 0 : paceAngle * Math.PI / 180
     readonly property bool loud: level !== "normal"
+    // The centre of the even-pace marker's hover area, just outside the ring.
+    readonly property real paceReach: r + sw / 2 + Math.max(3.5, size * 0.05)
+    readonly property point paceMarker: Qt.point(c + Math.cos(a0) * paceReach, c + Math.sin(a0) * paceReach)
+    // The threshold bands: amber from the lowest threshold to the highest, red from the highest to 100. So one
+    // threshold draws red alone, and there are none without thresholds, or without ticks (mini and plain dials).
+    readonly property bool hasBands: ticks && !!thresholds && thresholds.length > 0
+    readonly property real amberStart: hasBands ? pct(Math.min.apply(null, thresholds)) : 0
+    readonly property real redStart: hasBands ? pct(Math.max.apply(null, thresholds)) : 0
+    readonly property real amberSweep: hasBands ? redStart - amberStart : 0
+    readonly property real redSweep: hasBands ? 390 - redStart : 0
 
     width: size
     height: face ? size : Math.ceil(c + r * 0.5 + sw / 2 + (mini ? 1.5 : size * 0.12))
+    // Over its neighbours while its tooltip shows.
+    z: paceTipVisible ? 1 : 0
 
     Accessible.role: Accessible.Graphic
     Accessible.name: accessibleName
@@ -80,8 +96,8 @@ Item {
             fillColor: "transparent"
             PathAngleArc {
                 centerX: root.c; centerY: root.c; radiusX: root.r + root.sw / 2 + 2.5; radiusY: radiusX
-                startAngle: root.pct(root.thresholds[0])
-                sweepAngle: root.ticks ? root.pct(root.thresholds[1]) - root.pct(root.thresholds[0]) : 0
+                startAngle: root.amberStart
+                sweepAngle: root.amberSweep
             }
         }
         ShapePath {
@@ -90,8 +106,8 @@ Item {
             fillColor: "transparent"
             PathAngleArc {
                 centerX: root.c; centerY: root.c; radiusX: root.r + root.sw / 2 + 2.5; radiusY: radiusX
-                startAngle: root.pct(root.thresholds[1])
-                sweepAngle: root.ticks ? 390 - root.pct(root.thresholds[1]) : 0
+                startAngle: root.redStart
+                sweepAngle: root.redSweep
             }
         }
         // Value arc.
@@ -200,6 +216,7 @@ Item {
         x: 0; width: root.size
         y: base - 11 * 0.78
         horizontalAlignment: Text.AlignHCenter
+        textFormat: Text.PlainText
         font.pixelSize: 11
         color: root.pal.mu
         style: root.textStyle
@@ -207,14 +224,49 @@ Item {
         text: root.label
     }
 
-    // Hover area on the even-pace marker, for the parent's tooltip.
+    // Hover area on the even-pace marker.
     Item {
         id: paceArea
         visible: root.paceAngle !== null
-        readonly property real ro: root.r + root.sw / 2 + Math.max(3.5, root.size * 0.05)
-        x: root.c + Math.cos(root.a0) * ro - 8
-        y: root.c + Math.sin(root.a0) * ro - 8
+        x: root.paceMarker.x - 8
+        y: root.paceMarker.y - 8
         width: 16; height: 16
         HoverHandler { id: paceHover }
+    }
+
+    TextMetrics {
+        id: tipMetrics
+        font.pixelSize: 11
+        text: root.paceTooltip
+    }
+
+    // The even-pace tooltip: a few px above the marker, centred on the dial and at most a little wider than it,
+    // so it stays inside the card; longer text wraps.
+    Rectangle {
+        id: tip
+        readonly property real textWidth: Math.min(Math.ceil(tipMetrics.advanceWidth), Math.max(root.width, 150) - 12)
+        visible: root.paceTipVisible
+        z: 1
+        width: textWidth + 12
+        height: tipText.implicitHeight + 8
+        x: (root.width - width) / 2
+        y: paceArea.y - 4 - height
+        radius: 4
+        color: Palette.opaque(root.pal.bg)
+        border.width: 1
+        border.color: root.pal.bd
+
+        Text {
+            id: tipText
+            x: 6; y: 4
+            width: tip.textWidth
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            font.pixelSize: 11
+            color: root.pal.tx
+            style: root.textStyle
+            styleColor: root.textStyleColor
+            text: root.paceTooltip
+        }
     }
 }

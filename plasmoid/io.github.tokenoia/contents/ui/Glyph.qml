@@ -20,6 +20,7 @@ Item {
         Text {
             anchors.centerIn: parent
             text: root.letter
+            textFormat: Text.PlainText
             color: "#ffffff"
             font.pixelSize: Math.round(root.size * 0.6)
             font.weight: Font.DemiBold

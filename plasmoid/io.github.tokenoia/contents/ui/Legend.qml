@@ -50,6 +50,7 @@ Item {
             width: parent.width - 10 - 7
             wrapMode: Text.WordWrap
             text: root.sentence
+            textFormat: Text.PlainText
             font.pixelSize: 11
             color: root.pal.mu
             style: root.textStyle

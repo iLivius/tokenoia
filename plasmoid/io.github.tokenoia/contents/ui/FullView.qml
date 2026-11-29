@@ -16,9 +16,10 @@ import "format.js" as Format
 Item {
     id: root
 
-    // From the bridge: the state document (null until one arrives) and what to tell the user about the service.
+    // From the bridge: the state document (null until one arrives), whether the service is on the bus, and what to
+    // tell the user about it.
     property var doc: null
-    property bool fromService: false
+    property bool serviceUp: false
     property string errorText: ""
     property string refreshNote: ""
     // From the widget's settings.
@@ -215,9 +216,9 @@ Item {
             }
         }
 
-        // Above the saved data whenever that data came from `tokenoia status --json` rather than the service.
+        // While the service is off the bus, above the data `tokenoia status --json` saved.
         Column {
-            visible: !root.fromService
+            visible: !root.serviceUp
             width: parent.width
             topPadding: 10
 
@@ -234,6 +235,7 @@ Item {
                     width: parent.width - 20
                     wrapMode: Text.Wrap
                     text: "Tokenoia isn't running. Start it with: systemctl --user start tokenoia"
+                    textFormat: Text.PlainText
                     font.pixelSize: 12
                     color: root.pal.tx
                     style: root.textStyle
@@ -248,6 +250,7 @@ Item {
             topPadding: 8
             wrapMode: Text.Wrap
             text: root.errorText
+            textFormat: Text.PlainText
             font.pixelSize: 12
             color: Palette.text("critical", root.pal)
             style: root.textStyle
@@ -312,6 +315,7 @@ Item {
                 id: updated
                 y: 12
                 text: root.updatedText
+                textFormat: Text.PlainText
                 font.pixelSize: 11
                 color: root.pal.mu
                 style: root.textStyle
@@ -322,6 +326,7 @@ Item {
                 y: 12
                 anchors.right: parent.right
                 text: root.refreshNote
+                textFormat: Text.PlainText
                 font.pixelSize: 11
                 color: root.pal.mu
                 style: root.textStyle

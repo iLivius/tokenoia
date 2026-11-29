@@ -1,7 +1,8 @@
 // One provider's block in the popup, in either look, following the mockups' head / blockCock /
 // blockBars. "cockpit" puts the glance meters on 104 px dials inside an inset panel; "bars" draws
 // every meter as a labelled bar. A provider that is in error, waiting or stale is drawn muted (all
-// fills in pal.mu) with its message in plain text. Pure QtQuick, so qmltestrunner loads it.
+// fills in pal.mu) with its message. Every text is plain, never markup: names, plans, labels and
+// messages come from the service. Pure QtQuick, so qmltestrunner loads it.
 import QtQuick
 import "palette.js" as Palette
 import "format.js" as Format
@@ -53,6 +54,9 @@ Item {
     height: implicitHeight
 
     function paceOf(m) { return Format.pace(Format.parseIso(m.starts_at), Format.parseIso(m.resets_at), root.nowMs) }
+    // "resets 13:05", or the row texts' words when the provider reported no reset time.
+    function resetsOf(m) { return m.resets_text ? "resets " + m.resets_text : "no reset time reported" }
+    // The time left until the reset, or "" when there is no reset time.
     function countdownOf(m) {
         var r = Format.parseIso(m.resets_at)
         return r === null ? "" : Format.countdown(r - root.nowMs)
@@ -61,7 +65,7 @@ Item {
         var p = paceOf(m)
         return provider.name + " " + m.short + ", " + Math.round(m.used) + " percent used"
             + (p === null ? "" : ", even pace " + Math.round(p) + " percent")
-            + ", resets " + m.resets_text
+            + (m.resets_text ? ", resets " + m.resets_text : "")
     }
     function levelOf(m) { return m.level || "normal" }
     function glyphTint() { return provider && provider.glyph === "X" ? "#2f8a73" : "#c4673f" }
@@ -94,6 +98,7 @@ Item {
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     text: root.provider ? root.provider.name : ""
+                    textFormat: Text.PlainText
                     font.pixelSize: 14; font.weight: Font.Medium
                     color: root.pal.tx
                     style: root.textStyle
@@ -102,6 +107,7 @@ Item {
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     text: root.provider ? (root.provider.plan || "") : ""
+                    textFormat: Text.PlainText
                     font.pixelSize: 12
                     color: root.pal.mu
                     style: root.textStyle
@@ -117,6 +123,7 @@ Item {
                     id: noteText
                     anchors.verticalCenter: parent.verticalCenter
                     text: root.headNote
+                    textFormat: Text.PlainText
                     font.pixelSize: 11
                     color: root.pal.mu
                     style: root.textStyle
@@ -130,6 +137,7 @@ Item {
                 topPadding: 8
                 wrapMode: Text.WordWrap
                 text: root.message
+                textFormat: Text.PlainText
                 font.pixelSize: 12
                 color: root.pal.tx
                 style: root.textStyle
@@ -151,6 +159,8 @@ Item {
                         readonly property alias dial: d
                         width: (body.width - 6) / 2
                         height: col.implicitHeight
+                        // Over the next cell while the dial's tooltip, which may overhang, shows.
+                        z: d.paceTipVisible ? 1 : 0
                         Column {
                             id: col
                             anchors.horizontalCenter: parent.horizontalCenter
@@ -170,15 +180,18 @@ Item {
                             }
                             Text {
                                 anchors.horizontalCenter: parent.horizontalCenter
-                                text: "resets " + modelData.resets_text
+                                text: root.resetsOf(modelData)
+                                textFormat: Text.PlainText
                                 font.pixelSize: 11
                                 color: root.pal.mu
                                 style: root.textStyle
                                 styleColor: root.textStyleColor
                             }
                             Text {
+                                visible: root.countdownOf(modelData) !== ""
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 text: "in " + root.countdownOf(modelData)
+                                textFormat: Text.PlainText
                                 font.pixelSize: 12
                                 color: root.pal.tx
                                 style: root.textStyle
@@ -209,6 +222,7 @@ Item {
                                 x: 0; width: 56
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: modelData.label
+                                textFormat: Text.PlainText
                                 elide: Text.ElideRight
                                 font.pixelSize: 12
                                 color: root.pal.mu
@@ -232,6 +246,7 @@ Item {
                                 anchors.verticalCenter: parent.verticalCenter
                                 horizontalAlignment: Text.AlignRight
                                 text: Math.round(modelData.used) + "%"
+                                textFormat: Text.PlainText
                                 font.pixelSize: root.cockpit ? 12 : 14
                                 font.weight: root.cockpit ? Font.Normal : Font.Medium
                                 color: (!root.cockpit && root.levelOf(modelData) !== "normal" && !root.muted)
@@ -244,7 +259,9 @@ Item {
                             visible: !root.cockpit
                             x: 66
                             topPadding: 3
-                            text: "resets " + modelData.resets_text + " · in " + root.countdownOf(modelData)
+                            text: root.resetsOf(modelData)
+                                  + (root.countdownOf(modelData) !== "" ? " · in " + root.countdownOf(modelData) : "")
+                            textFormat: Text.PlainText
                             font.pixelSize: 11
                             color: root.pal.mu
                             style: root.textStyle
@@ -262,6 +279,7 @@ Item {
                     topPadding: 9
                     Text {
                         text: "⚠"
+                        textFormat: Text.PlainText
                         font.pixelSize: 13
                         color: root.muted ? root.pal.mu : Palette.text(root.levelOf(modelData), root.pal)
                         style: root.textStyle
@@ -271,6 +289,7 @@ Item {
                         width: body.width - 20
                         wrapMode: Text.WordWrap
                         text: modelData.label + ": " + modelData.forecast_text
+                        textFormat: Text.PlainText
                         font.pixelSize: 12
                         color: root.muted ? root.pal.mu : Palette.text(root.levelOf(modelData), root.pal)
                         style: root.textStyle
