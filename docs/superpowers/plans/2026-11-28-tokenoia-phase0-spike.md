@@ -83,13 +83,13 @@
 
 ## S5: Tray item export (KDE)
 
-- [ ] Write `spike/sni.py` with Gio, about 150 lines. It:
+- [x] Write `spike/sni.py` with Gio, about 150 lines (run 2026-11-29 from the session's scratch folder instead, to keep `spike/` untouched). It:
   - owns `org.kde.StatusNotifierItem-<pid>-1`;
   - exports `/StatusNotifierItem` with `Category=ApplicationStatus`, `Id=tokenoia`, `Title=Tokenoia`, `Status=Active`, `IconName=""` (so the tray has to draw the pixmap), `XAyatanaLabel="C 34% · X 22%"`, `ToolTip=("", [], "Tokenoia", "Claude 5h 34 %<br>Codex weekly 47 %")` and `Menu=/MenuBar`;
   - sets `IconPixmap` to one 22x22 ARGB32 image in network byte order (bytes A, R, G, B per pixel) showing two bars, filled to 34 % and 22 %;
   - exports a minimal `com.canonical.dbusmenu` at `/MenuBar`: `GetLayout` returns a root with the items "Open dashboard" and "Refresh", and `Event` prints the item it receives;
   - registers itself through `org.kde.StatusNotifierWatcher.RegisterStatusNotifierItem`.
-- [ ] Check:
+- [x] Check:
   - the icon appears in the Plasma tray as the two-bar pixmap, with the tooltip;
   - right-clicking it opens the menu with both items, and choosing one prints its `Event`;
   - `gdbus introspect --session --dest org.kde.StatusNotifierItem-<pid>-1 --object-path /StatusNotifierItem` lists `XAyatanaLabel`, `ToolTip`, `IconPixmap` and `Menu`;
@@ -119,9 +119,9 @@
 | Codex handshake, and the exclude flag | Works without `"jsonrpc"`. `excludeResetCreditDetails` is accepted and honoured: `credits` is null on the excluded read and listed on the full one. Extension 26.51021.22027, `codex-cli 0.164.0-alpha.11.1`; calls take 0.46–1.55 s | Task 8: keep the pinned protocol and send the flag on routine reads. Accept notifications that arrive before `initialized` (`remoteControl/status/changed`), ignore the top-level `emittedAtMs`, and tolerate `workspaceRouting` in `account/read` |
 | `availableCount` in excluded reads (request id 2) | Present (4); `credits` is present as null, not missing | Task 7: an excluded read parses to credits None with credits_available kept. Task 17 keeps routine reads excluded; a change in credits_available triggers the full read |
 | Codex reset credits listed | 4 on a Plus plan, all available, each expiring 30 days after its grant (integer epoch seconds); the list is not capped | Tasks 7, 9: the field names match the pinned mapping, and sync_credits gets complete=True. Fixtures: `ratelimits_plus_recorded.json`, `account_read_plus_recorded.json`. An idle 5 h window reports `resetsAt` = now + 300 min on every read, and an anchored `resetsAt` jitters by ±1 s (Task 13) |
-| SNI label and tooltip exported | | Phase 2 |
-| SNI pixmap drawn | | Phase 2 |
-| SNI menu (`GetLayout`, `Event`) | | Phase 2 |
+| SNI label and tooltip exported | Yes (run 2026-11-29 on Plasma 6, Wayland, from the session's scratch folder rather than `spike/`): introspection lists `XAyatanaLabel` and `ToolTip`; plasmashell reads every property once at registration, and the tooltip showed on hover (seen by the user). KDE never shows the label | Phase 2: emit `NewToolTip` and `XAyatanaNewLabel` on change, since the host only re-reads after a signal |
+| SNI pixmap drawn | Yes: one 22x22 ARGB32 image in network byte order, with `IconName` empty, was drawn as the two-bar icon (seen by the user) | Phase 2: the pixmap path works; ship several sizes for scaled screens, and emit `NewIcon` on change |
+| SNI menu (`GetLayout`, `Event`) | Yes: `GetLayout -- 0 -1 '[]'` returns both items. Plasmashell calls `GetLayout(0, 1, [])` at registration; each right-click sends `AboutToShow(0)` and `Event(0, "opened")`, then `Event(0, "closed")` and `Event(id, "clicked", <"">, 0)` (timestamp always 0); `ContextMenu` is never called. Every left click calls `ProvideXdgActivationToken("kwin-N")` just before `Activate(x, y)`, and a fresh token also precedes each menu click | Phase 2: keep the last token from `ProvideXdgActivationToken` and pass it on for Activate and "Open dashboard"; don't rely on Event timestamps |
 
 **Exit:**
 - If S1 or S2 works with isolation confirmed, Phase 1 proceeds as written. If S1 showed an `assistant` line, ship Task 11 with `usage_command` false as the default.

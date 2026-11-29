@@ -612,9 +612,11 @@ The user often runs Tokenoia on both machines at once, with the same accounts. E
 - Look, theme and transparency are chosen from a right-click (or ⋮) menu that the settings mirror (7.7.6).
 - Menus stay legible in every theme, including over transparent backgrounds, and close on a click outside, on Esc and after a choice (7.7.6).
 - The panel widget with its popup and the dashboard matter most; the desktop widget less (7.7.6).
+- "Masks" are the Look and Theme choices (7.7.6).
+- The Phase 0 tray check runs on the user's real Plasma tray; it passed (the Phase 0 record's Findings).
 
 **By Claude, from the design round, 2026-11-29 (the user can override any of these)**
-- "Masks" are the Look and Theme choices, set on each surface separately. To confirm with the user (7.7.6).
+- Look and Theme are set on each surface separately (7.7.6).
 - A fourth theme, System, is the default and follows the desktop's light or dark theme (7.7.6).
 - The menus are the desktop's native ones, and Transparency… opens a popover, because native menus can't hold a slider (7.7.6).
 - The panel popup keeps Plasma's frame and blur, so its transparency is capped by the Plasma style; the dashboard starts in the System theme (7.7.6).
