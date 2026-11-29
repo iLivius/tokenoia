@@ -40,14 +40,13 @@ Item {
     function refresh() {
         const providers = (root.doc && root.doc.view && root.doc.view.providers) || [];
         for (const p of providers) {
-            // The reply is (accepted b, retry_after_s i). Whether resolve gets the list or only the first
-            // value isn't documented, so take a list when there is one.
-            _call("Refresh", [p.id], "s", function (result) {
-                const values = Array.isArray(result) ? result : [result];
-                if (values.length >= 2 && !values[0]) {
+            // The reply is (accepted b, retry_after_s i), so reply.values is [accepted, retry_after_s].
+            _call("Refresh", [p.id], "s", function (reply) {
+                const values = reply && reply.values;
+                if (values && values.length >= 2 && !values[0]) {
                     _holdNote(values[1]);
                 }
-            }, function (error) {});
+            }, function (reply) {});
         }
     }
 
@@ -69,6 +68,10 @@ Item {
         };
     }
 
+    // resolve and reject are each called with ONE argument: the DBusPendingReply, never raw D-Bus values
+    // (plasma-workspace, components/dbus/dbusconnection.cpp). reply.value is the first out argument and
+    // reply.values the list of all of them; resolve runs for a valid reply, reject otherwise, with the
+    // details on reply.error.
     // The callback form: the module keeps the pending call and both callbacks alive itself. The plain
     // form returns a reply object that only a JS local would hold, which the garbage collector may free
     // before the answer arrives.
@@ -83,10 +86,13 @@ Item {
     }
 
     function _fetchSnapshot() {
-        _call("GetSnapshot", [], "", function (result) {
-            const text = Array.isArray(result) ? result[0] : result;
-            _accept(String(text), true);
-        }, function (error) {
+        _call("GetSnapshot", [], "", function (reply) {
+            if (!reply || typeof reply.value !== "string") {
+                root.errorText = "Tokenoia's service didn't answer.";
+                return;
+            }
+            _accept(reply.value, true);
+        }, function (reply) {
             root.errorText = "Tokenoia's service didn't answer.";
         });
     }
