@@ -46,14 +46,16 @@ function resolve(theme, systemIsDark, transparency) {
     return pal
 }
 
-// Bar and dial fill for a level: "ok", "warn" or "crit".
+// Levels are the view block's names: "normal", "warn" or "critical". Anything else reads as normal.
+
+// Bar and dial fill for a level. A palette without a separate fill key falls back to the text colour.
 function fill(level, pal) {
-    return level === "warn" ? pal.waf : level === "crit" ? pal.crf : pal.ok
+    return level === "warn" ? (pal.waf || pal.wa) : level === "critical" ? (pal.crf || pal.cr) : pal.ok
 }
 
 // Text colour for a level: normal text, or the warning/critical colour.
 function text(level, pal) {
-    return level === "warn" ? pal.wa : level === "crit" ? pal.cr : pal.tx
+    return level === "warn" ? pal.wa : level === "critical" ? pal.cr : pal.tx
 }
 
 // Tint behind the popup in transparent mode; never more see-through than 55 %.
