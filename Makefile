@@ -1,4 +1,4 @@
-.PHONY: test test-integration install-user uninstall-user
+.PHONY: test test-qml test-integrationinstall-user uninstall-user
 
 # The user install. Every path is under $(HOME); the tests swap SYSTEMCTL for a stand-in.
 SYSTEMCTL ?= systemctl
@@ -9,6 +9,15 @@ APP_DIR = $(HOME)/.local/share/applications
 
 test:
 	PYTHONPATH=src python3 -m unittest discover -s tests -t . -v
+
+# The QML tests run offscreen. XHR may read file:// so they can share the Python suite's fixtures.
+test-qml:
+	@runner=$$(command -v qmltestrunner6 || command -v qmltestrunner || ls /usr/lib/qt6/bin/qmltestrunner 2>/dev/null); \
+	if [ -z "$$runner" ]; then \
+		echo "qmltestrunner not found: sudo apt install qt6-declarative-dev-tools qml6-module-qttest"; exit 0; \
+	fi; \
+	QT_QPA_PLATFORM=offscreen QML_XHR_ALLOW_FILE_READ=1 "$$runner" -input tests/qml \
+		&& echo "QML tests: PASS" || { echo "QML tests: FAIL"; exit 1; }
 
 # The marker is set inside dbus-run-session, on the private bus only: without it the itests package refuses to load.
 test-integration:
