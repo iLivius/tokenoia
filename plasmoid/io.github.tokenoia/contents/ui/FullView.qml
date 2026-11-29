@@ -1,12 +1,13 @@
 // The popup, following the mockups' popup(), and the whole widget on the desktop: "Tokenoia" with Refresh and ⋮, a
 // ProviderCard per provider in the chosen look, the credits and offers, the even-pace legend and the age of the data.
 // In the panel popup it paints the chosen theme over Plasma's own popup; on the desktop it draws its own rounded
-// background, which can go fully transparent. Spec: docs/superpowers/specs/2026-11-29-tokenoia-phase2-glance-design.md
-// 8.3 and 8.4.
+// background, which can go fully transparent. The ⋮ menu reports choices as signals; main.qml saves them. Spec:
+// docs/superpowers/specs/2026-11-29-tokenoia-phase2-glance-design.md 8.3 and 8.4.
 pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Templates as T
 import org.kde.kirigami as Kirigami
 import org.kde.plasma.components as PlasmaComponents
 import "palette.js" as Palette
@@ -29,9 +30,14 @@ Item {
     property real nowMs: Date.now()
 
     signal refreshRequested()
-    // The ⋮ button asks for the look, theme and transparency menu, to open at `anchor`.
-    signal menuRequested(Item anchor)
+    // From the ⋮ menu: a look ("cockpit" or "bars") or a theme ("system", "light", "dark" or "transparent") was picked,
+    // or "Transparency…", whose popover should open by `anchor`.
+    signal lookChosen(string choice)
+    signal themeChosen(string choice)
+    signal transparencyRequested(Item anchor)
 
+    // Where the ⋮ menu opens, so the right-click menu can open the transparency popover there too.
+    readonly property Item menuAnchor: menuButton
     readonly property var view: doc && doc.view ? doc.view : null
     readonly property var providers: view && view.providers ? view.providers : []
     readonly property var items: view && view.items ? view.items : []
@@ -60,6 +66,10 @@ Item {
     Layout.minimumWidth: 280
     Layout.preferredHeight: content.implicitHeight + 2 * padY
     Layout.minimumHeight: Layout.preferredHeight
+
+    // One look and one theme are checked at a time, and picking the checked one again leaves it checked.
+    T.ButtonGroup { id: lookChoices }
+    T.ButtonGroup { id: themeChoices }
 
     Rectangle {
         anchors.fill: parent
@@ -106,8 +116,94 @@ Item {
                 display: PlasmaComponents.AbstractButton.IconOnly
                 icon.name: "overflow-menu"
                 icon.color: root.pal.tx
-                onClicked: root.menuRequested(menuButton)
+                // A press on the button doesn't close the open menu (see its closePolicy), so a click toggles it.
+                onClicked: menu.opened ? menu.close() : menu.open()
                 PlasmaComponents.ToolTip { text: menuButton.text }
+
+                // The right-click menu's entries (main.qml), in Plasma's own menu, so it stays legible over any theme.
+                // It closes after a choice, on Esc and on a press outside.
+                PlasmaComponents.Menu {
+                    id: menu
+
+                    // Set by "Transparency…": the popover opens once the menu has gone, so the two never fight over
+                    // focus.
+                    property bool transparencyPending: false
+
+                    // Under the button with the right edges aligned, as in the mockup.
+                    x: menuButton.width - width
+                    y: menuButton.height
+                    closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutsideParent
+                    onClosed: {
+                        if (transparencyPending) {
+                            transparencyPending = false
+                            root.transparencyRequested(menuButton)
+                        }
+                    }
+
+                    PlasmaComponents.MenuItem {
+                        text: "Look"
+                        enabled: false
+                        font: Kirigami.Theme.smallFont
+                    }
+                    PlasmaComponents.MenuItem {
+                        text: "Cockpit"
+                        checkable: true
+                        checked: root.look === "cockpit"
+                        T.ButtonGroup.group: lookChoices
+                        onTriggered: root.lookChosen("cockpit")
+                    }
+                    PlasmaComponents.MenuItem {
+                        text: "Bars"
+                        checkable: true
+                        checked: root.look === "bars"
+                        T.ButtonGroup.group: lookChoices
+                        onTriggered: root.lookChosen("bars")
+                    }
+                    PlasmaComponents.MenuSeparator {}
+                    PlasmaComponents.MenuItem {
+                        text: "Theme"
+                        enabled: false
+                        font: Kirigami.Theme.smallFont
+                    }
+                    PlasmaComponents.MenuItem {
+                        text: "System"
+                        checkable: true
+                        checked: root.theme === "system"
+                        T.ButtonGroup.group: themeChoices
+                        onTriggered: root.themeChosen("system")
+                    }
+                    PlasmaComponents.MenuItem {
+                        text: "Light"
+                        checkable: true
+                        checked: root.theme === "light"
+                        T.ButtonGroup.group: themeChoices
+                        onTriggered: root.themeChosen("light")
+                    }
+                    PlasmaComponents.MenuItem {
+                        text: "Dark"
+                        checkable: true
+                        checked: root.theme === "dark"
+                        T.ButtonGroup.group: themeChoices
+                        onTriggered: root.themeChosen("dark")
+                    }
+                    PlasmaComponents.MenuItem {
+                        text: "Transparent"
+                        checkable: true
+                        checked: root.theme === "transparent"
+                        T.ButtonGroup.group: themeChoices
+                        onTriggered: root.themeChosen("transparent")
+                    }
+                    PlasmaComponents.MenuItem {
+                        text: "Transparency…"
+                        onTriggered: menu.transparencyPending = true
+                    }
+                    PlasmaComponents.MenuSeparator {}
+                    PlasmaComponents.MenuItem {
+                        text: "Refresh"
+                        icon.name: "view-refresh"
+                        onTriggered: root.refreshRequested()
+                    }
+                }
             }
         }
 

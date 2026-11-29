@@ -70,6 +70,17 @@ class PlasmoidPackageTest(unittest.TestCase):
             for target in _QUOTED_IMPORT.findall(path.read_text(encoding="utf-8")):
                 self.assertTrue((path.parent / target).exists(), f"{path.name} imports missing {target}")
 
+    def test_menu_and_settings_wired(self) -> None:
+        """The right-click menu offers look and theme as exclusive groups, and the settings page edits the same keys."""
+        main = (UI / "main.qml").read_text(encoding="utf-8")
+        for word in ("contextualActions", "ActionGroup"):
+            self.assertIn(word, main)
+        config = (PKG / "contents" / "config" / "config.qml").read_text(encoding="utf-8")
+        self.assertIn("ConfigAppearance.qml", config)
+        page = (UI / "ConfigAppearance.qml").read_text(encoding="utf-8")
+        for key in ("cfg_look", "cfg_theme", "cfg_transparency"):
+            self.assertIn(key, page)
+
 
 if __name__ == "__main__":
     unittest.main()

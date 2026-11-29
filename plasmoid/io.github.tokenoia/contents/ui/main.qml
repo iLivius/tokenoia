@@ -1,6 +1,7 @@
 // The Tokenoia widget. In a panel it shows CompactView, with FullView in the popup; placed on the desktop it shows
 // FullView itself, on its own background. One Bridge feeds both views, and this file owns the clock their countdowns
-// and pace marks read. Spec: docs/superpowers/specs/2026-11-29-tokenoia-phase2-glance-design.md 8.3.
+// and pace marks read, the right-click menu, and the saving of look, theme and transparency from either menu. Spec:
+// docs/superpowers/specs/2026-11-29-tokenoia-phase2-glance-design.md 8.3 and 8.4.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -45,6 +46,75 @@ PlasmoidItem {
         desktop: root.planar
         nowMs: root.nowMs
         onRefreshRequested: bridge.refresh()
+        onLookChosen: choice => Plasmoid.configuration.look = choice
+        onThemeChosen: choice => Plasmoid.configuration.theme = choice
+        onTransparencyRequested: anchor => popover.open(anchor)
+    }
+
+    // The right-click menu; Plasma adds "Configure Tokenoia…" itself. Plasma shows it as a QMenu, and an Action's
+    // submenu has to be a QMenu, which QML can't create, so "Look" and "Theme" head their choices in one menu, as in
+    // the mockup. The actions are listed by id: written inline, qmllint can't find this list on the attached type.
+    Plasmoid.contextualActions: [lookHeading, cockpitLook, barsLook, themeHeading, systemTheme, lightTheme, darkTheme,
+        transparentTheme, transparencyAction, actionsSeparator, refreshAction]
+
+    PlasmaCore.Action { id: lookHeading; isSeparator: true; text: "Look" }
+    Choice { id: cockpitLook; setting: "look"; choice: "cockpit"; text: "Cockpit"; actionGroup: lookChoices }
+    Choice { id: barsLook; setting: "look"; choice: "bars"; text: "Bars"; actionGroup: lookChoices }
+    PlasmaCore.Action { id: themeHeading; isSeparator: true; text: "Theme" }
+    Choice { id: systemTheme; setting: "theme"; choice: "system"; text: "System"; actionGroup: themeChoices }
+    Choice { id: lightTheme; setting: "theme"; choice: "light"; text: "Light"; actionGroup: themeChoices }
+    Choice { id: darkTheme; setting: "theme"; choice: "dark"; text: "Dark"; actionGroup: themeChoices }
+    Choice {
+        id: transparentTheme
+        setting: "theme"
+        choice: "transparent"
+        text: "Transparent"
+        actionGroup: themeChoices
+    }
+    PlasmaCore.Action {
+        id: transparencyAction
+        text: "Transparency…"
+        onTriggered: root.openTransparency()
+    }
+    PlasmaCore.Action { id: actionsSeparator; isSeparator: true }
+    PlasmaCore.Action {
+        id: refreshAction
+        text: "Refresh"
+        icon.name: "view-refresh"
+        onTriggered: bridge.refresh()
+    }
+
+    // One look and one theme are checked at a time: an action group is exclusive unless told otherwise.
+    PlasmaCore.ActionGroup { id: lookChoices }
+    PlasmaCore.ActionGroup { id: themeChoices }
+
+    // A menu choice: checked while `setting` holds `choice`, and picking it saves that.
+    component Choice: PlasmaCore.Action {
+        required property string setting
+        required property string choice
+
+        checkable: true
+        checked: Plasmoid.configuration[setting] === choice
+        onTriggered: Plasmoid.configuration[setting] = choice
+    }
+
+    // "Transparency…" from either menu. Moving its slider switches to the Transparent theme (spec 7.7.6).
+    TransparencyPopover {
+        id: popover
+        desktop: root.planar
+        container: root
+        edge: Plasmoid.location
+        value: Plasmoid.configuration.transparency
+        onMoved: percent => {
+            Plasmoid.configuration.transparency = percent
+            Plasmoid.configuration.theme = "transparent"
+        }
+    }
+
+    // From the right-click menu: beside the widget in a panel; on the desktop under the ⋮ button, as from the ⋮ menu.
+    function openTransparency() {
+        const full = root.fullRepresentationItem as FullView
+        popover.open(root.planar && full ? full.menuAnchor : root)
     }
 
     // The bridge reads announce and instanceId when the service registers, so they are bound here, before it completes.
