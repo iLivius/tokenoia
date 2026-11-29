@@ -49,7 +49,7 @@ The look was chosen in the design round (spec 7.7.6, mockups in `docs/design/moc
 **`org.kde.plasma.workspace.dbus`, read from its qmltypes:**
 
 - `SessionBus.asyncCall(message)` returns a `DBusPendingReply` with `isFinished`, `isError`, `isValid`, `error`, `value`, `values` and a `finished()` signal. A second form, `asyncCall(message, resolve, reject)`, takes callbacks. A message is `{service, path, iface, member, arguments, signature}`.
-- `SignalWatcher {enabled, busType, service, path, iface}` hands each signal it receives to a QML function defined on itself. The function's naming rule (believed to be `dbus` + the signal name, e.g. `dbusSnapshotChanged`) is left to the builder to confirm.
+- `SignalWatcher {enabled, busType, service, path, iface}` hands each signal it receives to a QML function defined on itself. The function is named `dbus` + the signal name, e.g. `dbusSnapshotChanged`, with each D-Bus argument passed as a separate JS argument (confirmed from plasma-workspace's `dbussignalwatcher.cpp`, 2026-11-29).
 - `DBusServiceWatcher {busType, watchedService, registered}` reports whether a name has an owner.
 
 **Plasma applets:**
@@ -361,7 +361,6 @@ The pure pieces import only QtQuick and QtQuick.Shapes, and take their colours a
 ## 11. Left to the builder
 
 - Layout metrics beyond those given here and in the mockups.
-- The `SignalWatcher` function naming rule, confirmed against the plasma-workspace source or a run.
 - The class boundaries of the service split, within "behaviour unchanged".
 - The exact pixmap colours and corner rounding.
 - How the CLI gets the config and time zone to rebuild the view.
