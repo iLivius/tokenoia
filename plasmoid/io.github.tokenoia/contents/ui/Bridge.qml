@@ -40,40 +40,40 @@ Item {
     function refresh() {
         const providers = (root.doc && root.doc.view && root.doc.view.providers) || [];
         for (const p of providers) {
-            _call("Refresh", [p.id], "s", function (reply) {
-                if (reply.isError || reply.values.length < 2) {
-                    return;
+            // The reply is (accepted b, retry_after_s i). Whether resolve gets the list or only the first
+            // value isn't documented, so take a list when there is one.
+            _call("Refresh", [p.id], "s", function (result) {
+                const values = Array.isArray(result) ? result : [result];
+                if (values.length >= 2 && !values[0]) {
+                    _holdNote(values[1]);
                 }
-                if (!reply.values[0]) {
-                    _holdNote(reply.values[1]);
-                }
-            });
+            }, function (error) {});
         }
     }
 
     function setWidgetActive(active) {
         if (root.serviceUp) {
-            _call("SetWidgetActive", [root.instanceId, active], "sb", null);
+            // Fire and forget: nothing waits on the reply.
+            DBus.SessionBus.asyncCall(_message("SetWidgetActive", [root.instanceId, active], "sb"));
         }
     }
 
-    function _call(member, args, signature, done) {
-        const reply = DBus.SessionBus.asyncCall({
+    function _message(member, args, signature) {
+        return {
             service: root._service,
             path: root._path,
             iface: root._iface,
             member: member,
             arguments: args,
             signature: signature
-        });
-        if (!done) {
-            return;
-        }
-        if (reply.isFinished) {
-            done(reply);
-        } else {
-            reply.finished.connect(() => done(reply));
-        }
+        };
+    }
+
+    // The callback form: the module keeps the pending call and both callbacks alive itself. The plain
+    // form returns a reply object that only a JS local would hold, which the garbage collector may free
+    // before the answer arrives.
+    function _call(member, args, signature, resolve, reject) {
+        DBus.SessionBus.asyncCall(_message(member, args, signature), resolve, reject);
     }
 
     function _holdNote(retryAfterS) {
@@ -83,12 +83,11 @@ Item {
     }
 
     function _fetchSnapshot() {
-        _call("GetSnapshot", [], "", function (reply) {
-            if (reply.isError || !reply.isValid) {
-                root.errorText = "Tokenoia's service didn't answer.";
-                return;
-            }
-            _accept(reply.value, true);
+        _call("GetSnapshot", [], "", function (result) {
+            const text = Array.isArray(result) ? result[0] : result;
+            _accept(String(text), true);
+        }, function (error) {
+            root.errorText = "Tokenoia's service didn't answer.";
         });
     }
 
