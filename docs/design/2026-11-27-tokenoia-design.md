@@ -669,3 +669,6 @@ The user often runs Tokenoia on both machines at once, with the same accounts. E
 **From the user, hands-on check, 2026-11-29**
 - In the Transparent theme the panel popup is Tokenoia's own frameless window, so the transparency slider truly sets how see-through it is (no blur behind); System, Light and Dark keep Plasma's popup (7.7.6).
 - The tray menu gets "Settings…", which opens config.toml in the default editor until Phase 3's settings window; no Quit item, so reminders keep running (7.7.2).
+
+**From the user, docs, 2026-11-30**
+- A shorter README and MkDocs documentation, in the Cockpit palette: the widget's own Dark colours. Design in docs/superpowers/specs/2026-11-30-tokenoia-docs-design.md.

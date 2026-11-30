@@ -1,4 +1,4 @@
-.PHONY: test test-qml test-integration install-user uninstall-user
+.PHONY: test test-qml test-integration install-user uninstall-user docs docs-check docs-images
 
 # The user install. Every path is under $(HOME); the tests swap SYSTEMCTL and KPACKAGETOOL for stand-ins.
 SYSTEMCTL ?= systemctl
@@ -25,6 +25,27 @@ test-qml:
 	fi; \
 	QT_QPA_PLATFORM=offscreen QML_XHR_ALLOW_FILE_READ=1 "$$runner" -input tests/qml \
 		&& echo "QML tests: PASS" || { echo "QML tests: FAIL"; exit 1; }
+
+# The documentation site, from mkdocs.yml and docs/. make docs serves it at http://127.0.0.1:8000 while you edit;
+# make docs-check builds it strictly, into a throwaway folder, so a broken link or a missing page fails. MkDocs comes
+# from Ubuntu's packages, never pip, as the first mkdocs found unless MKDOCS names one. Without it docs-check says what
+# to install and passes, unless DOCS_STRICT=1, as in CI: then it fails, so a docs break doesn't pass unseen.
+DOCS_PACKAGES = mkdocs mkdocs-material
+docs:
+	$(or $(MKDOCS),mkdocs) serve
+
+docs-check:
+	@mk="$(MKDOCS)"; \
+	[ -n "$$mk" ] || mk=$$(command -v mkdocs); \
+	if [ ! -x "$$mk" ]; then \
+		echo "mkdocs not found: sudo apt install $(DOCS_PACKAGES)"; \
+		if [ "$(DOCS_STRICT)" = 1 ]; then exit 1; fi; \
+		exit 0; \
+	fi; \
+	out=$$(mktemp -d); \
+	"$$mk" build --strict --site-dir "$$out"; status=$$?; \
+	rm -rf "$$out"; \
+	exit $$status
 
 # The marker is set inside dbus-run-session, on the private bus only: without it the itests package refuses to load.
 test-integration:
