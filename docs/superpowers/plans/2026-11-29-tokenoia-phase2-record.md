@@ -56,3 +56,29 @@ The final whole-branch review (2026-11-29) triaged every line below: all can wai
 - Verification at ec273c3 (controller): make test 593 OK (1 skipped); make test-integration 42 OK; make test-qml 35 passed. Final whole-branch review dispatched (opus) on final-review-code-c49bd7b..ec273c3.diff.
 - Final fix wave DONE (ec273c3..22fdcc5, 6 commits): make test 607 OK (1 skipped), make test-integration 45 OK (new private-bus Bridge test), make test-qml (+QML_STRICT=1) 45 passed. Rulings on its concerns: pace tooltip disabled in the compact panel view (Plasma's own tooltip; an in-panel tooltip would clip) — accepted, cost: no even-pace hover in the 30 px panel dials; test hooks pollMs/minGapMs/QMLTESTRUNNER accepted; parked: `tokenoia status` and notification titles still use banker's round() (can read 1 lower on an exact .5 — outside the tray/widget anti-goal; can wait); an Infinity reading leaves Infinity in the document JSON, which the widget can't parse ("isn't JSON") — no crash; real APIs don't send it; can wait.
 - Final fix wave re-review (opus): all 14 findings ADDRESSED (C1, I1–I5, M1–M8), no new Critical/Important; the new bus test went RED on five mutated Bridge copies. Residual minors, parked:
+
+## Hands-on KDE check (2026-11-29/30, the user's Plasma 6.6.7 on Wayland)
+
+Run with the user's OK at each step: the service reinstalled and restarted, the widget installed with `make install-user`, Plasma's shell restarted twice, one delayed screenshot taken and deleted at once.
+
+**Verified on the real desktop**
+- Tray item: label `C 5% · X 0%`, tooltip and menu rows read back over D-Bus; Plasma drew them. It turns Passive while a panel widget is in use, Active again when the widget leaves the panel, and Passive again 6 s after `systemctl --user restart tokenoia` (the final review's I1 case).
+- Panel readout, Plasma's popup in System/Light/Dark, both looks, the flat right-click menu with its Look and Theme headings, the ⋮ menu, the transparency popover (opens, stays, closes on Done, Esc or a click outside), the settings page, Refresh, and the even-pace tooltip on hover.
+- The widget on the desktop: its own background, truly see-through at 100 %.
+- The tray menu's new "Settings…" opens `~/.config/tokenoia/config.toml`, created from the commented template.
+- The notifier forgot its open notification ids when Plasma's restart replaced the notification server.
+- After a Plasma restart, the restored desktop widget keeps polling the service.
+
+**Found and fixed during the check** (each implemented by a subagent, reviewed, and re-reviewed)
+- The Transparent theme only tinted Plasma's popup, because Plasma draws that frame. The user chose Tokenoia's own frameless popup for the Transparent theme in a panel. It is truly see-through, with no blur behind; Plasma's popup never opens in that theme, and the 45 % tint floor is gone (a63765e, 4052ae1, c95e8b0).
+- A widget that Plasma restored at its start-up never polled or claimed the tray. The bridge now polls on its own clock, with a 10 s guard, a 5 s start-up retry and late-answer acceptance; `serviceUp` means "answered recently" (a6e796c, 4d59caf).
+- The own popup cut off its last line. It now lays itself out before opening, and re-fits at most 3 times per opening (ffd17e2, 4d59caf).
+- The user asked for "Settings…" in the tray menu, until Phase 3. It opens config.toml, writing a commented template the first time; `redeem_enabled` stays out of the template (3724484, dd92362, e2afcc8).
+
+**Not checked by hand**
+- The Bars look's even-pace hover target, the 2 px tick.
+- The widget reloading at the next login.
+- The "isn't running" banner with the service stopped. The private-bus bridge test covers it.
+- The GNOME check, which is the user's: `docs/superpowers/plans/2026-11-29-tokenoia-phase2-gnome-check.md`.
+
+**Suites at e2afcc8:** `make test` 617 OK (1 skipped), `make test-integration` 50 OK, `make test-qml QML_STRICT=1` passed.
