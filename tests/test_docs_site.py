@@ -87,6 +87,32 @@ def _mark(path: Path) -> list[tuple[str, dict[str, str]]]:
     return [(element.tag, dict(element.attrib)) for element in marks[0].iter()]
 
 
+def _motion_outside_no_preference(svg: str) -> list[str]:
+    """What in an SVG would still move for a reader who asked for less motion: an SVG animation element, a style
+    attribute with an animation, or an animation declared outside the <style>'s no-preference blocks."""
+    root = ET.fromstring(svg)
+    found = []
+    for element in root.iter():
+        tag = element.tag.rsplit("}", 1)[-1]
+        if tag in ("animate", "animateTransform", "animateMotion", "set"):
+            found.append(f"an <{tag}> element")
+        if "animation" in element.get("style", ""):
+            found.append(f"a style attribute on <{tag}>")
+        if tag == "style":
+            css = element.text or ""
+            # Cut out each no-preference block, up to its matching brace, last first, and look at what is left.
+            starts = [m.start() for m in re.finditer(r"@media\s*\(\s*prefers-reduced-motion:\s*no-preference\s*\)", css)]
+            for start in reversed(starts):
+                end, depth = css.index("{", start) + 1, 1
+                while depth and end < len(css):
+                    depth += {"{": 1, "}": -1}.get(css[end], 0)
+                    end += 1
+                css = css[:start] + css[end:]
+            if "animation" in css:
+                found.append("an animation outside the no-preference block")
+    return found
+
+
 class DocsSiteTest(unittest.TestCase):
     def test_nav_matches_pages(self) -> None:
         nav = [(title.strip(), name) for title, name in _NAV_LINE.findall(MKDOCS_YML.read_text(encoding="utf-8"))]
@@ -268,13 +294,26 @@ class DocsPicturesTest(unittest.TestCase):
         self.assertEqual(_mark(BANNER), _mark(LOGO))
 
     def test_banner_moves_only_without_reduced_motion(self) -> None:
-        root = ET.fromstring(BANNER.read_text(encoding="utf-8"))
-        styles = [element.text or "" for element in root.iter() if element.tag.rsplit("}", 1)[-1] == "style"]
-        self.assertEqual(len(styles), 1)
-        block = re.search(r"@media \(prefers-reduced-motion: no-preference\)\s*\{(.*)\}\s*$", styles[0], re.DOTALL)
-        assert block is not None, "no prefers-reduced-motion: no-preference block"
-        self.assertIn("animation", block.group(1))
-        self.assertNotIn("animation", styles[0].replace(block.group(0), ""))
+        text = BANNER.read_text(encoding="utf-8")
+        self.assertEqual(_motion_outside_no_preference(text), [])
+        # Everyone else sees the flame flicker.
+        self.assertIn("animation", text)
+
+    def test_motion_check_sees_motion_outside_the_block(self) -> None:
+        banner = BANNER.read_text(encoding="utf-8")
+        rule = "    .mid { animation: lick 1.5s infinite; }\n"
+        moving = {
+            "a rule before the block": banner.replace("    @media", rule + "    @media", 1),
+            "a rule after the block": banner.replace("  </style>", rule + "  </style>", 1),
+            "an SVG animation element": banner.replace(
+                "</title>", '</title>\n  <animate attributeName="opacity" values="1;0.5;1" dur="2s" repeatCount="indefinite"/>', 1),
+            "a style attribute": banner.replace(
+                '<text x="540" y="256"', '<text style="animation: lick 1.1s infinite" x="540" y="256"', 1),
+        }
+        for case, svg in moving.items():
+            with self.subTest(case=case):
+                self.assertNotEqual(svg, banner)
+                self.assertTrue(_motion_outside_no_preference(svg))
 
     def test_tagline(self) -> None:
         site = re.search(r"(?m)^site_description:\s*(.+?)\s*$", MKDOCS_YML.read_text(encoding="utf-8"))
