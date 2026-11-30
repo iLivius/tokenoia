@@ -38,6 +38,7 @@ from tokenoia.providers.codex_provider import CodexProvider
 from tokenoia.providers.codex_redeem import Redeemer
 from tokenoia.scheduler import Backoff, cadence_for, codex_is_active, manual_refresh_gap
 from tokenoia.sentinel import Sentinel, event_notification
+from tokenoia.settings_file import open_settings
 from tokenoia.shared import HEARTBEAT_EVERY, SharedSync, is_shared_name
 from tokenoia.state_doc import build_state, write_state_json
 from tokenoia.store import SNOOZE, Store
@@ -883,7 +884,8 @@ async def _main(env: Mapping[str, str]) -> int:
                           presence_unwatch=presence_unwatch)
         service.api = DBusApi(connection, service)
         if config.tray_show != "never":
-            service.tray = TrayItem(connection, service._refresh_all)
+            service.tray = TrayItem(connection, service._refresh_all,
+                                    lambda token: open_settings(config_path(env), token))
         if shared is not None:
             try:
                 watch = _SharedWatch(config.shared_folder, shared.pull)

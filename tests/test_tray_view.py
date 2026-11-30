@@ -2,7 +2,7 @@ import unittest
 from datetime import UTC, datetime
 
 from tests.test_view import NOW, T, _codex, _doc, _offer, _section, _win
-from tokenoia.tray_view import REFRESH_ID, SIZES, label, menu_label, pixmap, status, tray_content
+from tokenoia.tray_view import REFRESH_ID, SETTINGS_ID, SIZES, label, menu_label, pixmap, status, tray_content
 from tokenoia.view import build_view
 
 
@@ -75,6 +75,10 @@ class TrayViewTest(unittest.TestCase):
     def test_menu_label_keeps_underscores(self):
         self.assertEqual(menu_label("max_tokens"), "max__tokens")
         self.assertIsInstance(REFRESH_ID, int)
+
+    def test_settings_item_has_its_own_id_after_refresh(self):
+        self.assertGreater(SETTINGS_ID, REFRESH_ID)
+        self.assertEqual(menu_label("Settings…"), "Settings…")
 
     def test_pixmap_bytes(self):
         data = pixmap(22, [(34.0, "normal"), (22.0, "normal")])

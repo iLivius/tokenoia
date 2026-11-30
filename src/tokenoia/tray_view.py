@@ -13,6 +13,7 @@ from tokenoia.view import round_half_up
 
 SIZES = (16, 22, 32, 44, 64)
 REFRESH_ID = 101  # the dbusmenu id of "Refresh"
+SETTINGS_ID = 102  # "Settings…", after Refresh
 
 # ARGB bytes: the fill by level, on a half-transparent grey track that reads on light and dark panels.
 TRACK = (0x80, 0x80, 0x80, 0x80)

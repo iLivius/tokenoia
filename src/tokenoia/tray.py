@@ -13,7 +13,7 @@ from collections.abc import Callable
 
 from gi.repository import Gio, GLib
 
-from tokenoia.tray_view import REFRESH_ID, TrayContent, menu_label
+from tokenoia.tray_view import REFRESH_ID, SETTINGS_ID, TrayContent, menu_label
 
 log = logging.getLogger(__name__)
 
@@ -86,6 +86,8 @@ def _item_properties(item_id: int, content: TrayContent) -> dict[str, GLib.Varia
         return {"type": _V("s", "separator"), "visible": _V("b", True)}
     if item_id == REFRESH_ID:
         return {"label": _V("s", "Refresh"), "enabled": _V("b", True), "visible": _V("b", True)}
+    if item_id == SETTINGS_ID:
+        return {"label": _V("s", "Settings…"), "enabled": _V("b", True), "visible": _V("b", True)}
     if 1 <= item_id <= len(content.rows):
         return {"label": _V("s", menu_label(content.rows[item_id - 1])), "enabled": _V("b", False),
                 "visible": _V("b", True)}
@@ -100,12 +102,15 @@ class TrayItem:
     """Exports the item and its menu on connection, owns org.kde.StatusNotifierItem-<pid>-1 and registers it.
 
     Calls are dispatched on the main context that was the thread default when the item was made. on_refresh runs
-    when "Refresh" is clicked.
+    when "Refresh" is clicked, and on_settings, with the latest activation token, when "Settings…" is.
+    A failure in either is logged.
     """
 
-    def __init__(self, connection: Gio.DBusConnection, on_refresh: Callable[[], None], pid: int | None = None) -> None:
+    def __init__(self, connection: Gio.DBusConnection, on_refresh: Callable[[], None],
+                 on_settings: Callable[[str | None], None] = lambda token: None, pid: int | None = None) -> None:
         self._connection = connection
         self._on_refresh = on_refresh
+        self._on_settings = on_settings
         self.name = f"org.kde.StatusNotifierItem-{pid if pid is not None else os.getpid()}-1"
         self.activation_token: str | None = None
         self._content: TrayContent | None = None
@@ -270,7 +275,7 @@ class TrayItem:
     def _layout(self, item_id: int, depth: int, names: list[str], content: TrayContent) -> GLib.Variant:
         children = []
         if depth != 0 and item_id == 0:
-            ids = [*range(1, len(content.rows) + 1), SEPARATOR_ID, REFRESH_ID]
+            ids = [*range(1, len(content.rows) + 1), SEPARATOR_ID, REFRESH_ID, SETTINGS_ID]
             children = [self._layout(i, depth - 1 if depth > 0 else depth, names, content) for i in ids]
         return _V("(ia{sv}av)", (item_id, _pick(_item_properties(item_id, content), names), children))
 
@@ -287,7 +292,7 @@ class TrayItem:
                                                      self._layout(parent, depth, names, content)))
             case "GetGroupProperties":
                 ids, names = args
-                ids = ids or [0, *range(1, len(content.rows) + 1), SEPARATOR_ID, REFRESH_ID]
+                ids = ids or [0, *range(1, len(content.rows) + 1), SEPARATOR_ID, REFRESH_ID, SETTINGS_ID]
                 found = [(i, _item_properties(i, content)) for i in ids]
                 invocation.return_value(_V("(a(ia{sv}))",
                                            ([(i, _pick(props, names)) for i, props in found if props is not None],)))
@@ -319,3 +324,9 @@ class TrayItem:
                 self._on_refresh()
             except Exception as e:
                 log.warning("Refresh from the tray failed (%s)", type(e).__name__)
+        elif item_id == SETTINGS_ID and event_id == "clicked":
+            log.debug("Settings clicked")
+            try:
+                self._on_settings(self.activation_token)
+            except Exception as e:
+                log.warning("Settings from the tray failed (%s)", type(e).__name__)

@@ -18,7 +18,7 @@ from gi.repository import Gio, GLib
 
 from itests.test_notifier_dbus import connect, spin_until
 from tokenoia.tray import ITEM_INTERFACE, ITEM_PATH, MENU_INTERFACE, MENU_PATH, TrayItem
-from tokenoia.tray_view import REFRESH_ID, SIZES, TrayContent
+from tokenoia.tray_view import REFRESH_ID, SETTINGS_ID, SIZES, TrayContent
 
 WATCHER = "org.kde.StatusNotifierWatcher"
 WATCHER_PATH = "/StatusNotifierWatcher"
@@ -122,6 +122,7 @@ class FakeWatcher:
 class TrayItemTest(unittest.TestCase):
     def setUp(self):
         self.refreshed = []
+        self.settings = []
         self.bus = connect()
         self.addCleanup(self.bus.close_sync, None)
         self.client = connect()
@@ -131,7 +132,7 @@ class TrayItemTest(unittest.TestCase):
             self.client.signal_subscribe(None, interface, None, path, None, Gio.DBusSignalFlags.NONE,
                                          lambda c, s, p, i, member, params: self.signals.append(
                                              (member, params.unpack())))
-        self.tray = TrayItem(self.bus, lambda: self.refreshed.append(True))
+        self.tray = TrayItem(self.bus, lambda: self.refreshed.append(True), on_settings=self.settings.append)
         self.addCleanup(self.tray.close)
 
     def start_watcher(self):
@@ -181,10 +182,10 @@ class TrayItemTest(unittest.TestCase):
                                                       "(u(ia{sv}av))").unpack()
         self.assertEqual((root, props["children-display"]), (0, "submenu"))
         kids = [(i, p) for i, p, _ in children]
-        self.assertEqual([i for i, _ in kids], [1, 2, 100, REFRESH_ID])
+        self.assertEqual([i for i, _ in kids], [1, 2, 100, REFRESH_ID, SETTINGS_ID])
         self.assertEqual([p["label"] for _, p in kids if "label" in p],
-                         ["Claude__5h 34 %", "Codex weekly 47 %", "Refresh"])
-        self.assertEqual([p["enabled"] for _, p in kids if "label" in p], [False, False, True])
+                         ["Claude__5h 34 %", "Codex weekly 47 %", "Refresh", "Settings…"])
+        self.assertEqual([p["enabled"] for _, p in kids if "label" in p], [False, False, True, True])
         self.assertEqual(kids[2][1]["type"], "separator")
         self.menu("Event", GLib.Variant("(isvu)", (2, "clicked", GLib.Variant("s", ""), 0)))
         self.menu("Event", GLib.Variant("(isvu)", (REFRESH_ID, "hovered", GLib.Variant("s", ""), 0)))
@@ -192,10 +193,20 @@ class TrayItemTest(unittest.TestCase):
         self.menu("Event", GLib.Variant("(isvu)", (REFRESH_ID, "clicked", GLib.Variant("s", ""), 0)))
         self.assertEqual(self.refreshed, [True])
 
+    def test_settings_click_passes_the_latest_token(self):
+        self.tray.update(CONTENT)
+        self.item("ProvideXdgActivationToken", GLib.Variant("(s)", ("kwin-6",)))
+        self.item("ProvideXdgActivationToken", GLib.Variant("(s)", ("kwin-7",)))
+        self.menu("Event", GLib.Variant("(isvu)", (SETTINGS_ID, "hovered", GLib.Variant("s", ""), 0)))
+        self.assertEqual(self.settings, [])
+        self.menu("Event", GLib.Variant("(isvu)", (SETTINGS_ID, "clicked", GLib.Variant("s", ""), 0)))
+        self.assertEqual(self.settings, ["kwin-7"])
+        self.assertEqual(self.refreshed, [])
+
     def test_menu_calls(self):
         self.tray.update(CONTENT)
         [(items,)] = [self.menu("GetGroupProperties", GLib.Variant("(aias)", ([], []))).unpack()]
-        self.assertEqual([i for i, _ in items], [0, 1, 2, 100, REFRESH_ID])
+        self.assertEqual([i for i, _ in items], [0, 1, 2, 100, REFRESH_ID, SETTINGS_ID])
         [(items,)] = [self.menu("GetGroupProperties", GLib.Variant("(aias)", ([REFRESH_ID, 7], ["label"]))).unpack()]
         self.assertEqual(items, [(REFRESH_ID, {"label": "Refresh"})])
         self.assertEqual(self.menu("AboutToShow", GLib.Variant("(i)", (0,))).unpack(), (False,))
