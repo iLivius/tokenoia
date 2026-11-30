@@ -18,6 +18,7 @@ MKDOCS_YML = ROOT / "mkdocs.yml"
 EXTRA_CSS = ASSETS / "extra.css"
 LOGO = ASSETS / "logo.svg"
 BANNER = ASSETS / "banner.svg"
+TAGLINE = "It's not paranoia if your tokens really are burning."
 PALETTE_JS = ROOT / "plasmoid" / "io.github.tokenoia" / "contents" / "ui" / "palette.js"
 IMAGE_SOURCES = ROOT / "tools" / "docs-images"
 QML_HINT = ("qmltestrunner not found: sudo apt install qt6-declarative-dev-tools qml6-module-qttest "
@@ -262,6 +263,29 @@ class DocsPicturesTest(unittest.TestCase):
         self.assertFalse(tags & {"style", "animate", "animateTransform", "animateMotion", "set"})
         self.assertLessEqual({"fire", "mid", "core"}, {element.get("class") for element in root.iter()})
         self.assertTrue(_mark(LOGO))
+
+    def test_banner_carries_the_logo_mark(self) -> None:
+        self.assertEqual(_mark(BANNER), _mark(LOGO))
+
+    def test_banner_moves_only_without_reduced_motion(self) -> None:
+        root = ET.fromstring(BANNER.read_text(encoding="utf-8"))
+        styles = [element.text or "" for element in root.iter() if element.tag.rsplit("}", 1)[-1] == "style"]
+        self.assertEqual(len(styles), 1)
+        block = re.search(r"@media \(prefers-reduced-motion: no-preference\)\s*\{(.*)\}\s*$", styles[0], re.DOTALL)
+        assert block is not None, "no prefers-reduced-motion: no-preference block"
+        self.assertIn("animation", block.group(1))
+        self.assertNotIn("animation", styles[0].replace(block.group(0), ""))
+
+    def test_tagline(self) -> None:
+        site = re.search(r"(?m)^site_description:\s*(.+?)\s*$", MKDOCS_YML.read_text(encoding="utf-8"))
+        assert site is not None, "no site_description"
+        self.assertEqual(site.group(1), TAGLINE)
+        root = ET.fromstring(BANNER.read_text(encoding="utf-8"))
+        texts = [(element.text or "").strip() for element in root.iter() if element.tag.rsplit("}", 1)[-1] == "text"]
+        self.assertEqual(texts[0], "Tokenoia")
+        self.assertEqual(" ".join(texts[1:]), TAGLINE)
+        for path in (BANNER, MKDOCS_YML, README, *DOCS.glob("*.md")):
+            self.assertNotIn("running out", path.read_text(encoding="utf-8"), path.name)
 
     def test_render_sources_use_the_sample_only(self) -> None:
         sources = sorted(IMAGE_SOURCES.glob("*.qml"))

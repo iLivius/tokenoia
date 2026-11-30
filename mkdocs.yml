@@ -1,7 +1,7 @@
 # The documentation site: make docs serves it while you edit, make docs-check builds it strictly. The settings stay
 # plain (theme, palette, extra CSS, Markdown extensions), which Zensical, Material's successor, also reads.
 site_name: Tokenoia
-site_description: It's not paranoia if your tokens really are running out.
+site_description: It's not paranoia if your tokens really are burning.
 
 theme:
   name: material
