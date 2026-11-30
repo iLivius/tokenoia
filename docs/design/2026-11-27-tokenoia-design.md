@@ -361,7 +361,7 @@ Tokenoia runs as three processes:
 ### 7.6 Notifications (decided)
 
 **Delivery**
-- The service sends them over `org.freedesktop.Notifications`, and stays on the bus so action buttons keep working.
+- The service sends them over `org.freedesktop.Notifications`, and stays on the bus so action buttons keep working;
 - The desktop-entry hint is the app id.
 - A `default` action opens the dashboard, plus at most two buttons: "Open dashboard" and "Snooze 1 h".
 - Never redeem from a notification.
@@ -422,7 +422,8 @@ A custom StatusNotifierItem plus dbusmenu, implemented in the service with Gio. 
   - the credits line, like "Codex: 2 resets, next expires in 3 d";
   - one line per unused offer;
   - Refresh.
-  - Until the dashboard exists (Phase 3) there is no "Open dashboard" or "Settings", and Activate does nothing. Both come in Phase 3, with Activate opening the dashboard and passing the activation token.
+  - "Settings…", which until Phase 3 opens `config.toml` in the default editor (made from a commented template if missing; the activation token is passed so the editor gets focus). There is no Quit item: the service runs on so reminders and alerts keep working.
+  - Until the dashboard exists (Phase 3) there is no "Open dashboard" or settings window, and Activate does nothing. Both come in Phase 3, with Activate opening the dashboard and passing the activation token.
 - **Status:**
   - NeedsAttention near a limit or an imminent expiry;
   - Passive while a panel widget is active, except for NeedsAttention. KDE hides a Passive item among the tray's extra items;
@@ -667,3 +668,4 @@ The user often runs Tokenoia on both machines at once, with the same accounts. E
 
 **From the user, hands-on check, 2026-11-29**
 - In the Transparent theme the panel popup is Tokenoia's own frameless window, so the transparency slider truly sets how see-through it is (no blur behind); System, Light and Dark keep Plasma's popup (7.7.6).
+- The tray menu gets "Settings…", which opens config.toml in the default editor until Phase 3's settings window; no Quit item, so reminders keep running (7.7.2).

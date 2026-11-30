@@ -62,7 +62,7 @@ On KDE Plasma 6, Tokenoia has a widget that shows both providers' limits as dial
 - **Look, Theme, Transparency:** Look is Cockpit or Bars. Theme is System, Light, Dark or Transparent. Transparency is a slider. Change them from the widget's right-click menu or its ⋮ menu, or under "Configure Tokenoia…".
 - **Even-pace marker:** a mark on each window shows how much of the window has passed. Past this mark you'll run out before the reset.
 
-The service also has a tray item, with the same numbers.
+The service also has a tray item, with the same numbers. Its menu has "Refresh" and "Settings…", which opens `config.toml` in your default editor (Tokenoia makes it from a commented template the first time); restart Tokenoia to apply a change.
 
 - **KDE:** the item sits in the tray. It is hidden in the tray's extra items while a panel widget is in use.
 - **GNOME:** the label is in the top bar. A single click opens the menu. This needs Ubuntu's AppIndicators extension; without it, Tokenoia sends one "No tray found" notification.
