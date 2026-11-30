@@ -12,6 +12,7 @@ theme:
     scheme: slate
     primary: custom
     accent: custom
+  favicon: assets/favicon.svg
   icon:
     logo: material/gauge
   features:

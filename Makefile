@@ -47,6 +47,18 @@ docs-check:
 	rm -rf "$$out"; \
 	exit $$status
 
+# The docs' pictures, rendered offscreen from the widget's own QML parts and the sample view (tools/docs-images). They
+# are drawn at twice their size, so they stay sharp on HiDPI screens; the pages show them at half. Unlike test-qml, a
+# missing runner fails: without it there are no pictures to make.
+docs-images:
+	@runner="$(QMLTESTRUNNER)"; \
+	[ -n "$$runner" ] || runner=$$(command -v qmltestrunner6 || command -v qmltestrunner || ls /usr/lib/qt6/bin/qmltestrunner 2>/dev/null); \
+	if [ ! -x "$$runner" ]; then \
+		echo "qmltestrunner not found: sudo apt install $(QML_PACKAGES)"; \
+		exit 1; \
+	fi; \
+	QT_QPA_PLATFORM=offscreen QML_XHR_ALLOW_FILE_READ=1 "$$runner" -input tools/docs-images
+
 # The marker is set inside dbus-run-session, on the private bus only: without it the itests package refuses to load.
 test-integration:
 	PYTHONPATH=src dbus-run-session -- env TOKENOIA_ITEST_BUS=1 python3 -m unittest discover -s itests -t . -v

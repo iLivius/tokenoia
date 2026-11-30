@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320" role="img" aria-labelledby="title">
+  <title id="title">Tokenoia: Claude and Codex usage limits on the Linux desktop</title>
+  <rect x="0.5" y="0.5" width="1279" height="319" rx="24" fill="#0e1016" stroke="#2d323a"/>
+  <g font-family="system-ui, 'Noto Sans', Ubuntu, Cantarell, sans-serif">
+    <circle cx="286" cy="160" r="91" fill="#0b0d11" stroke="#2f343c" stroke-width="1.5"/>
+    <path d="M233.02 190.59A61.18 61.18 0 1 1 338.98 190.59" fill="none" stroke="#2d323a" stroke-width="13.8" stroke-linecap="round"/>
+    <path d="M353.13 138.19A70.58 70.58 0 0 1 353.13 181.81" fill="none" stroke="#ffb224" stroke-width="2"/>
+    <path d="M353.13 181.81A70.58 70.58 0 0 1 347.12 195.29" fill="none" stroke="#ff5d52" stroke-width="2"/>
+    <line x1="251.88" y1="179.7" x2="240.72" y2="186.14" stroke="#bfc6cf" stroke-width="1.6"/>
+    <line x1="241.33" y1="164.7" x2="234.01" y2="165.46" stroke="#bfc6cf" stroke-width="1"/>
+    <line x1="243.28" y1="146.12" x2="236.28" y2="143.84" stroke="#bfc6cf" stroke-width="1"/>
+    <line x1="252.62" y1="129.94" x2="247.15" y2="125.02" stroke="#bfc6cf" stroke-width="1"/>
+    <line x1="267.73" y1="118.96" x2="264.74" y2="112.24" stroke="#bfc6cf" stroke-width="1"/>
+    <line x1="286" y1="120.6" x2="286" y2="107.72" stroke="#bfc6cf" stroke-width="1.6"/>
+    <line x1="304.27" y1="118.96" x2="307.26" y2="112.24" stroke="#bfc6cf" stroke-width="1"/>
+    <line x1="319.38" y1="129.94" x2="324.85" y2="125.02" stroke="#bfc6cf" stroke-width="1"/>
+    <line x1="328.72" y1="146.12" x2="335.72" y2="143.84" stroke="#bfc6cf" stroke-width="1"/>
+    <line x1="330.67" y1="164.7" x2="337.99" y2="165.46" stroke="#bfc6cf" stroke-width="1"/>
+    <line x1="320.12" y1="179.7" x2="331.28" y2="186.14" stroke="#bfc6cf" stroke-width="1.6"/>
+    <path d="M233.02 190.59A61.18 61.18 0 0 1 315.47 106.39" fill="none" stroke="#4cc2ff" stroke-width="13.8" stroke-linecap="round"/>
+    <path d="M286 92.92L295.2 76.28L276.8 76.28Z" fill="#ffffff" stroke="#0b0d11" stroke-width="1"/>
+    <text x="286" y="172.88" text-anchor="middle" font-size="40" font-weight="500" fill="#eef0f3">62<tspan font-size="20" fill="#9ba4b0">%</tspan></text>
+    <text x="286" y="208.94" text-anchor="middle" font-size="16" fill="#9ba4b0">5-hour</text>
+    <circle cx="498" cy="160" r="91" fill="#0b0d11" stroke="#2f343c" stroke-width="1.5"/>
+    <path d="M445.02 190.59A61.18 61.18 0 1 1 550.98 190.59" fill="none" stroke="#2d323a" stroke-width="13.8" stroke-linecap="round"/>
+    <path d="M565.13 138.19A70.58 70.58 0 0 1 565.13 181.81" fill="none" stroke="#ffb224" stroke-width="2"/>
+    <path d="M565.13 181.81A70.58 70.58 0 0 1 559.12 195.29" fill="none" stroke="#ff5d52" stroke-width="2"/>
+    <line x1="463.88" y1="179.7" x2="452.72" y2="186.14" stroke="#bfc6cf" stroke-width="1.6"/>
+    <line x1="453.33" y1="164.7" x2="446.01" y2="165.46" stroke="#bfc6cf" stroke-width="1"/>
+    <line x1="455.28" y1="146.12" x2="448.28" y2="143.84" stroke="#bfc6cf" stroke-width="1"/>
+    <line x1="464.62" y1="129.94" x2="459.15" y2="125.02" stroke="#bfc6cf" stroke-width="1"/>
+    <line x1="479.73" y1="118.96" x2="476.74" y2="112.24" stroke="#bfc6cf" stroke-width="1"/>
+    <line x1="498" y1="120.6" x2="498" y2="107.72" stroke="#bfc6cf" stroke-width="1.6"/>
+    <line x1="516.27" y1="118.96" x2="519.26" y2="112.24" stroke="#bfc6cf" stroke-width="1"/>
+    <line x1="531.38" y1="129.94" x2="536.85" y2="125.02" stroke="#bfc6cf" stroke-width="1"/>
+    <line x1="540.72" y1="146.12" x2="547.72" y2="143.84" stroke="#bfc6cf" stroke-width="1"/>
+    <line x1="542.67" y1="164.7" x2="549.99" y2="165.46" stroke="#bfc6cf" stroke-width="1"/>
+    <line x1="532.12" y1="179.7" x2="543.28" y2="186.14" stroke="#bfc6cf" stroke-width="1.6"/>
+    <path d="M445.02 190.59A61.18 61.18 0 1 1 558.1 148.54" fill="none" stroke="#ffb224" stroke-width="13.8" stroke-linecap="round"/>
+    <path d="M535.12 104.13L551.99 95.36L536.67 85.18Z" fill="#ffffff" stroke="#0b0d11" stroke-width="1"/>
+    <text x="498" y="172.88" text-anchor="middle" font-size="40" font-weight="500" fill="#ffb224">83<tspan font-size="20" fill="#9ba4b0">%</tspan></text>
+    <text x="498" y="208.94" text-anchor="middle" font-size="16" fill="#9ba4b0">weekly</text>
+    <text x="646" y="158" font-size="100" font-weight="600" fill="#eef0f3" letter-spacing="-1">Tokenoia</text>
+    <text x="650" y="214" font-size="30" fill="#9ba4b0">It's not paranoia if your tokens</text>
+    <text x="650" y="254" font-size="30" fill="#9ba4b0">really are running out.</text>
+  </g>
+</svg>
