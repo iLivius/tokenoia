@@ -2,8 +2,8 @@
 
 Tokenoia reads its settings from `~/.config/tokenoia/config.toml` when the service starts, so restart it after a change: `systemctl --user restart tokenoia`. Every key is optional. The tray menu's "Settings…" opens the file, and makes it from a commented template the first time.
 
-!!! warning "An invalid file stops the service"
-    A wrong key or value stops the service at its start. A notification and the journal name the file and the key; fix it, then restart the service.
+!!! warning "A wrong value stops the service"
+    A wrong value stops the service at its start, and so does a file that isn't valid TOML: a notification and the journal say what is wrong, so fix it and restart the service. A key Tokenoia doesn't know, such as a typo, is ignored, with a line in the journal.
 
 ## The keys
 

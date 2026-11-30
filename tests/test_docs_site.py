@@ -147,6 +147,29 @@ class DocsPagesTest(unittest.TestCase):
         for command in ("systemctl --user reset-failed tokenoia", "journalctl --user -u tokenoia"):
             self.assertIn(command, text)
 
+    def test_notifications_are_listed(self) -> None:
+        # One line per kind the sentinel and the reminders send (sentinel.py, reminders.py).
+        text = self.page("glance.md")
+        self.assertIn("## Notifications", text)
+        for phrase in ("80 % or 95 %", "when you reach it", "a weekly limit resets", "comes back", "reset early",
+                       "new reset credit", "unused Codex reset credits", "72 h, 24 h and 1 h"):
+            self.assertIn(phrase, text)
+        self.assertIn("when a weekly limit resets or a limit is reset early", self.page("index.md"))
+
+    def test_config_warning_matches_the_code(self) -> None:
+        # config.py only logs a key it doesn't know, so a typo never stops the service; a bad value does.
+        text = self.page("configuration.md")
+        self.assertNotIn("wrong key", text)
+        self.assertIn("A wrong value stops the service", text)
+        self.assertIn("is ignored", text)
+
+    def test_panel_shows_the_glance_windows(self) -> None:
+        # The panel and the tray show the main windows, plus any other window past the first threshold (view.py).
+        text = self.page("glance.md")
+        self.assertNotIn("a small dial per window", text)
+        self.assertNotIn("a row per window,", text)
+        self.assertIn("first threshold", text)
+
     def test_internal_links_resolve(self) -> None:
         for path in sorted(DOCS.glob("*.md")):
             for target in _relative_targets(path.read_text(encoding="utf-8")):
@@ -178,6 +201,14 @@ class ReadmeTest(unittest.TestCase):
         positions = [block.find(command) for command in INSTALL_COMMANDS]
         self.assertNotIn(-1, positions)
         self.assertEqual(positions, sorted(positions))
+
+    def test_readme_claims_match_the_code(self) -> None:
+        text = README.read_text(encoding="utf-8")
+        # A scheduled reset notifies only for a weekly window or a limit you had reached (sentinel.py), and the panel
+        # shows the glance windows, not every window.
+        self.assertIn("when a weekly limit resets or a limit is reset early", text)
+        self.assertNotIn("when a limit resets", text)
+        self.assertNotIn("for every window, in the panel", text)
 
     def test_readme_points_to_the_docs(self) -> None:
         targets = set(_relative_targets(README.read_text(encoding="utf-8")))

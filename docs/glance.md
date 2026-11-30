@@ -1,6 +1,6 @@
 # At a glance
 
-Tokenoia shows both providers' limits in the panel, on the desktop and in the tray. This page covers the KDE widget, its looks and themes, and the tray on KDE and GNOME.
+Tokenoia shows both providers' limits in the panel, on the desktop and in the tray. This page covers the KDE widget, its looks and themes, the tray on KDE and GNOME, and the notifications.
 
 ## The widget (KDE Plasma 6)
 
@@ -8,7 +8,7 @@ Tokenoia shows both providers' limits in the panel, on the desktop and in the tr
 
 ### In the panel
 
-Right-click the panel, choose "Add Widgets…", then Tokenoia. The widget shows each provider's letter, C for Claude and X for Codex, and a small dial per window:
+Right-click the panel, choose "Add Widgets…", then Tokenoia. The widget shows each provider's letter, C for Claude and X for Codex, and a small dial for each of its main windows (5-hour, weekly or monthly), plus any other window once it passes the first threshold. In the Bars look, each gets a short bar with its percentage.
 
 ![The panel readout: Claude's and Codex's letters, each with a small dial for the 5-hour and the weekly window](assets/panel.png){ width="210" }
 
@@ -40,7 +40,7 @@ A mark on each window shows how much of the window has passed. Past this mark, y
 
 ## The tray
 
-The service also has a tray item, with the same numbers. Its menu lists a row per window, your reset credits and the offers you haven't used, then "Refresh" and "Settings…".
+The service also has a tray item, with the same numbers. Its menu lists a row for each window the panel shows, a line for your Codex reset credits and one per offer you haven't used, then "Refresh" and "Settings…".
 
 ### On KDE
 
@@ -55,3 +55,15 @@ The label sits in the top bar, like `C 34% · X 22%`: each provider's letter and
 "Settings…" opens `~/.config/tokenoia/config.toml` in your default editor. Tokenoia makes the file from a commented template the first time. Restart Tokenoia to apply a change: `systemctl --user restart tokenoia`.
 
 To choose when the tray item shows, set `show` under `[tray]` (see [Configuration](configuration.md)).
+
+## Notifications
+
+The service sends a desktop notification:
+
+- when a limit reaches 80 % or 95 % (your `thresholds`), and when you reach it;
+- when a weekly limit resets, or a limit you had reached comes back;
+- when a limit is reset early;
+- when Codex grants a new reset credit, and once, the first time Tokenoia reads them, with the count of your unused Codex reset credits;
+- 72 h, 24 h and 1 h before an offer you added or a Codex reset credit expires.
+
+During [quiet hours](configuration.md#quiet-hours) they wait for the morning, and with a shared folder only one of [two machines](two-machines.md) sends them.

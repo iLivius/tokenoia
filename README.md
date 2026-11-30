@@ -11,9 +11,9 @@ Tokenoia shows how much of your Claude Code and Codex usage is left, and when it
 
 ## What you get
 
-- **A KDE Plasma widget:** dials or bars for every window, in the panel or on the desktop.
+- **A KDE Plasma widget:** dials or bars for each provider's main windows in the panel, and every window in its popup and on the desktop.
 - **A tray readout** on KDE and GNOME, with the same numbers and a menu.
-- **Notifications** at 80 % and 95 % of a limit, when you reach one, and when a limit resets.
+- **Notifications** at 80 % and 95 % of a limit, when you reach one, and when a weekly limit resets or a limit is reset early.
 - **Reminders** 72 h, 24 h and 1 h before a free reset or a Codex reset credit expires.
 
 <p align="center"><img src="docs/assets/popup-cockpit.png" alt="The popup in the Cockpit look: a dial per window for Claude and Codex, their reset times, and the reset credits and offers" width="442"></p>
