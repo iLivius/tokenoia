@@ -299,6 +299,27 @@ class DocsPicturesTest(unittest.TestCase):
         # Everyone else sees the flame flicker.
         self.assertIn("animation", text)
 
+    def test_banner_flicker_stops_within_five_seconds(self) -> None:
+        # Motion that lasts more than 5 s needs a way to pause it (WCAG 2.2.2), and an image has none, so the flame
+        # flickers a few times and comes to rest in its normal pose.
+        root = ET.fromstring(BANNER.read_text(encoding="utf-8"))
+        css = "".join(element.text or "" for element in root.iter() if element.tag.rsplit("}", 1)[-1] == "style")
+        declarations = re.findall(r"animation:\s*([^;]+);", css)
+        self.assertTrue(declarations)
+        for declaration in declarations:
+            with self.subTest(animation=declaration):
+                tokens = declaration.split()
+                self.assertNotIn("infinite", tokens)
+                times = [float(t[:-2]) / 1000 if t.endswith("ms") else float(t[:-1])
+                         for t in tokens if re.fullmatch(r"\d*\.?\d+m?s", t)]
+                counts = [float(t) for t in tokens if re.fullmatch(r"\d*\.?\d+", t)]
+                duration, delay = (times + [0.0, 0.0])[:2]
+                self.assertLessEqual(delay + duration * (counts[0] if counts else 1), 5)
+        keyframes = re.findall(r"@keyframes\s+\w+\s*\{(.*?)\}\s*\}", css, re.DOTALL)
+        self.assertTrue(keyframes)
+        for body in keyframes:
+            self.assertRegex(body, r"0%,\s*100%\s*\{\s*transform:\s*scale\(1,\s*1\);?\s*\}")
+
     def test_motion_check_sees_motion_outside_the_block(self) -> None:
         banner = BANNER.read_text(encoding="utf-8")
         rule = "    .mid { animation: lick 1.5s infinite; }\n"

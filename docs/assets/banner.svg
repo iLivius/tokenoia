@@ -5,9 +5,9 @@
     @keyframes lick { 0%, 100% { transform: scale(1, 1); } 40% { transform: scale(0.94, 1.08); } 70% { transform: scale(1.04, 0.95); } }
     @media (prefers-reduced-motion: no-preference) {
       .fire, .mid, .core { transform-box: fill-box; transform-origin: 50% 100%; }
-      .fire { animation: flick 2.2s ease-in-out infinite; }
-      .mid { animation: lick 1.5s ease-in-out infinite; }
-      .core { animation: lick 1.1s ease-in-out infinite reverse; }
+      .fire { animation: flick 2.2s ease-in-out 2; }
+      .mid { animation: lick 1.5s ease-in-out 3; }
+      .core { animation: lick 1.1s ease-in-out 4 reverse; }
     }
   </style>
   <rect x="0.5" y="0.5" width="1279" height="319" rx="24" fill="#0e1016" stroke="#2d323a"/>

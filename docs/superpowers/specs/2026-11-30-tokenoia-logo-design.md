@@ -54,7 +54,7 @@ The user chose H2.
   - the flame, upright, its base at (88.98, 64), just below the fill's end, scaled 0.9. It has three layers from the approved sketch: red `#ff5d52`, amber `#ffb224` scaled 1.3 and a pale core `#ffe5a3` scaled 1.7 (exact paths in the plan).
 - **Where it goes:** `docs/assets/logo.svg` holds the mark. MkDocs uses it as the header logo (`theme.logo`, replacing the `material/gauge` icon) and as the favicon (`theme.favicon`), so `favicon.svg` goes.
 - **The banner** (`docs/assets/banner.svg`, 1280 × 320, shown by the README and by Home) keeps its frame, the name and the tagline's layout. The mark takes the place of the two sample dials. The tagline reads "It's not paranoia if your tokens" / "really are burning."
-- **The flicker** (my call; shown live in the sketch, not rejected): in the banner only, the flame flickers gently. Three loops (2.2 s, 1.5 s and 1.1 s) scale each layer from its base, inside `@media (prefers-reduced-motion: no-preference)`, so the flame stays still for anyone who asked for less motion. The header logo and the favicon never move.
+- **The flicker** (my call; shown live in the sketch, not rejected): in the banner only, the flame flickers gently. Three loops (2.2 s, 1.5 s and 1.1 s) scale each layer from its base, inside `@media (prefers-reduced-motion: no-preference)`, so the flame stays still for anyone who asked for less motion. After the review, the user chose to stop it within 5 s, since motion that lasts longer needs a way to pause it (WCAG 2.2.2) and an image has none. The loops run 2, 3 and 4 times (about 4.5 s), then the flame rests in its normal pose. The header logo and the favicon never move.
 - **The tagline elsewhere:** `site_description` in mkdocs.yml takes the new line.
 
 ## Left to the builder
