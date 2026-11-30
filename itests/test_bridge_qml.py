@@ -35,7 +35,7 @@ from tokenoia.state_doc import build_state
 
 QML = Path(__file__).resolve().parent / "qml"
 MODULES = ("org.kde.plasma.workspace.dbus", "org.kde.plasma.plasma5support", "org.kde.kirigami",
-           "org.kde.plasma.components")
+           "org.kde.plasma.components", "org.kde.plasma.core")
 T0 = datetime(2026, 11, 29, 10, 0, tzinfo=UTC)
 OFFER = Offer("o1", Provider.CLAUDE, "Free full reset", datetime(2026, 12, 10, 22, 0, tzinfo=UTC), None, False, T0,
               "m1")
@@ -164,7 +164,10 @@ class BridgeBusTest(unittest.TestCase):
                         XDG_DATA_HOME=str(home / ".local" / "share"), XDG_CACHE_HOME=str(home / ".cache"),
                         XDG_STATE_HOME=str(home / ".local" / "state"), XDG_RUNTIME_DIR=str(runtime),
                         XDG_DATA_DIRS="/usr/local/share:/usr/share", XDG_CONFIG_DIRS="/etc/xdg",
-                        DBUS_SESSION_BUS_ADDRESS=self.address, QT_QPA_PLATFORM="offscreen")
+                        DBUS_SESSION_BUS_ADDRESS=self.address, QT_QPA_PLATFORM="offscreen",
+                        # As in make test-qml: XHR may read file://, so tst_fullview.qml can read the Python suite's
+                        # sample view.
+                        QML_XHR_ALLOW_FILE_READ="1")
 
     def run_qml(self, name: str) -> None:
         """Run one QML test file and fail with the runner's output unless every test in it passes."""

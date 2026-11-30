@@ -83,9 +83,19 @@ PlasmoidItem {
 
             // Wired as the fullRepresentation above is, but on its own background.
             mainItem: FullView {
+                id: ownView
+
                 // The dialog takes its size from its content.
                 width: Layout.preferredWidth
                 height: Layout.preferredHeight
+                // It also sets the view to its window's size whenever the window is resized, as the compositor may do
+                // with a size from before the content grew, which would cut the footer off. The view then takes its
+                // height back once that is over, and the window follows; not past the screen, where the window may
+                // rightly stop.
+                onHeightChanged: {
+                    if (height < Layout.preferredHeight && Layout.preferredHeight <= Screen.desktopAvailableHeight)
+                        Qt.callLater(ownView.fitHeight)
+                }
                 doc: bridge.doc
                 serviceUp: bridge.serviceUp
                 errorText: bridge.errorText
@@ -100,6 +110,10 @@ PlasmoidItem {
                 onThemeChosen: choice => Plasmoid.configuration.theme = choice
                 onTransparencyRequested: anchor => popover.open(anchor)
                 onConfigureRequested: Plasmoid.internalAction("configure")?.trigger()
+
+                function fitHeight() {
+                    height = Qt.binding(() => Layout.preferredHeight)
+                }
 
                 // Window-wide, as in the transparency popover, so Esc works whichever control has focus. An open ⋮
                 // menu takes the Esc first, and closes itself.
@@ -120,6 +134,9 @@ PlasmoidItem {
         // Plasma's popup never shows in this theme, neither beside the own popup nor instead of it.
         root.expanded = false
         if (open) {
+            // Laid out first, the view gives the dialog the size of what it shows now, not of what it showed when the
+            // popup was last open (FullView.layOut).
+            (root.ownPopup.mainItem as FullView)?.layOut()
             root.ownPopup.visible = true
             // A Plasma dialog doesn't activate itself, and without focus neither Esc nor a click outside reaches it.
             root.ownPopup.requestActivate()

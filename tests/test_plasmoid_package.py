@@ -150,6 +150,22 @@ class PlasmoidPackageTest(unittest.TestCase):
         self.assertLess(closed, own_path.index("ownPopup.visible = true"))
         self.assertLess(closed, own_path.index("ownPopup.visible = false"))
 
+    def test_own_popup_opens_at_its_content_size(self) -> None:
+        """The own popup takes its size from its view. A hidden window's items are laid out only once it draws, so the
+        view lays itself out before the popup shows (itests/qml/tst_fullview.qml checks FullView's side); and when the
+        dialog sets the view to a smaller window's size, the view takes its height back once that is over."""
+        main = (UI / "main.qml").read_text(encoding="utf-8")
+        route = _block(main, "function setPopupOpen(open: bool) {")
+        self.assertIn(".layOut()", route)
+        self.assertLess(route.index(".layOut()"), route.index("ownPopup.visible = true"))
+        view = _block(_block(main, "PlasmaCore.Dialog {"), "mainItem: FullView {")
+        for line in ("width: Layout.preferredWidth", "height: Layout.preferredHeight"):
+            self.assertIn(line, _own_lines(view))
+        heal = _block(view, "onHeightChanged: {")
+        for word in ("height < Layout.preferredHeight", "Qt.callLater("):
+            self.assertIn(word, heal)
+        self.assertIn("height = Qt.binding(() => Layout.preferredHeight)", view)
+
 
 if __name__ == "__main__":
     unittest.main()

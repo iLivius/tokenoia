@@ -74,6 +74,21 @@ Item {
     Layout.preferredHeight: content.implicitHeight + 2 * padY
     Layout.minimumHeight: Layout.preferredHeight
 
+    // Lays the view out now rather than when its window next draws. Qt lays a window's items out only as it draws
+    // them, so in a hidden window, as the panel's own popup is until it opens, the view keeps the size it had when last
+    // shown. main.qml has it lay itself out just before that popup opens, so the popup opens at the size of what it
+    // shows instead of resizing once it is on screen.
+    function layOut() {
+        _layOut(root)
+    }
+
+    // Children first, so every column and row already has its children's final sizes when it places them.
+    function _layOut(item: Item) {
+        for (let i = 0; i < item.children.length; i++)
+            _layOut(item.children[i])
+        item.ensurePolished()
+    }
+
     // One look and one theme are checked at a time, and picking the checked one again leaves it checked.
     T.ButtonGroup { id: lookChoices }
     T.ButtonGroup { id: themeChoices }
