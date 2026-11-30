@@ -14,7 +14,7 @@ log = logging.getLogger(__name__)
 
 HEADER = "# Tokenoia settings. Uncomment a line to change it, then restart Tokenoia: systemctl --user restart tokenoia"
 
-# Matches the README's Configuration block, plus redeem_enabled, which stays off until Phase 3.
+# Matches the README's Configuration block. redeem_enabled is left out on purpose: it stays off until Phase 3.
 TEMPLATE = HEADER + """
 
 # mute_notifications = false    # true records notifications as sent without showing them
@@ -37,7 +37,6 @@ TEMPLATE = HEADER + """
 # enabled = true                # false switches Codex off
 # binary = ""                   # a Codex copy to use instead of the one found
 # home = ""                     # CODEX_HOME, when you use one
-# redeem_enabled = false        # lets the API redeem credits; stays off until the settings window
 """
 
 

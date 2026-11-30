@@ -26,7 +26,10 @@ class OpenSettingsTest(unittest.TestCase):
         self.assertTrue(HEADER.startswith("# Tokenoia settings. Uncomment a line to change it, then restart "
                                           "Tokenoia: systemctl --user restart tokenoia"))
         for table, key, _, _ in _KEYS:
+            if key == "redeem_enabled":   # off until Phase 3, so the template does not invite switching it on
+                continue
             self.assertRegex(text, rf"(?m)^# {key} = ", f"{table}.{key}")
+        self.assertNotIn("redeem_enabled", text)
         for table in ("claude", "codex", "tray"):
             self.assertIn(f"# [{table}]", text)
         self.assertEqual(self.launched, [(self.path.as_uri(), "kwin-7")])

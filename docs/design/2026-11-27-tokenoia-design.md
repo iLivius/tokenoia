@@ -361,7 +361,7 @@ Tokenoia runs as three processes:
 ### 7.6 Notifications (decided)
 
 **Delivery**
-- The service sends them over `org.freedesktop.Notifications`, and stays on the bus so action buttons keep working;
+- The service sends them over `org.freedesktop.Notifications`, and stays on the bus so action buttons keep working.
 - The desktop-entry hint is the app id.
 - A `default` action opens the dashboard, plus at most two buttons: "Open dashboard" and "Snooze 1 h".
 - Never redeem from a notification.
