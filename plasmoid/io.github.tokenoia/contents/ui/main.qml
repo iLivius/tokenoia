@@ -74,12 +74,19 @@ PlasmoidItem {
         sourceComponent: PlasmaCore.Dialog {
             id: ownDialog
 
+            // How many times the view has taken its height back since the popup last opened (see its onHeightChanged).
+            property int refits: 0
+
             visible: false
             visualParent: root.compactRepresentationItem
             location: Plasmoid.location
             backgroundHints: PlasmaCore.Dialog.NoBackground
             flags: Qt.WindowStaysOnTopHint
             hideOnWindowDeactivate: true
+            onVisibleChanged: {
+                if (ownDialog.visible)
+                    ownDialog.refits = 0
+            }
 
             // Wired as the fullRepresentation above is, but on its own background.
             mainItem: FullView {
@@ -90,10 +97,12 @@ PlasmoidItem {
                 height: Layout.preferredHeight
                 // It also sets the view to its window's size whenever the window is resized, as the compositor may do
                 // with a size from before the content grew, which would cut the footer off. The view then takes its
-                // height back once that is over, and the window follows; not past the screen, where the window may
-                // rightly stop.
+                // height back once that is over, and the window follows. It tries three times an opening at most, in
+                // case something keeps the window short for reasons of its own, and never past the screen, where the
+                // window may rightly stop.
                 onHeightChanged: {
-                    if (height < Layout.preferredHeight && Layout.preferredHeight <= Screen.desktopAvailableHeight)
+                    if (height < Layout.preferredHeight && Layout.preferredHeight <= Screen.desktopAvailableHeight
+                            && ownDialog.refits < 3)
                         Qt.callLater(ownView.fitHeight)
                 }
                 doc: bridge.doc
@@ -112,7 +121,10 @@ PlasmoidItem {
                 onConfigureRequested: Plasmoid.internalAction("configure")?.trigger()
 
                 function fitHeight() {
-                    height = Qt.binding(() => Layout.preferredHeight)
+                    if (height < Layout.preferredHeight) {
+                        ownDialog.refits++
+                        height = Qt.binding(() => Layout.preferredHeight)
+                    }
                 }
 
                 // Window-wide, as in the transparency popover, so Esc works whichever control has focus. An open ⋮

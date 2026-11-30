@@ -166,6 +166,21 @@ class PlasmoidPackageTest(unittest.TestCase):
             self.assertIn(word, heal)
         self.assertIn("height = Qt.binding(() => Layout.preferredHeight)", view)
 
+    def test_own_popup_refits_at_most_three_times(self) -> None:
+        """The view takes its height back at most three times an opening, so a window held short for reasons of its
+        own can't keep the two resizing each other; a new opening gives it three tries again."""
+        main = (UI / "main.qml").read_text(encoding="utf-8")
+        dialog = _block(main, "PlasmaCore.Dialog {")
+        self.assertIn("property int refits: 0", _own_lines(dialog))
+        reset = _block(dialog, "onVisibleChanged: {")
+        for word in ("if (ownDialog.visible)", "ownDialog.refits = 0"):
+            self.assertIn(word, reset)
+        view = _block(dialog, "mainItem: FullView {")
+        self.assertIn("ownDialog.refits < 3", _block(view, "onHeightChanged: {"))
+        fit = _block(view, "function fitHeight() {")
+        self.assertIn("ownDialog.refits++", fit)
+        self.assertLess(fit.index("ownDialog.refits++"), fit.index("height = Qt.binding("))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -52,10 +52,13 @@ Item {
         "sh -c 'command -v tokenoia >/dev/null && exec tokenoia status --json || exec \"$HOME/.local/bin/tokenoia\" status --json'"
 
     property bool _answered: false
-    // Each GetSnapshot belongs to a round, and only the current round's answer counts. A round given up on (by the
-    // guard, or when the watcher sees the name go) or replaced by a newer call is dropped, so no round counts twice and
-    // an older document never replaces a newer one.
+    // The latest GetSnapshot round and where it stands: "waiting" for its answer, "late" once the guard has given it up,
+    // or "done". Only the latest round counts, and only once. When the guard gives a round up the bridge falls back,
+    // but an answer that still comes for that round counts as any answer does, unless a newer round has started, so a
+    // service slower than the guard isn't shown as down until the next poll. Everything else that comes late is
+    // dropped: no round counts twice, and an older document never replaces a newer one.
     property int _round: 0
+    property string _roundState: "done"
     // The throttle: `_latest` is always the newest document, `doc` is what the views were last given.
     property var _latest: null
     property bool _hasPending: false
@@ -127,30 +130,43 @@ Item {
     // One round: GetSnapshot, or the fallback when it fails. It replaces the round in flight, if any.
     function _poll() {
         const round = ++root._round;
+        root._roundState = "waiting";
         callGuard.restart();
         _call("GetSnapshot", [], "", function (reply) {
-            if (round !== root._round) {
-                return;
-            }
             const text = reply ? _unwrap(reply.value) : undefined;
-            if (typeof text !== "string") {
-                _fail();
-                return;
-            }
-            callGuard.stop();
-            root._answered = true;
-            cli.disconnectSource(root._fallbackCommand);
-            _accept(text, true);
-            // Again after every answer: a claim sent while the service was starting is lost (its name comes before
-            // its object), and the service drops a claim that goes 5 minutes without one.
-            if (root.announce) {
-                setWidgetActive(true);
+            if (typeof text === "string") {
+                _roundAnswered(round, text);
+            } else {
+                _roundFailed(round);
             }
         }, function (reply) {
-            if (round === root._round) {
-                _fail();
-            }
+            _roundFailed(round);
         });
+    }
+
+    // `round` was answered. The answer counts while that round is the latest and not done, even once the guard gave it
+    // up.
+    function _roundAnswered(round, text) {
+        if (round !== root._round || root._roundState === "done") {
+            return;
+        }
+        root._roundState = "done";
+        callGuard.stop();
+        root._answered = true;
+        cli.disconnectSource(root._fallbackCommand);
+        _accept(text, true);
+        // Again after every answer: a claim sent while the service was starting is lost (its name comes before its
+        // object), and the service drops a claim that goes 5 minutes without one.
+        if (root.announce) {
+            setWidgetActive(true);
+        }
+    }
+
+    // `round` failed. That counts only while the round is the latest and still waiting.
+    function _roundFailed(round) {
+        if (round === root._round && root._roundState === "waiting") {
+            _fail();
+        }
     }
 
     // Asks now, and again after retryMs unless the service has answered by then: a call made while Plasma is still
@@ -161,10 +177,10 @@ Item {
         _poll();
     }
 
-    // The round in flight failed or is given up on, so its answer, should one still come, is dropped; or the service
-    // is gone. Until it answers again the data comes from the fallback.
-    function _fail() {
-        root._round++;
+    // The latest round failed, or the service is gone; `late` when it is the guard that gave the round up, so that its
+    // answer still counts should it come. Until the service answers again the data comes from the fallback.
+    function _fail(late) {
+        root._roundState = late ? "late" : "done";
         callGuard.stop();
         root._answered = false;
         _runFallback();
@@ -247,11 +263,12 @@ Item {
         onTriggered: root._poll()
     }
 
-    // Gives up the round in flight when it goes callTimeoutMs without an answer, so a lost call can't hold up polling.
+    // Gives up the round in flight when it goes callTimeoutMs without an answer, so a lost call can't hold up polling;
+    // the answer still counts should it come later.
     Timer {
         id: callGuard
         interval: root.callTimeoutMs
-        onTriggered: root._fail()
+        onTriggered: root._fail(true)
     }
 
     Timer {
