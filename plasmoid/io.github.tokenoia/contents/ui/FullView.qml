@@ -17,8 +17,8 @@ import "format.js" as Format
 Item {
     id: root
 
-    // From the bridge: the state document (null until one arrives), whether the service is on the bus, and what to
-    // tell the user about it.
+    // From the bridge: the state document (null until one arrives), whether the service is answering, and what to tell
+    // the user about it.
     property var doc: null
     property bool serviceUp: false
     property string errorText: ""
@@ -223,7 +223,7 @@ Item {
             }
         }
 
-        // While the service is off the bus, above the data `tokenoia status --json` saved.
+        // While the service isn't answering, above the data `tokenoia status --json` saved.
         Column {
             visible: !root.serviceUp
             width: parent.width

@@ -267,12 +267,14 @@ The pure pieces import only QtQuick and QtQuick.Shapes, and take their colours a
 ### 8.2 The bridge (`Bridge.qml`)
 
 - **It exposes:** `doc` (the parsed state document), `serviceUp`, `errorText`, `refresh()` and `setWidgetActive(bool)`.
-- **While the service is up** (a `DBusServiceWatcher` on `io.github.tokenoia`):
+- **While the service answers:**
   - it calls `GetSnapshot` at start and every 60 s;
   - a `SignalWatcher` takes `SnapshotChanged`;
   - updates reach the views at most once every 30 s, always keeping the latest document.
-- **While it is down:** it runs `tokenoia status --json` through Plasma5Support's executable engine every 60 s. If the command is missing, it says the service isn't installed.
+- **While it doesn't:** it runs `tokenoia status --json` through Plasma5Support's executable engine every 60 s. If the command is missing, it says the service isn't installed.
 - **`refresh()`** calls `Refresh` for each provider in the view and reports a refusal's wait ("Refresh possible in 40 s").
+
+Changed by the hands-on check (2026-11-30): after a Plasma restart, the panel widget that Plasma restored sent no call at all for minutes and lived on `SnapshotChanged` alone, while the same widget created later polled as it should. So polling no longer waits on the `DBusServiceWatcher`. Every 60 s, and once more 5 s after the start, the bridge calls `GetSnapshot`; when the call fails, or goes 10 s without an answer, it runs the fallback for that round, and a late answer to a round it gave up on is dropped. `serviceUp` now means the service answered the last `GetSnapshot`, and the banner and `refresh()` go by it. The watcher is only a hint: the name appearing asks at once, and its going switches to the fallback at once.
 
 ### 8.3 The views
 

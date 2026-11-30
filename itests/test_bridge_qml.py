@@ -70,11 +70,14 @@ class StandIn:
     It records every call as (method, *arguments). GetSnapshot answers the current document; Refresh refuses with
     REFUSAL; SetWidgetActive answers nothing; MarkOfferUsed marks the offer used and publishes, as the service does:
     the document changes and SnapshotChanged carries it. Every document it sends lists the calls so far under
-    "stand_in", so the QML test can wait for one to arrive.
+    "stand_in", so the QML test can wait for one to arrive. With ignore_first_snapshot it never answers the first
+    GetSnapshot at all, neither with a document nor with an error, as a call lost at Plasma's start would go.
     """
 
-    def __init__(self, address: str):
+    def __init__(self, address: str, ignore_first_snapshot: bool = False):
         self.calls: list[tuple] = []
+        self._ignore_first_snapshot = ignore_first_snapshot
+        self._unanswered: list[Gio.DBusMethodInvocation] = []   # held, so nothing ever answers them
         self._address = address
         self._doc = document(T0, offer_used=False)
         self._context = GLib.MainContext()
@@ -120,6 +123,8 @@ class StandIn:
         # GDBus has checked the method and its argument types against the introspection data.
         self.calls.append((method, *parameters.unpack()))
         match method:
+            case "GetSnapshot" if self._ignore_first_snapshot and self.calls.count(("GetSnapshot",)) == 1:
+                self._unanswered.append(invocation)
             case "GetSnapshot":
                 invocation.return_value(GLib.Variant("(s)", (self._json(),)))
             case "Refresh":
@@ -185,6 +190,23 @@ class BridgeBusTest(unittest.TestCase):
         self.assertIn(("GetSnapshot",), polled)
         self.assertIn(("SetWidgetActive", "42", True), polled)
         self.assertEqual(calls[-2:], [("SetWidgetActive", "42", False), ("GetSnapshot",)])
+
+    def test_bridge_when_the_watcher_misses_the_service(self):
+        stand_in = StandIn(self.address)
+        stand_in.start()
+        self.addCleanup(stand_in.stop)
+        self.run_qml("tst_bridge_unwatched.qml")
+        stand_in.stop()
+        self.assertIn(("SetWidgetActive", "42", True), stand_in.calls)
+
+    def test_bridge_when_the_first_call_is_lost(self):
+        stand_in = StandIn(self.address, ignore_first_snapshot=True)
+        stand_in.start()
+        self.addCleanup(stand_in.stop)
+        self.run_qml("tst_bridge_lost_call.qml")
+        stand_in.stop()
+        self.assertGreaterEqual(stand_in.calls.count(("GetSnapshot",)), 2)
+        self.assertIn(("SetWidgetActive", "42", True), stand_in.calls)
 
     def test_bridge_without_the_service(self):
         self.run_qml("tst_bridge_down.qml")

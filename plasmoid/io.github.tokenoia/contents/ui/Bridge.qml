@@ -1,10 +1,15 @@
 // The widget's only link to the Tokenoia service. It owns the two Plasma modules that carry no
 // stability promise (workspace.dbus, plasma5support), so main.qml and the views stay free of them.
 //
-// Up: the service is on the session bus, so the bridge asks for GetSnapshot at once and every 60 s and
-// listens to SnapshotChanged; in a panel it also claims the tray's place with SetWidgetActive, renewed
-// with every answer. Down: it runs `tokenoia status --json` every 60 s instead. Either way the views see
-// `doc` change at most once per 30 s, and the last document wins.
+// The bridge asks the service for GetSnapshot at once and every 60 s, and listens to SnapshotChanged; in a panel it
+// also claims the tray's place with SetWidgetActive, renewed with every answer. When GetSnapshot fails, or goes 10 s
+// without an answer, it runs `tokenoia status --json` instead. Either way the views see `doc` change at most once per
+// 30 s, and the last document wins.
+//
+// Nothing early decides for good. In the hands-on check (2026-11-30) a widget that Plasma restored at its start never
+// asked at all and lived on SnapshotChanged alone, while the same widget added later polled as it should. So the
+// bridge asks on its own clock whatever the bus watcher says, gives up a call that goes unanswered, and asks again
+// 5 s after the start, as a call made while Plasma is still starting can be lost. The watcher only hurries it along.
 import QtQuick
 import org.kde.plasma.workspace.dbus as DBus
 import org.kde.plasma.plasma5support as P5Support
@@ -15,7 +20,8 @@ Item {
 
     // The parsed state document (null until the first one arrives).
     property var doc: null
-    readonly property bool serviceUp: watcher.registered
+    // Whether the service answered the last GetSnapshot; the banner and Refresh go by it.
+    readonly property bool serviceUp: _answered
     // True when `doc` came from the service, false when it came from the CLI fallback.
     property bool fromService: false
     property string errorText: ""
@@ -28,6 +34,14 @@ Item {
     // 30 s). The bus test (itests/qml/tst_bridge.qml) shortens them.
     property int pollMs: 60000
     property int minGapMs: 30000
+    // How long a GetSnapshot may go unanswered before its round counts as failed, and how soon after the start the
+    // bridge asks again unless the service has answered by then. The bus test (itests/qml/tst_bridge_lost_call.qml)
+    // shortens them.
+    property int callTimeoutMs: 10000
+    property int retryMs: 5000
+    // The name the watcher watches: always the service's, except in the bus test (itests/qml/tst_bridge_unwatched.qml),
+    // which points it at a name nobody owns while the calls still go to the service.
+    property string watchedService: "io.github.tokenoia"
 
     readonly property string _service: "io.github.tokenoia"
     readonly property string _path: "/io/github/tokenoia"
@@ -37,6 +51,11 @@ Item {
     readonly property string _fallbackCommand:
         "sh -c 'command -v tokenoia >/dev/null && exec tokenoia status --json || exec \"$HOME/.local/bin/tokenoia\" status --json'"
 
+    property bool _answered: false
+    // Each GetSnapshot belongs to a round, and only the current round's answer counts. A round given up on (by the
+    // guard, or when the watcher sees the name go) or replaced by a newer call is dropped, so no round counts twice and
+    // an older document never replaces a newer one.
+    property int _round: 0
     // The throttle: `_latest` is always the newest document, `doc` is what the views were last given.
     property var _latest: null
     property bool _hasPending: false
@@ -105,13 +124,22 @@ Item {
         _showNote("Refresh possible in " + Format.countdown(retryAfterS * 1000), Math.max(1, retryAfterS) * 1000);
     }
 
-    function _fetchSnapshot() {
+    // One round: GetSnapshot, or the fallback when it fails. It replaces the round in flight, if any.
+    function _poll() {
+        const round = ++root._round;
+        callGuard.restart();
         _call("GetSnapshot", [], "", function (reply) {
-            const text = reply ? _unwrap(reply.value) : undefined;
-            if (typeof text !== "string") {
-                root.errorText = "Tokenoia's service didn't answer.";
+            if (round !== root._round) {
                 return;
             }
+            const text = reply ? _unwrap(reply.value) : undefined;
+            if (typeof text !== "string") {
+                _fail();
+                return;
+            }
+            callGuard.stop();
+            root._answered = true;
+            cli.disconnectSource(root._fallbackCommand);
             _accept(text, true);
             // Again after every answer: a claim sent while the service was starting is lost (its name comes before
             // its object), and the service drops a claim that goes 5 minutes without one.
@@ -119,8 +147,27 @@ Item {
                 setWidgetActive(true);
             }
         }, function (reply) {
-            root.errorText = "Tokenoia's service didn't answer.";
+            if (round === root._round) {
+                _fail();
+            }
         });
+    }
+
+    // Asks now, and again after retryMs unless the service has answered by then: a call made while Plasma is still
+    // starting, or just as the service takes its name (which comes before its object), can be lost or refused. The
+    // retry, like the guard in _poll, is set before the call, so a call that throws can't skip it.
+    function _pollSoon() {
+        retry.restart();
+        _poll();
+    }
+
+    // The round in flight failed or is given up on, so its answer, should one still come, is dropped; or the service
+    // is gone. Until it answers again the data comes from the fallback.
+    function _fail() {
+        root._round++;
+        callGuard.stop();
+        root._answered = false;
+        _runFallback();
     }
 
     // Parses a document and hands it to the throttle. `fromService` says which path it came from.
@@ -158,28 +205,24 @@ Item {
         }
     }
 
-    function _onServiceChange() {
-        if (root.serviceUp) {
-            cli.disconnectSource(root._fallbackCommand);
-            _fetchSnapshot();
-            if (root.announce) {
-                setWidgetActive(true);
-            }
-        } else {
-            _runFallback();
-        }
-    }
-
-    Component.onCompleted: _onServiceChange()
+    Component.onCompleted: _pollSoon()
     Component.onDestruction: if (root.announce) {
         setWidgetActive(false);
     }
 
+    // A hint only, as at Plasma's start it may report nothing: the name coming asks at once, its going switches to the
+    // fallback at once.
     DBus.DBusServiceWatcher {
         id: watcher
         busType: DBus.BusType.Session
-        watchedService: root._service
-        onRegisteredChanged: root._onServiceChange()
+        watchedService: root.watchedService
+        onRegisteredChanged: {
+            if (watcher.registered) {
+                root._pollSoon();
+            } else {
+                root._fail();
+            }
+        }
     }
 
     // The watcher calls the function named "dbus" + the signal's member on itself, one JS argument per
@@ -196,18 +239,27 @@ Item {
         }
     }
 
+    // Every 60 s, whatever the watcher says.
     Timer {
         interval: root.pollMs
         repeat: true
-        running: root.serviceUp
-        onTriggered: root._fetchSnapshot()
+        running: true
+        onTriggered: root._poll()
+    }
+
+    // Gives up the round in flight when it goes callTimeoutMs without an answer, so a lost call can't hold up polling.
+    Timer {
+        id: callGuard
+        interval: root.callTimeoutMs
+        onTriggered: root._fail()
     }
 
     Timer {
-        interval: root.pollMs
-        repeat: true
-        running: !root.serviceUp
-        onTriggered: root._runFallback()
+        id: retry
+        interval: root.retryMs
+        onTriggered: if (!root.serviceUp) {
+            root._poll();
+        }
     }
 
     // Delivers the newest held document once the 30 s gap has passed.

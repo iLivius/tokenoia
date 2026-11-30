@@ -207,7 +207,7 @@ PlasmoidItem {
         popover.open(root.planar && full ? full.menuAnchor : root)
     }
 
-    // The bridge reads announce and instanceId when the service registers, so they are bound here, before it completes.
+    // The bridge reads announce and instanceId from its first call, made as it completes, so they are bound here.
     Bridge {
         id: bridge
         announce: root.inPanel
