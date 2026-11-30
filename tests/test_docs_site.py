@@ -8,6 +8,8 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from tokenoia import config as tokenoia_config
+
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
 ASSETS = DOCS / "assets"
@@ -29,6 +31,11 @@ NAV = [
     ("Troubleshooting", "troubleshooting.md"),
     ("Development", "development.md"),
 ]
+# The install, in the order the install page and the README's quick start give it.
+INSTALL_COMMANDS = ["make install-user", "tokenoia login claude", "systemctl --user enable --now tokenoia.service",
+                    "tokenoia status"]
+# A Markdown link or image target: ](target) or ](target "title").
+_LINK = re.compile(r'\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
 # One nav entry per line: "  - Title: file.md".
 _NAV_LINE = re.compile(r"^[ \t]*-[ \t]+([^:\n]+):[ \t]+(\S+\.md)[ \t]*$", re.MULTILINE)
 
@@ -46,6 +53,20 @@ def _png_size(path: Path) -> tuple[int, int]:
     if head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
         raise AssertionError(f"{path.name} is not a PNG")
     return struct.unpack(">II", head[16:24])
+
+
+def _code_block_with(text: str, needle: str) -> str:
+    """The first fenced code block that contains needle."""
+    for block in re.findall(r"```[^\n]*\n(.*?)```", text, re.DOTALL):
+        if needle in block:
+            return block
+    raise AssertionError(f"no code block with {needle!r}")
+
+
+def _relative_targets(text: str) -> list[str]:
+    """Link, image and src targets that point into the repository: no scheme, no same-page anchor."""
+    targets = _LINK.findall(text) + re.findall(r'\bsrc="([^"]+)"', text)
+    return [t for t in targets if not re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", t) and not t.startswith("#")]
 
 
 def _css_rules(css: str) -> list[tuple[str, str]]:
@@ -91,6 +112,54 @@ class DocsSiteTest(unittest.TestCase):
         css = EXTRA_CSS.read_text(encoding="utf-8")
         self.assertNotIn("http", css)
         self.assertNotIn("@import", css)
+
+
+class DocsPagesTest(unittest.TestCase):
+    def page(self, name: str) -> str:
+        return (DOCS / name).read_text(encoding="utf-8")
+
+    def test_every_config_key_is_documented(self) -> None:
+        text = self.page("configuration.md")
+        for table, key, _, _ in tokenoia_config._KEYS:
+            # Redeeming stays off until a release adds a confirmation dialog, so the page leaves it out, as the
+            # settings template does.
+            if (table, key) == ("codex", "redeem_enabled"):
+                continue
+            with self.subTest(key=f"{table}.{key}" if table else key):
+                self.assertIn(f"`{key}`", text)
+                if table:
+                    self.assertIn(f"[{table}]", text)
+        self.assertNotIn("redeem_enabled", text)
+
+    def test_every_command_is_documented(self) -> None:
+        text = self.page("use.md")
+        for command in ("tokenoia status", "tokenoia status --json", "tokenoia refresh", "tokenoia login claude",
+                        "tokenoia offers add", "tokenoia offers list", "tokenoia offers used", "tokenoia offers remove"):
+            self.assertIn(command, text)
+
+    def test_install_page_commands(self) -> None:
+        text = self.page("install.md")
+        block = _code_block_with(text, INSTALL_COMMANDS[0])
+        positions = [block.find(command) for command in INSTALL_COMMANDS]
+        self.assertNotIn(-1, positions)
+        self.assertEqual(positions, sorted(positions))
+        for command in ("systemctl --user reset-failed tokenoia", "journalctl --user -u tokenoia"):
+            self.assertIn(command, text)
+
+    def test_internal_links_resolve(self) -> None:
+        for path in sorted(DOCS.glob("*.md")):
+            for target in _relative_targets(path.read_text(encoding="utf-8")):
+                with self.subTest(page=path.name, target=target):
+                    self.assertTrue((path.parent / target.split("#", 1)[0]).exists())
+
+    def test_pages_load_nothing_remote(self) -> None:
+        for path in sorted(DOCS.glob("*.md")):
+            text = path.read_text(encoding="utf-8")
+            with self.subTest(page=path.name):
+                self.assertNotIn("<script", text)
+                self.assertNotIn("<iframe", text)
+                self.assertNotRegex(text, r"!\[[^\]]*\]\(https?:")
+                self.assertNotRegex(text, r'<img[^>]+src="https?:')
 
 
 class DocsPicturesTest(unittest.TestCase):

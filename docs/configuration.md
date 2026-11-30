@@ -1,1 +1,75 @@
 # Configuration
+
+Tokenoia reads its settings from `~/.config/tokenoia/config.toml` when the service starts, so restart it after a change: `systemctl --user restart tokenoia`. Every key is optional. The tray menu's "Settings…" opens the file, and makes it from a commented template the first time.
+
+!!! warning "An invalid file stops the service"
+    A wrong key or value stops the service at its start. A notification and the journal name the file and the key; fix it, then restart the service.
+
+## The keys
+
+### Top level
+
+| Key | Default | What it does |
+|---|---|---|
+| `mute_notifications` | `false` | `true` records notifications as sent without showing them |
+| `quiet_hours` | off | local times like `"22:30-07:30"`; notifications wait for the end (see below) |
+| `thresholds` | `[80, 95]` | the percentages of a limit that send a notification |
+| `role` | `"primary"` | or `"secondary"`: see [Two machines](two-machines.md) |
+| `shared_folder` | none | a folder you already sync: see [Two machines](two-machines.md) |
+
+### `[tray]`
+
+| Key | Default | What it does |
+|---|---|---|
+| `show` | `"auto"` | `"always"`, or `"never"` for no tray item. With `"auto"`, the item hides while a KDE panel widget is in use |
+
+### `[claude]`
+
+| Key | Default | What it does |
+|---|---|---|
+| `enabled` | `true` | `false` switches Claude off |
+| `interval_minutes` | `10` | how often Claude is read, at least 5 |
+| `helper_mode` | `"long-lived"` | or `"on-demand"`: a Claude Code session per read, at most every 15 minutes |
+| `binary` | the copy found | a Claude Code copy to use instead |
+| `config_dir` | none | `CLAUDE_CONFIG_DIR`, when you use one |
+
+### `[codex]`
+
+| Key | Default | What it does |
+|---|---|---|
+| `enabled` | `true` | `false` switches Codex off |
+| `binary` | the copy found | a Codex copy to use instead |
+| `home` | none | `CODEX_HOME`, when you use one |
+
+## The whole file
+
+```toml
+mute_notifications = false    # true records notifications as sent without showing them
+quiet_hours = "22:30-07:30"   # local time; notifications wait for the end. Off by default
+thresholds = [80, 95]         # percent of a limit
+role = "primary"              # or "secondary": see Two machines
+shared_folder = ""            # see Two machines
+
+[tray]
+show = "auto"                 # "always", or "never" for no tray item
+
+[claude]
+enabled = true                # false switches Claude off
+interval_minutes = 10         # at least 5
+helper_mode = "long-lived"    # or "on-demand": a Claude Code session per read, at most every 15 min
+binary = ""                   # a Claude Code copy to use instead of the one found
+config_dir = ""               # CLAUDE_CONFIG_DIR, when you use one
+
+[codex]
+enabled = true                # false switches Codex off
+binary = ""                   # a Codex copy to use instead of the one found
+home = ""                     # CODEX_HOME, when you use one
+```
+
+## Quiet hours
+
+During quiet hours, reminders wait for the morning and then show the time left at that point; one due within the hour, the critical kind, goes out at once. Other notifications (limits crossed, resets, new credits) wait too, but each is dropped 6 h after it happened, or when the limit it is about resets, whichever comes first, so the morning brings no stale news.
+
+## Switching a provider off
+
+A provider you don't use can be switched off with `enabled = false`. Tokenoia then never starts, reads or checks it, sends no notification about it, not even about a missing install, and leaves it out of `tokenoia status` and `tokenoia refresh`. Offers you added yourself still get their reminders.
