@@ -16,6 +16,8 @@ ASSETS = DOCS / "assets"
 README = ROOT / "README.md"
 MKDOCS_YML = ROOT / "mkdocs.yml"
 EXTRA_CSS = ASSETS / "extra.css"
+LOGO = ASSETS / "logo.svg"
+BANNER = ASSETS / "banner.svg"
 PALETTE_JS = ROOT / "plasmoid" / "io.github.tokenoia" / "contents" / "ui" / "palette.js"
 IMAGE_SOURCES = ROOT / "tools" / "docs-images"
 QML_HINT = ("qmltestrunner not found: sudo apt install qt6-declarative-dev-tools qml6-module-qttest "
@@ -76,6 +78,14 @@ def _css_rules(css: str) -> list[tuple[str, str]]:
     return [(selector.strip(), body) for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css)]
 
 
+def _mark(path: Path) -> list[tuple[str, dict[str, str]]]:
+    """Tag and attributes of every element of the file's <g id="mark">, in document order."""
+    root = ET.fromstring(path.read_text(encoding="utf-8"))
+    marks = [element for element in root.iter() if element.get("id") == "mark"]
+    assert len(marks) == 1, f"{path.name} has {len(marks)} elements with id mark"
+    return [(element.tag, dict(element.attrib)) for element in marks[0].iter()]
+
+
 class DocsSiteTest(unittest.TestCase):
     def test_nav_matches_pages(self) -> None:
         nav = [(title.strip(), name) for title, name in _NAV_LINE.findall(MKDOCS_YML.read_text(encoding="utf-8"))]
@@ -84,8 +94,10 @@ class DocsSiteTest(unittest.TestCase):
 
     def test_theme_settings(self) -> None:
         text = MKDOCS_YML.read_text(encoding="utf-8")
-        for setting in ("name: material", "font: false", "scheme: slate"):
+        for setting in ("name: material", "font: false", "scheme: slate", "logo: assets/logo.svg",
+                        "favicon: assets/logo.svg"):
             self.assertRegex(text, rf"(?m)^\s*{re.escape(setting)}\s*$")
+        self.assertNotIn("material/gauge", text)
         # A toggle would add a light scheme. A repository link in the header makes Material fetch the repository's
         # facts from GitHub's API in the reader's browser, and scripts or analytics would load things from the network.
         for absent in ("toggle:", "extra_javascript", "analytics", "repo_url"):
@@ -226,11 +238,30 @@ class DocsPicturesTest(unittest.TestCase):
         self.assertGreaterEqual(_png_size(ASSETS / "desktop.png")[0], 600)
 
     def test_svgs_are_self_contained(self) -> None:
-        for name in ("banner.svg", "favicon.svg"):
+        for name in ("banner.svg", "logo.svg"):
+            self.assertTrue((ASSETS / name).is_file(), name)
             text = (ASSETS / name).read_text(encoding="utf-8")
             tags = {element.tag.rsplit("}", 1)[-1] for element in ET.fromstring(text).iter()}
             self.assertFalse(tags & {"script", "foreignObject", "image"}, name)
             self.assertNotIn("http", text.replace("http://www.w3.org/2000/svg", ""), name)
+            # GitHub shows the README's banner as an image, which follows no link, even to another file.
+            self.assertNotIn("href", text, name)
+
+    def test_every_svg_is_used(self) -> None:
+        users = MKDOCS_YML.read_text(encoding="utf-8") + README.read_text(encoding="utf-8")
+        users += "".join(page.read_text(encoding="utf-8") for page in DOCS.glob("*.md"))
+        self.assertEqual(sorted(p.name for p in ASSETS.glob("*.svg") if f"assets/{p.name}" not in users), [])
+
+    def test_logo_is_square_and_still(self) -> None:
+        self.assertTrue(LOGO.is_file(), "no docs/assets/logo.svg")
+        root = ET.fromstring(LOGO.read_text(encoding="utf-8"))
+        self.assertEqual(root.get("viewBox"), "0 0 128 128")
+        self.assertEqual(root.get("width"), root.get("height"))
+        # The header logo and the favicon never move; only the banner's flame flickers.
+        tags = {element.tag.rsplit("}", 1)[-1] for element in root.iter()}
+        self.assertFalse(tags & {"style", "animate", "animateTransform", "animateMotion", "set"})
+        self.assertLessEqual({"fire", "mid", "core"}, {element.get("class") for element in root.iter()})
+        self.assertTrue(_mark(LOGO))
 
     def test_render_sources_use_the_sample_only(self) -> None:
         sources = sorted(IMAGE_SOURCES.glob("*.qml"))

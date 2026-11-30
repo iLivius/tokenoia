@@ -12,9 +12,8 @@ theme:
     scheme: slate
     primary: custom
     accent: custom
-  favicon: assets/favicon.svg
-  icon:
-    logo: material/gauge
+  favicon: assets/logo.svg
+  logo: assets/logo.svg
   features:
     - navigation.top
     - navigation.footer
