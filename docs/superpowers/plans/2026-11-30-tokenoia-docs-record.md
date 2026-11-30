@@ -15,7 +15,7 @@ Each says what was decided, why, and what it costs if wrong.
 - **Task 4, two more links.** The README's Documentation list also links At a glance and Troubleshooting. Cost: two lines.
 - **Task 4, the guards again.** The README's link and quick-start tests passed on the old README by nature; they guard the rewrite. Cost: none.
 - **Final, a re-grade.** "Per window overstates the panel and tray" went from Minor to Important, because it is the README's first bullet. It was fixed.
-- **Final, a merge gate.** The strict build (`make docs-check`) and a look at the site in a browser are still to do, because MkDocs isn't installed yet; CI's Docs step builds strictly on the next push. Cost: a rendering issue surfaces at merge time.
+- **Final, a merge gate.** The strict build (`make docs-check`) and a look at the site in a browser waited for MkDocs to be installed. Both passed on 2026-11-30, with MkDocs 1.6.1 and Material 9.6.4 from apt (see Verification). Cost: none.
 
 ## Fixed after the review
 
@@ -59,7 +59,7 @@ From the review; none changes what a reader can do.
 - **Publishing.** No deploy workflow and no `site_url`: a non-goal while the repository is private.
 - **The pictures.** Their size is accepted by Task 2's ruling. Re-renders may differ between machines, and the PNGs are committed.
 - **Runner discovery.** It repeats `test-qml`'s, as the plan asked.
-- **Material's phone layout and search** are part of the pending look in a browser.
+- **Material's phone layout and search** were checked in the browser look; both work.
 
 ## Verification
 
@@ -70,4 +70,6 @@ At the fix pass:
 - `make test-integration`: 50 OK;
 - `make docs-images`: 9 passed.
 
-The strict MkDocs build is pending (see the merge gate).
+At the merge gate, once MkDocs was installed:
+- `make docs-check DOCS_STRICT=1`: a clean build, no warnings;
+- the site in a browser (`mkdocs serve`): Home, Install, At a glance, Configuration and Troubleshooting at desktop and tablet widths, Home at phone width, and a search for "quiet hours" (four pages found).
