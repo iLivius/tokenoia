@@ -13,6 +13,7 @@ from tokenoia import config as tokenoia_config
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
 ASSETS = DOCS / "assets"
+README = ROOT / "README.md"
 MKDOCS_YML = ROOT / "mkdocs.yml"
 EXTRA_CSS = ASSETS / "extra.css"
 PALETTE_JS = ROOT / "plasmoid" / "io.github.tokenoia" / "contents" / "ui" / "palette.js"
@@ -160,6 +161,28 @@ class DocsPagesTest(unittest.TestCase):
                 self.assertNotIn("<iframe", text)
                 self.assertNotRegex(text, r"!\[[^\]]*\]\(https?:")
                 self.assertNotRegex(text, r'<img[^>]+src="https?:')
+
+
+class ReadmeTest(unittest.TestCase):
+    def test_readme_is_short(self) -> None:
+        self.assertLessEqual(len(README.read_text(encoding="utf-8").splitlines()), 80)
+
+    def test_readme_links_resolve(self) -> None:
+        for target in _relative_targets(README.read_text(encoding="utf-8")):
+            with self.subTest(target=target):
+                self.assertTrue((ROOT / target.split("#", 1)[0]).exists())
+
+    def test_readme_quick_start_matches_install_page(self) -> None:
+        # The quick start is the install page's block, so the two can't drift apart.
+        block = _code_block_with(README.read_text(encoding="utf-8"), INSTALL_COMMANDS[0])
+        positions = [block.find(command) for command in INSTALL_COMMANDS]
+        self.assertNotIn(-1, positions)
+        self.assertEqual(positions, sorted(positions))
+
+    def test_readme_points_to_the_docs(self) -> None:
+        targets = set(_relative_targets(README.read_text(encoding="utf-8")))
+        for page in ("docs/index.md", "docs/install.md", "docs/configuration.md", "docs/privacy.md"):
+            self.assertIn(page, targets)
 
 
 class DocsPicturesTest(unittest.TestCase):
