@@ -82,3 +82,7 @@ Run with the user's OK at each step: the service reinstalled and restarted, the 
 - The GNOME check, which is the user's: `docs/superpowers/plans/2026-11-29-tokenoia-phase2-gnome-check.md`.
 
 **Suites at e2afcc8:** `make test` 617 OK (1 skipped), `make test-integration` 50 OK, `make test-qml QML_STRICT=1` passed.
+
+## Fixed after the first CI run on GitHub (2026-12-01)
+
+- **CI's package install.** The first run stopped at its first step, because apt was asked for " qt6-declarative-dev-tools", with a leading space. The command continued onto a second line with a trailing backslash, in a plain YAML value, and YAML turns that line break into a space, so the backslash escaped the space instead. The step is now a literal block (`run: |`), which keeps the line break. `tests/test_ci_workflow.py` fails on a trailing backslash outside one; the earlier CI checks only looked for text, and CI had never run before the push. `make test` 618 OK (1 skipped).
