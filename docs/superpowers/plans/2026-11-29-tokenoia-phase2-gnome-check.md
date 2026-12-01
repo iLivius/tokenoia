@@ -33,7 +33,7 @@ Wait up to a minute after the start.
 
 **You should see:** a label in the top bar like `C 34% · X 22%`, with a small icon beside it. `C` is Claude and `X` is Codex. Each number is that provider's fullest window shown at a glance: its main windows (5h, weekly, monthly), and any other window that has reached the lower threshold (80 % by default). A provider that reports no main window shows its fullest window instead. A provider that has not been read yet shows `C –` for a moment.
 
-## 3. The menu and Refresh
+## 3. The menu, Settings and Refresh
 
 Click the label once.
 
@@ -41,11 +41,16 @@ Click the label once.
 - one row per window shown at a glance, like "Claude 5h 34% · resets 14:05";
 - a line like "Codex: 2 resets, next expires in 3 d", if Codex reports reset credits;
 - one line per offer you added and have not used;
-- "Refresh" last.
+- "Refresh";
+- "Settings…" last.
 
-There is no "Open dashboard" and no "Settings": they come in Phase 3.
+There is no "Open dashboard" yet: it comes in Phase 3.
 
-Click "Refresh" and wait up to a minute.
+Click "Settings…".
+
+**You should see:** your text editor opens `~/.config/tokenoia/config.toml`. The first time, Tokenoia writes it from a commented template. Close the editor without changing anything.
+
+Click the label again, then "Refresh", and wait up to a minute.
 
 **You should see:** the menu closes, and the numbers update within a minute. Tokenoia limits reads: Claude at most every 2 minutes (every 15 with `helper_mode = "on-demand"`), Codex every 2 minutes. While Claude has rate-limited the checks, Tokenoia waits for the time Claude named, and Refresh does nothing for Claude. A Refresh inside those gaps changes nothing. If the numbers are the same, wait 2 minutes and try once more before you report it.
 
@@ -68,7 +73,7 @@ tokenoia offers add --provider claude --title "GNOME check" --expires "$(date -u
 **You should see:**
 - the command prints `Added offer` and an id;
 - within a minute, a notification "Claude offer expires in 54 min" (the number may be 55 or 54), with the body "GNOME check expires …" and the time. It is the urgent kind, so it may stay on screen until you close it. If you are in quiet hours (`quiet_hours` in `~/.config/tokenoia/config.toml`), an urgent reminder still shows at once;
-- the offer's line in the tray menu: "GNOME check, expires in …".
+- the offer's line in the tray menu: "Claude: GNOME check, expires in …".
 
 Then remove the test offer, using the id the add command printed:
 
