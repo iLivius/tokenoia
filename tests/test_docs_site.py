@@ -191,9 +191,17 @@ class DocsPagesTest(unittest.TestCase):
         text = self.page("glance.md")
         self.assertIn("## Notifications", text)
         for phrase in ("80 % or 95 %", "when you reach it", "a weekly limit resets", "comes back", "reset early",
-                       "new reset credit", "unused Codex reset credits", "72 h, 24 h and 1 h"):
+                       "new reset credit", "unused Codex reset credits", "72 h, 24 h and 1 h",
+                       "can't read Claude or Codex"):
             self.assertIn(phrase, text)
         self.assertIn("when a weekly limit resets or a limit is reset early", self.page("index.md"))
+
+    def test_failed_reads_are_described(self) -> None:
+        # A read that fails as unavailable is read again after the manual-refresh gap before it shows (service.py),
+        # and the error backoff stops doubling at 60 min (scheduler.py).
+        text = self.page("use.md")
+        self.assertIn("reads again 2 minutes later", text)
+        self.assertIn("at most an hour apart", text)
 
     def test_config_warning_matches_the_code(self) -> None:
         # config.py only logs a key it doesn't know, so a typo never stops the service; a bad value does.

@@ -64,6 +64,7 @@ The service sends a desktop notification:
 - when a weekly limit resets, or a limit you had reached comes back;
 - when a limit is reset early;
 - when Codex grants a new reset credit, and once, the first time Tokenoia reads them, with the count of your unused Codex reset credits;
-- 72 h, 24 h and 1 h before an offer you added or a Codex reset credit expires.
+- 72 h, 24 h and 1 h before an offer you added or a Codex reset credit expires;
+- when Tokenoia can't read Claude or Codex: right away when you need to act, such as signing in again, otherwise only if the problem lasts.
 
 During [quiet hours](configuration.md#quiet-hours) they wait for the morning, and with a shared folder only one of [two machines](two-machines.md) sends them.

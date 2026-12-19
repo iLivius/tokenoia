@@ -41,3 +41,5 @@ tokenoia offers remove ID     # remove one
 ## How often Tokenoia reads
 
 Claude is read every 10 minutes. Codex is read every minute while you use it, otherwise every 5 minutes. A [secondary machine](two-machines.md) reads Claude every 30 minutes and Codex every 5.
+
+When a read fails, Tokenoia reads again 2 minutes later (15 for Claude with `helper_mode = "on-demand"`) before it shows anything, since most failures are one-offs. If that read fails too, the provider's last readings stay on screen, greyed, with the time they're from, and Tokenoia tries again less and less often, at most an hour apart. Problems a second read can't fix, such as an expired sign-in, show at once.
