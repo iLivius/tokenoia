@@ -87,3 +87,18 @@ Run with the user's OK at each step: the service reinstalled and restarted, the 
 
 - **CI's package install.** The first run stopped at its first step, because apt was asked for " qt6-declarative-dev-tools", with a leading space. The command continued onto a second line with a trailing backslash, in a plain YAML value, and YAML turns that line break into a space, so the backslash escaped the space instead. The step is now a literal block (`run: |`), which keeps the line break. `tests/test_ci_workflow.py` fails on a trailing backslash outside one; the earlier CI checks only looked for text, and CI had never run before the push. `make test` 618 OK (1 skipped).
 - **The slow install.** With that fixed, every step passed, but the install took 17 minutes on Phase 2 and 25 on the docs branch: archive.ubuntu.com sent GitHub's runners 165 and 200 MB at about 160 kB/s. The step now points apt at Ubuntu's Azure mirror, which sits next to the runners, before it updates; security.ubuntu.com stays as it was. `tests/test_ci_workflow.py` checks the order. `make test` 619 OK (1 skipped).
+
+## Found in daily use (2026-12-19)
+
+From three weeks of the Phase 2 build on the KDE machine, read from the journal and, read-only, from the local database.
+
+- **A false tray warning at every logout.** "The tray item could not own its bus name" was logged at all 3 service stops since 4 December. Each time, the user manager was exiting, and it stopped the session bus about a second into Tokenoia's own stop. The closed connection ended the tray's name, which GDBus reports the same way as a name another process holds. Two fixes:
+  - the unit is ordered `After=dbus.service`, like the desktop portals and WirePlumber, so the service stops while the bus is still there (`tests/test_install.py`, `UnitTest`);
+  - a closed connection logs "The tray item lost its bus connection" at info level, and the warning stays for a name another process holds (two tests in `itests/test_tray_dbus.py`).
+- **Failed Codex reads.** 46 of 1,505 Codex reads failed between 7 and 19 December (3 %): 45 with "failed to fetch codex rate limits: error sending request" from the app-server, and 1 with no answer.
+  - 41 came hours after any wake, while the Claude reads around them succeeded: the app-server's request failed, and the next read worked.
+  - The other 5 were the first read after a resume or a start, which `_check_resume` and the startup read make at once. In 3 of them Claude failed too, so the network wasn't back yet.
+  - Each failure puts the next read 10 minutes off, and Codex shows its error state until then. Two failures in a row sent "Codex unavailable" 4 times; the last one was a real outage of over an hour.
+  - Claude: 5 of 674 reads failed, all "unavailable", and none was rate-limited.
+  - What to change is the user's decision.
+- **Resource use.** Over a 6.5-day run, the unit used 1 h 47 min of CPU time (about 1.1 % of a core) and peaked at 722 MB of memory, its Claude Code and Codex helpers included.
