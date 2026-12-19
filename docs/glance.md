@@ -48,7 +48,7 @@ The item sits in the tray, and a click opens its menu. It hides among the tray's
 
 ### On GNOME
 
-The label sits in the top bar, like `C 34% · X 22%`: each provider's letter and its fullest window. A single click opens the menu. This needs Ubuntu's AppIndicators extension; without it, Tokenoia sends one "No tray found" notification.
+The label sits in the top bar, like `C 34% · X 22%`: each provider's letter and its fullest window. A single click opens the menu. This needs Ubuntu's AppIndicators extension; without it, Tokenoia sends one "No tray found" notification. The GNOME tray hasn't been tried on a real GNOME desktop yet.
 
 ### Settings…
 

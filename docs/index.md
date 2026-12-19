@@ -6,7 +6,7 @@ Tokenoia shows how much of your Claude Code and Codex usage is left, and when it
 
 ![The popup in the Cockpit look: a dial per window for Claude and Codex, their reset times, and the reset credits and offers](assets/popup-cockpit.png){ width="442" }
 
-Tokenoia is in early development. It supports Ubuntu 26.04 (GNOME) and Kubuntu 26.04 (KDE Plasma), is released under the MIT License, and is not affiliated with Anthropic or OpenAI.
+Tokenoia is in early development, for Ubuntu 26.04 (GNOME) and Kubuntu 26.04 (KDE Plasma). It is in daily use on KDE Plasma but hasn't been tried on GNOME yet. It is released under the MIT License and is not affiliated with Anthropic or OpenAI.
 
 ## Where to next
 

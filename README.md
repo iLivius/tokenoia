@@ -48,4 +48,4 @@ Tokenoia never reads, stores or sends your login tokens, makes no network reques
 
 ## Status
 
-Tokenoia is in early development, for Ubuntu 26.04 (GNOME) and Kubuntu 26.04 (KDE Plasma). It is not affiliated with Anthropic or OpenAI. It is released under the [MIT License](LICENSE).
+Tokenoia is in early development, for Ubuntu 26.04 (GNOME) and Kubuntu 26.04 (KDE Plasma). It is in daily use on KDE Plasma but hasn't been tried on GNOME yet. It is not affiliated with Anthropic or OpenAI. It is released under the [MIT License](LICENSE).
