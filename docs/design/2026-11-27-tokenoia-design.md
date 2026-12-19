@@ -238,6 +238,7 @@ Tokenoia runs as three processes:
 - Every 10 min by default (configurable, minimum 5 min).
 - A manual refresh is allowed at most once every 2 min.
 - On errors, back off exponentially up to 60 min.
+- A read that fails as unavailable while Claude shows no problem is read again once, after the manual-refresh gap (2 min; 15 min with the on-demand helper), before the failure shows or the backoff starts (11).
 - When Claude Code reports a lockout ("rate limited until …"), show that time and wait.
 
 **Process model**
@@ -284,6 +285,7 @@ Tokenoia runs as three processes:
 **Polling `account/rateLimits/read`**
 - Every 60 s while Codex usage is changing (active), otherwise every 5 min.
 - One request in flight; schedule the next one only after the previous completes; 15 s client timeout.
+- A read that fails as unavailable while Codex shows no problem is read again once, 2 min later, before the failure shows or the backoff starts (11).
 - Routinely pass `excludeResetCreditDetails: true`. If an older server rejects it, retry without params.
 - Do a full read with credit details at startup, every 30 min, whenever `availableCount` changes, and when the dashboard's credits panel opens.
 - Never set `supportsLunaReserve`.
@@ -672,3 +674,6 @@ The user often runs Tokenoia on both machines at once, with the same accounts. E
 
 **From the user, docs, 2026-11-30**
 - A shorter README and MkDocs documentation, in the Cockpit palette: the widget's own Dark colours. Design in docs/superpowers/specs/2026-11-30-tokenoia-docs-design.md.
+
+**From the user, daily use, 2026-12-19**
+- A read that fails as "unavailable" while its provider shows no problem is read again once, after the manual-refresh gap, before the failure shows, starts the backoff or counts toward a notification. Failed reads that come before that second read is due are held back too; a resume, or fresh limits from a rate-limits update, starts over (7.3, 7.4). Why, and what was weighed: the Phase 2 record, "Found in daily use".
