@@ -124,6 +124,7 @@ class Service:
         self._reading: dict[Provider, tuple[asyncio.Task, bool]] = {}   # the read in flight, and whether it is full
         self._read_end: dict[Provider, datetime] = {}   # when this run's latest read ended
         self._next_due: dict[Provider, datetime] = {}
+        self._retry_pending: set[Provider] = set()   # whose failed read was held back: the next read is taken as is
         self._wake = {p: asyncio.Event() for p in Provider}
         self._backoff = {CLAUDE: self._claude_backoff(), CODEX: Backoff(self._cadence.codex_idle)}
         self._codex_full_wanted = True   # a full read at startup, and after a sign-in
@@ -189,7 +190,8 @@ class Service:
         return sent
 
     async def read_now(self, provider: Provider, with_credit_details: bool = False) -> ProviderSnapshot:
-        """Read provider now and return the snapshot as stored.
+        """Read provider now and return the snapshot as stored; a failure held back for a second read (_hold_back)
+        comes back unstored, in whole seconds all the same.
 
         Reads of a provider run one at a time. A call that finds one in flight waits for it, and returns its snapshot
         when it was a full read or when this call needs no credit details; otherwise it then runs a full read of its
@@ -238,8 +240,7 @@ class Service:
         waits = [timedelta(0)]
         started = self._meta_time(f"last_read_started:{p}")
         if started is not None:
-            gap = manual_refresh_gap(self._config) if p is CLAUDE else CODEX_REFRESH_GAP
-            waits.append(min(started, now) + gap - now)
+            waits.append(min(started, now) + self._refresh_gap(p) - now)
         latest = self._store.latest_snapshot(p) if p is CLAUDE else None
         if latest is not None and latest.health.code == "rate-limited" and latest.health.retry_at is not None:
             waits.append(latest.health.retry_at - now)
@@ -310,7 +311,8 @@ class Service:
                 del self._reading[p]
 
     async def _read(self, p: Provider, full: bool) -> ProviderSnapshot:
-        """Read p and run the result through the flow. While closing, the snapshot is neither stored nor notified."""
+        """Read p and run the result through the flow, unless _hold_back holds it back. While closing, the snapshot is
+        neither stored nor notified."""
         started = self._clock.now()
         prev = self._store.latest_snapshot(p)
         prev_ok = self._store.latest_snapshot(p, healthy_only=True)
@@ -326,6 +328,8 @@ class Service:
             snapshot = _failed_read(p, self._clock.now())
         if self._closing:
             return snapshot
+        if self._hold_back(p, snapshot, full, prev):
+            return snapshot_from_dict(snapshot_to_dict(snapshot))   # in whole seconds, as a stored read would be
         return self._take(p, snapshot, full, prev, prev_ok)
 
     def _take(self, p: Provider, snapshot: ProviderSnapshot, full: bool, prev: ProviderSnapshot | None,
@@ -338,10 +342,12 @@ class Service:
         snapshot = snapshot_from_dict(snapshot_to_dict(snapshot))   # whole seconds, exactly as stored
         now = snapshot.taken_at
         delay = None
-        if read and snapshot.health.ok:
-            self._backoff[p].reset()
-        elif read:
-            delay = self._backoff[p].failure()
+        if read:
+            self._retry_pending.discard(p)
+            if snapshot.health.ok:
+                self._backoff[p].reset()
+            else:
+                delay = self._backoff[p].failure()
         if not snapshot.health.ok:
             snapshot = _as_stored_unhealthy(snapshot, prev, prev_ok, delay if p is CLAUDE else None)
         self._store.add_snapshot(snapshot)
@@ -383,6 +389,30 @@ class Service:
                 self._codex_full_wanted = False
             due = end + (delay if delay is not None else self._codex_interval(snapshot, end))
         self._next_due[p] = due
+
+    def _hold_back(self, p: Provider, snapshot: ProviderSnapshot, full: bool, prev: ProviderSnapshot | None) -> bool:
+        """Hold back a read that failed as unavailable while p shows no problem (prev, the latest stored snapshot, is
+        healthy or missing): store and notify nothing, and read p again _refresh_gap(p) after it, in full if this read
+        was. The read after that is taken as it comes. Return whether snapshot was held back.
+
+        In daily use most such failures were one-offs: errors of Codex's own requests, and reads made before the
+        network was back after a suspend. A lasting failure shows a gap later, and notifies at the stored read after.
+        """
+        if (snapshot.health.ok or snapshot.health.code != "unavailable" or p in self._retry_pending
+                or (prev is not None and not prev.health.ok)):
+            return False
+        self._retry_pending.add(p)
+        gap = self._refresh_gap(p)
+        self._read_end[p] = snapshot.taken_at
+        self._next_due[p] = snapshot.taken_at + gap
+        if p is CODEX and full:
+            self._codex_full_wanted = True
+        log.info("A %s read failed: reading again in %d min before showing it", p.display, gap // timedelta(minutes=1))
+        return True
+
+    def _refresh_gap(self, p: Provider) -> timedelta:
+        """The least time between a read of p and a manual refresh; a held-back failure's second read waits as long."""
+        return manual_refresh_gap(self._config) if p is CLAUDE else CODEX_REFRESH_GAP
 
     def _codex_interval(self, snapshot: ProviderSnapshot, now: datetime) -> timedelta:
         headline = next((w.key for w in snapshot.windows if w.is_headline), None)
@@ -497,8 +527,9 @@ class Service:
 
     def _check_resume(self, now: datetime) -> None:
         """Read again after a suspend: wall time that ran on more than RESUME_JUMP past monotonic time since the last
-        tick. Codex reads at once, Claude only when its read is due; with a shared folder, a pull, and a primary holds
-        notifications for STARTUP_HOLD."""
+        tick. Codex reads at once, Claude only when its read is due; a failure held back before the suspend is
+        forgotten, so a failed read after it gets a second read of its own. With a shared folder, a pull, and a primary
+        holds notifications for STARTUP_HOLD."""
         mono = self._monotonic()
         last, self._last_tick = self._last_tick, (now, mono)
         if last is None:
@@ -508,6 +539,7 @@ class Service:
             return
         log.info("The clock moved %d min further than the time that passed: reading again",
                  gained // timedelta(minutes=1))
+        self._retry_pending.clear()
         if self._codex is not None:
             self._spawn(self.read_now(CODEX, with_credit_details=self._codex_full_due(now)))
         if self._claude is not None and self._due(CLAUDE, now) <= now:
