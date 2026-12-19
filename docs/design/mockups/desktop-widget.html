@@ -1,0 +1,81 @@
+<h2 class="sr-only">Mockup of the Tokenoia desktop widget on the KDE desktop, in light, dark and transparent themes, in the Cockpit and Bars looks, with a right-click menu.</h2>
+<style>
+.tk{position:relative;padding:.25rem 0 .5rem}
+.tk *{box-sizing:border-box}
+.tk .num{font-variant-numeric:tabular-nums}
+.tk .seg{display:inline-flex;border:0.5px solid var(--border-strong);border-radius:var(--radius);overflow:hidden}
+.tk .seg button{border:0;border-radius:0;padding:4px 10px;font-size:13px;background:transparent;color:var(--text-secondary)}
+.tk .seg button.on{background:var(--bg-accent);color:var(--text-accent)}
+.tk .tkm{position:absolute;z-index:30;min-width:210px;padding:4px 0;border-radius:6px;font-size:13px}
+.tk .mi{position:relative;padding:5px 16px 5px 30px;cursor:default;white-space:nowrap}
+.tk .mi:hover{background:var(--hi);color:var(--ht)!important}
+.tk .mh{padding:6px 16px 2px 30px;font-size:11px}
+.tk .tkp{position:absolute;z-index:31;width:240px;padding:10px 12px;border-radius:6px}
+</style>
+<div class="tk" id="tkD">
+<div id="tkD-c" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px"></div>
+<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;padding:0 16px;font-size:12px;color:var(--text-secondary);margin-bottom:4px"><span>Light</span><span>Dark</span><span>Transparent</span></div>
+<div id="tkD-d" style="position:relative;border-radius:12px;overflow:hidden"></div>
+</div>
+<script>
+(()=>{
+const S={look:'cockpit',theme:'glass',alpha:60};
+const T=['light','dark','glass'];let cur=-1;
+const PAL={light:{bg:'#ffffff',bg2:'#f2f3f5',tx:'#1c1f24',mu:'#5d6570',tr:'#e1e4e8',bd:'#d6dae0',ok:'#1f6feb',wa:'#b45f00',waf:'#f0a020',cr:'#cf2e2e',crf:'#e5484d',pace:'#1c1f24',face:'#fafaf7',bez:'#c9ced6',tick:'#4a5059',hot:'#fff1dc'},
+dark:{bg:'#16181d',bg2:'#262a31',tx:'#eef0f3',mu:'#9ba4b0',tr:'#2d323a',bd:'#30353e',ok:'#4cc2ff',wa:'#ffb224',cr:'#ff5d52',pace:'#ffffff',face:'#0b0d11',bez:'#2f343c',tick:'#bfc6cf',hot:'#3a2c12'},
+glass:{bg:'rgba(14,16,22,@)',bg2:'rgba(255,255,255,.1)',tx:'#ffffff',mu:'rgba(255,255,255,.8)',tr:'rgba(255,255,255,.26)',bd:'rgba(255,255,255,.2)',ok:'#7fd6ff',wa:'#ffc75a',cr:'#ff8178',pace:'#ffffff',face:'rgba(0,0,0,.25)',bez:'rgba(255,255,255,.3)',tick:'rgba(255,255,255,.85)',hot:'rgba(255,199,90,.2)'}};
+const MP={light:{bg:'#ffffff',tx:'#232629',mu:'#6c737a',bd:'#bfc4c9',hi:'#3daee9',ht:'#ffffff'},dark:{bg:'#292c30',tx:'#fcfcfc',mu:'#a3abb3',bd:'#4a4f55',hi:'#3daee9',ht:'#ffffff'}};
+const R=Math.PI/180,AN=p=>150+2.4*Math.max(0,Math.min(100,p)),PT=(c,r,a)=>[c+r*Math.cos(a*R),c+r*Math.sin(a*R)],F=n=>n.toFixed(1);
+const ARC=(c,r,p0,p1)=>{const a=AN(p0),b=AN(p1),s=PT(c,r,a),e=PT(c,r,b);return `M${F(s[0])} ${F(s[1])}A${r} ${r} 0 ${b-a>180?1:0} 1 ${F(e[0])} ${F(e[1])}`;};
+const COL=(v,p)=>v>=95?p.cr:v>=80?p.wa:p.ok,CF=(v,p)=>v>=95?(p.crf||p.cr):v>=80?(p.waf||p.wa):p.ok;
+const pal=t=>{const p=Object.assign({},PAL[t]);p.bg=p.bg.replace('@',(1-S.alpha/100).toFixed(2));return p;};
+const I=(n,z)=>`<i class="ti ${n}" style="font-size:${z||18}px;vertical-align:-2px" aria-hidden="true"></i>`;
+function DIAL(s,w,p,o){o=o||{};const c=s/2,v=Math.min(100,w.p),k=CF(v,p),sw=o.sw||Math.max(3,s*.075),r=s/2-sw/2-(o.face?s*.13:s*.07),h=o.face?s:Math.ceil(c+r*.5+sw/2+s*.12);
+let g=`<svg width="${s}" height="${h}" viewBox="0 0 ${s} ${h}" style="display:block;margin:0 auto;overflow:visible" aria-hidden="true">`;
+if(o.face)g+=`<circle cx="${c}" cy="${c}" r="${c-1}" fill="${p.face}" stroke="${p.bez}" stroke-width="1.5"/>`;
+g+=`<path d="${ARC(c,r,0,100)}" fill="none" stroke="${p.tr}" stroke-width="${sw}" stroke-linecap="round"/>`;
+if(o.ticks){for(let i=0;i<=100;i+=10){const m=i%50===0,a=AN(i),q=PT(c,r-sw/2-2,a),z=PT(c,r-sw/2-2-(m?s*.07:s*.04),a);g+=`<line x1="${F(q[0])}" y1="${F(q[1])}" x2="${F(z[0])}" y2="${F(z[1])}" stroke="${p.tick}" stroke-width="${m?1.6:1}"/>`;}
+g+=`<path d="${ARC(c,r+sw/2+2.5,80,95)}" fill="none" stroke="${p.waf||p.wa}" stroke-width="2"/><path d="${ARC(c,r+sw/2+2.5,95,100)}" fill="none" stroke="${p.crf||p.cr}" stroke-width="2"/>`;}
+if(v>0)g+=`<path d="${ARC(c,r,0,v)}" fill="none" stroke="${k}" stroke-width="${sw}" stroke-linecap="round"/>`;
+const a=AN(w.e),ts=Math.max(3.5,s*.05),ro=r+sw/2,u=[Math.cos(a*R),Math.sin(a*R)],n=[-u[1],u[0]],t=[c+u[0]*(ro-1),c+u[1]*(ro-1)],b=[c+u[0]*(ro+ts*1.7),c+u[1]*(ro+ts*1.7)];
+g+=`<path d="M${F(t[0])} ${F(t[1])}L${F(b[0]+n[0]*ts)} ${F(b[1]+n[1]*ts)}L${F(b[0]-n[0]*ts)} ${F(b[1]-n[1]*ts)}Z" fill="${p.pace}" stroke="${o.face?p.face:'none'}" stroke-width="1"><title>Even pace: ${w.e}% of this window has passed</title></path>`;
+const fg=v>=80?COL(v,p):p.tx;
+g+=`<text x="${c}" y="${F(c+s*.07)}" text-anchor="middle" font-size="${Math.round(s*.22)}" font-weight="500" fill="${fg}" class="num">${w.p}<tspan font-size="${Math.round(s*.11)}" fill="${p.mu}">%</tspan></text>`;
+if(o.label)g+=`<text x="${c}" y="${F(c+r*.8)}" text-anchor="middle" font-size="11" fill="${p.mu}">${w.l}</text>`;
+return g+'</svg>';}
+function BAR(w,p,h){const v=Math.min(100,w.p),k=CF(v,p),x=Math.max(2,Math.round(h*.4));return `<div style="position:relative;height:${h}px;border-radius:${h/2}px;background:${p.tr}"><div style="position:absolute;left:0;top:0;bottom:0;width:${v}%;border-radius:${h/2}px;background:${k}"></div><div title="Even pace: ${w.e}% of this window has passed" style="position:absolute;left:calc(${w.e}% - 1px);top:-${x}px;width:2px;height:${h+2*x}px;border-radius:1px;background:${p.pace}"></div></div>`;}
+const GL=(d,z)=>`<span style="flex:none;display:inline-block;width:${z}px;height:${z}px;border-radius:${Math.round(z*.28)}px;background:${d.gc};color:#fff;font-size:11px;font-weight:500;line-height:${z}px;text-align:center;text-shadow:none">${d.g}</span>`;
+function MENU(extra){const m=MP[S.theme==='light'?'light':'dark'],ck=on=>`<i class="ti ti-check" style="position:absolute;left:9px;top:50%;transform:translateY(-50%);font-size:14px;visibility:${on?'visible':'hidden'}" aria-hidden="true"></i>`,
+it=(a,l,on)=>`<div class="mi" role="menuitem" data-act="${a}" style="color:${m.tx}">${on===undefined?'':ck(on)}${l}</div>`,hd=t=>`<div class="mh" style="color:${m.mu}">${t}</div>`,sp=`<div style="height:1px;margin:4px 0;background:${m.bd}"></div>`;
+return `<div class="tkm" role="menu" style="background:${m.bg};border:1px solid ${m.bd};--hi:${m.hi};--ht:${m.ht}">${hd('Look')}${it('look:cockpit','Cockpit',S.look==='cockpit')}${it('look:bars','Bars',S.look==='bars')}${sp}${hd('Theme')}${it('theme:light','Light',S.theme==='light')}${it('theme:dark','Dark',S.theme==='dark')}${it('theme:glass','Transparent',S.theme==='glass')}${it('alpha:1','Transparency…')}${sp}${extra.map(x=>it(x[0]+':1',x[1])).join('')}</div>`;}
+function POP(){const m=MP[S.theme==='light'?'light':'dark'];return `<div class="tkp" style="background:${m.bg};color:${m.tx};border:1px solid ${m.bd}"><div style="display:flex;justify-content:space-between;font-size:13px"><span>Transparency</span><span class="num" data-pv>${S.alpha}%</span></div><input type="range" min="0" max="100" step="5" value="${S.alpha}" aria-label="Transparency" style="width:100%;margin:8px 0 6px;accent-color:#3daee9"><div style="display:flex;align-items:center;gap:8px"><span style="flex:1;font-size:11px;color:${m.mu}">Switches to the transparent theme</span><span data-done style="padding:3px 10px;border-radius:5px;border:1px solid ${m.bd};font-size:12px;cursor:pointer">Done</span></div></div>`;}
+function WIRE(root,render,extra){let menu=null,pop=null;
+const close=()=>{if(menu){menu.remove();menu=null;}},closeP=()=>{if(pop){pop.remove();pop=null;}};
+const put=(el,x,y)=>{const W=root.clientWidth,H=root.clientHeight;el.style.left=Math.max(4,Math.min(x,W-el.offsetWidth-4))+'px';el.style.top=Math.max(4,Math.min(y,H-el.offsetHeight-4))+'px';};
+const mk=h=>{const d=document.createElement('div');d.innerHTML=h;const el=d.firstElementChild;root.appendChild(el);return el;};
+const open=(x,y)=>{close();closeP();menu=mk(MENU(extra));put(menu,x,y);
+menu.addEventListener('click',e=>{const it=e.target.closest('.mi');if(!it)return;const [k,v]=it.dataset.act.split(':'),x0=parseFloat(menu.style.left),y0=parseFloat(menu.style.top);close();
+if(k==='alpha'){openP(x0,y0);return;}if(k==='look'||k==='theme'){S[k]=v;render();}});};
+const openP=(x,y)=>{pop=mk(POP());put(pop,x,y);const sl=pop.querySelector('input');sl.focus();
+sl.addEventListener('input',()=>{S.alpha=+sl.value;S.theme='glass';pop.querySelector('[data-pv]').textContent=S.alpha+'%';render();});
+pop.querySelector('[data-done]').addEventListener('click',closeP);};
+root.addEventListener('contextmenu',e=>{const s=e.target.closest('.surf');if(!s)return;e.preventDefault();cur=+s.dataset.i;S.theme=T[cur];const b=root.getBoundingClientRect();open(e.clientX-b.left,e.clientY-b.top);});
+document.addEventListener('mousedown',e=>{if(menu&&!menu.contains(e.target))close();if(pop&&!pop.contains(e.target))closeP();});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){close();closeP();}});}
+const WP=`<svg viewBox="0 0 640 400" preserveAspectRatio="xMidYMid slice" style="position:absolute;inset:0;width:100%;height:100%" aria-hidden="true"><rect width="640" height="400" fill="#33406e"/><circle cx="470" cy="112" r="54" fill="#f2b880"/><path d="M0 250 130 160 230 232 350 128 480 240 640 170V400H0Z" fill="#4a5a92"/><path d="M0 296 160 222 280 286 400 214 540 292 640 262V400H0Z" fill="#6b5a9a"/><path d="M0 338 190 296 340 346 490 304 640 338V400H0Z" fill="#232a52"/></svg>`;
+const D=[{n:'Claude',pl:'Max',g:'C',gc:'#c4673f',w:[{l:'5-hour',s:'5h',p:82,e:46,r:'14:05'},{l:'Weekly',s:'Week',p:48,e:53,r:'Wed 18:00'}],m:[{l:'Fable',s:'Fable',p:31,e:53,r:''}]},
+{n:'Codex',pl:'Plus',g:'X',gc:'#2f8a73',w:[{l:'5-hour',s:'5h',p:22,e:31,r:'14:51'},{l:'Weekly',s:'Week',p:9,e:10,r:'Sat 19:00'}],m:[]}];
+function cockW(d,p){return `<div style="margin-top:10px"><div style="display:flex;align-items:center;gap:6px;font-size:12px">${GL(d,16)}<span>${d.n}</span><span style="color:${p.mu}">${d.pl}</span></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:6px">${d.w.map(w=>`<div style="text-align:center">${DIAL(82,w,p,{face:1,ticks:1,label:1})}<div class="num" style="font-size:11px;color:${p.mu};margin-top:3px">${w.r}</div></div>`).join('')}</div></div>`;}
+function barsW(d,p){return `<div style="margin-top:12px"><div style="display:flex;align-items:center;gap:6px;font-size:12px">${GL(d,16)}<span>${d.n}</span><span style="color:${p.mu}">${d.pl}</span></div>${d.w.concat(d.m).map(w=>`<div style="display:grid;grid-template-columns:38px 1fr 34px;gap:7px;align-items:center;margin-top:9px;font-size:11px"><span style="color:${p.mu}">${w.s}</span>${BAR(w,p,6)}<span class="num" style="text-align:right;font-size:12px;color:${w.p>=80?COL(w.p,p):p.tx}">${w.p}%</span></div><div class="num" style="font-size:11px;color:${p.mu};margin:2px 0 0 45px">${w.r?'resets '+w.r:'weekly, Fable only'}</div>`).join('')}</div>`;}
+function widget(i){const t=T[i],p=pal(t),bg={light:'rgba(250,250,251,.95)',dark:'rgba(20,22,27,.95)',glass:p.bg}[t],bd={light:'#d6dae0',dark:'#30353e',glass:'rgba(255,255,255,.18)'}[t],sh=t==='glass'&&S.alpha>=70?'text-shadow:0 1px 2px rgba(0,0,0,.8);':'';
+return `<div class="surf" data-i="${i}" style="border-radius:12px;padding:12px;background:${bg};border:1px solid ${bd};color:${p.tx};${sh}"><div style="display:flex;align-items:baseline;gap:6px"><span style="font-size:13px;font-weight:500">Tokenoia</span><span style="flex:1"></span><span style="font-size:11px;color:${p.mu}">40 s ago</span></div>${D.map(d=>S.look==='cockpit'?cockW(d,p):barsW(d,p)).join('')}<div style="margin-top:12px;font-size:11px;line-height:1.6"><div style="color:${p.wa}">${I('ti-ticket',13)} Codex reset · in 2 d 9 h</div><div style="color:${p.mu}">${I('ti-gift',13)} Claude free reset · in 11 d</div></div><div style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:11px;color:${p.mu}">${S.look==='bars'?`<span style="width:2px;height:11px;border-radius:1px;background:${p.pace}"></span>`:`<svg width="9" height="8" viewBox="0 0 10 9" aria-hidden="true"><path d="M5 9L0 0H10Z" fill="${p.pace}"/></svg>`}<span>even pace</span></div></div>`;}
+const root=document.getElementById('tkD'),cEl=document.getElementById('tkD-c'),dEl=document.getElementById('tkD-d');
+cEl.innerHTML=`<span class="seg"><button data-l="cockpit">Cockpit</button><button data-l="bars">Bars</button></span><label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--text-secondary)">Transparency<input type="range" min="0" max="100" step="5" data-alpha style="width:110px"><span class="num" data-av></span></label><span style="font-size:12px;color:var(--text-muted)">Right-click a widget for its menu</span>`;
+function render(){if(cur>=0)T[cur]=S.theme;cEl.querySelectorAll('[data-l]').forEach(b=>b.classList.toggle('on',b.dataset.l===S.look));const sl=cEl.querySelector('[data-alpha]');if(document.activeElement!==sl)sl.value=S.alpha;cEl.querySelector('[data-av]').textContent=S.alpha+'%';
+dEl.innerHTML=WP+`<div style="position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;padding:16px;align-items:start">${T.map((t,i)=>widget(i)).join('')}</div>`;}
+cEl.addEventListener('click',e=>{const b=e.target.closest('[data-l]');if(!b)return;S.look=b.dataset.l;render();});
+cEl.addEventListener('input',e=>{if(!e.target.matches('[data-alpha]'))return;S.alpha=+e.target.value;render();});
+WIRE(root,render,[['refresh','Refresh'],['dash','Open dashboard'],['cfg','Configure Tokenoia…']]);
+render();
+})();
+</script>

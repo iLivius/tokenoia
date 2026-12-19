@@ -13,6 +13,11 @@ if [ -e "$HOME/.config/systemd/user/tokenoia.service" ]; then unit=present; else
 echo "$* (unit $unit)" >> "$HOME/systemctl.log"
 [ "$2" != disable ]
 """
+# A kpackagetool6 stand-in that logs its arguments. Like the real one on a first install, it fails to upgrade.
+WIDGET_RECORDER = """#!/bin/sh
+echo "$*" >> "$HOME/kpackagetool.log"
+[ "$3" != -u ]
+"""
 
 
 class InstallTest(unittest.TestCase):
@@ -26,10 +31,12 @@ class InstallTest(unittest.TestCase):
         self.unit = self.home / ".config" / "systemd" / "user" / "tokenoia.service"
         self.desktop = self.home / ".local" / "share" / "applications" / "io.github.tokenoia.desktop"
 
-    def make(self, target, systemctl="true"):
-        result = subprocess.run(["make", "--no-print-directory", "-C", str(REPO), target, f"SYSTEMCTL={systemctl}"],
-                                env=self.env, capture_output=True, text=True)
+    def make(self, target, systemctl="true", kpackagetool="true"):
+        # Always a stand-in for kpackagetool6 too: the real one may be installed on the machine that runs the tests.
+        result = subprocess.run(["make", "--no-print-directory", "-C", str(REPO), target, f"SYSTEMCTL={systemctl}",
+                                 f"KPACKAGETOOL={kpackagetool}"], env=self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
 
     def test_install_and_uninstall(self):
         stale = self.lib / "tokenoia" / "stale.py"   # left by an earlier install
@@ -70,3 +77,30 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(log.read_text().splitlines(), ["--user disable --now tokenoia.service (unit present)",
                                                         "--user daemon-reload (unit absent)"])
         self.assertFalse(self.launcher.exists())
+
+    def test_widget_install_and_removal(self):
+        tool, log = self.home / "kpackagetool", self.home / "kpackagetool.log"
+        tool.write_text(WIDGET_RECORDER)
+        tool.chmod(0o755)
+        self.make("install-user", kpackagetool=tool)
+        # The upgrade fails on a first install, so the install follows.
+        self.assertEqual(log.read_text().splitlines(), ["-t Plasma/Applet -u plasmoid/io.github.tokenoia",
+                                                        "-t Plasma/Applet -i plasmoid/io.github.tokenoia"])
+        log.unlink()
+        self.make("uninstall-user", kpackagetool=tool)
+        self.assertEqual(log.read_text().splitlines(), ["-t Plasma/Applet -r io.github.tokenoia"])
+
+    def test_widget_skipped_without_kpackagetool(self):
+        out = self.make("install-user", kpackagetool=self.home / "absent")
+        self.assertIn("\nPlasma widget skipped:", out)
+        self.assertTrue(self.launcher.exists())
+
+
+class UnitTest(unittest.TestCase):
+    def test_service_stops_before_the_session_bus(self):
+        # When the user manager exits, at logout or shutdown, it stops units in parallel unless they are ordered. The
+        # session bus then went a second into Tokenoia's own stop, and closed its connection halfway. Ordered after
+        # dbus.service, like the desktop portals and WirePlumber, the service is stopped before the bus is.
+        unit = (REPO / "data" / "tokenoia.service").read_text()
+        after = [word for line in unit.splitlines() if line.startswith("After=") for word in line[len("After="):].split()]
+        self.assertIn("dbus.service", after)

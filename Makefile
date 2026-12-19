@@ -1,7 +1,8 @@
-.PHONY: test test-integration install-user uninstall-user
+.PHONY: test test-qml test-integration install-user uninstall-user
 
-# The user install. Every path is under $(HOME); the tests swap SYSTEMCTL for a stand-in.
+# The user install. Every path is under $(HOME); the tests swap SYSTEMCTL and KPACKAGETOOL for stand-ins.
 SYSTEMCTL ?= systemctl
+KPACKAGETOOL ?= kpackagetool6
 LIB_DIR = $(HOME)/.local/lib/tokenoia
 BIN_DIR = $(HOME)/.local/bin
 UNIT_DIR = $(HOME)/.config/systemd/user
@@ -9,6 +10,21 @@ APP_DIR = $(HOME)/.local/share/applications
 
 test:
 	PYTHONPATH=src python3 -m unittest discover -s tests -t . -v
+
+# The QML tests run offscreen. XHR may read file:// so they can share the Python suite's fixtures. The runner is the
+# first qmltestrunner found, unless QMLTESTRUNNER names one. Without one the target says what to install and passes,
+# unless QML_STRICT=1, as in CI: then it fails, so a packaging break doesn't pass unseen.
+QML_PACKAGES = qt6-declarative-dev-tools qml6-module-qttest qml6-module-qtquick qml6-module-qtquick-shapes
+test-qml:
+	@runner="$(QMLTESTRUNNER)"; \
+	[ -n "$$runner" ] || runner=$$(command -v qmltestrunner6 || command -v qmltestrunner || ls /usr/lib/qt6/bin/qmltestrunner 2>/dev/null); \
+	if [ ! -x "$$runner" ]; then \
+		echo "qmltestrunner not found: sudo apt install $(QML_PACKAGES)"; \
+		if [ "$(QML_STRICT)" = 1 ]; then exit 1; fi; \
+		exit 0; \
+	fi; \
+	QT_QPA_PLATFORM=offscreen QML_XHR_ALLOW_FILE_READ=1 "$$runner" -input tests/qml \
+		&& echo "QML tests: PASS" || { echo "QML tests: FAIL"; exit 1; }
 
 # The marker is set inside dbus-run-session, on the private bus only: without it the itests package refuses to load.
 test-integration:
@@ -26,11 +42,18 @@ install-user:
 	chmod 755 "$(BIN_DIR)/tokenoia"
 	install -D -m 644 data/tokenoia.service "$(UNIT_DIR)/tokenoia.service"
 	install -D -m 644 data/io.github.tokenoia.desktop "$(APP_DIR)/io.github.tokenoia.desktop"
+	@if command -v $(KPACKAGETOOL) >/dev/null 2>&1; then \
+		$(KPACKAGETOOL) -t Plasma/Applet -u plasmoid/io.github.tokenoia \
+			|| $(KPACKAGETOOL) -t Plasma/Applet -i plasmoid/io.github.tokenoia; \
+	else \
+		echo "Plasma widget skipped: $(KPACKAGETOOL) not found"; \
+	fi
 	$(SYSTEMCTL) --user daemon-reload
 
 # The service stops before its files go, and it may not be installed or enabled at all. The data in
-# ~/.local/state/tokenoia and the settings in ~/.config/tokenoia stay.
+# ~/.local/state/tokenoia and the settings in ~/.config/tokenoia stay. The widget may not be installed either.
 uninstall-user:
+	-$(KPACKAGETOOL) -t Plasma/Applet -r io.github.tokenoia
 	-$(SYSTEMCTL) --user disable --now tokenoia.service
 	rm -rf "$(LIB_DIR)"
 	rm -f "$(BIN_DIR)/tokenoia" "$(UNIT_DIR)/tokenoia.service" "$(APP_DIR)/io.github.tokenoia.desktop"

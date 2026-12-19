@@ -62,6 +62,23 @@ def format_local(dt: datetime, tz: tzinfo | None = None) -> str:
     return f"{_DAYS[t.weekday()]} {t.day:02d} {_MONTHS[t.month - 1]} {t.hour:02d}:{t.minute:02d}"
 
 
+def format_short_local(dt: datetime, now: datetime, tz: tzinfo | None = None) -> str:
+    """Format a reset time briefly: "14:05" on today's date, "Wed 18:00" 1 to 6 days ahead, else format_local.
+
+    Dates are compared in the zone shown (tz, or the system zone when tz is None), not in UTC, so the day
+    a reset falls on is the day the user sees on their clock.
+    """
+    if tz is None:
+        time.tzset()  # same reason as in format_local
+    t = _as_utc(dt).astimezone(tz)
+    days_ahead = (t.date() - _as_utc(now).astimezone(tz).date()).days
+    if days_ahead == 0:
+        return f"{t.hour:02d}:{t.minute:02d}"
+    if 1 <= days_ahead <= 6:
+        return f"{_DAYS[t.weekday()]} {t.hour:02d}:{t.minute:02d}"
+    return format_local(dt, tz)
+
+
 def format_utc(dt: datetime) -> str:
     """Format like "22:00 UTC"."""
     t = _as_utc(dt)

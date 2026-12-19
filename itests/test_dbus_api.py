@@ -89,6 +89,9 @@ class StubHandlers:
         self.calls.append(("mark_offer_used", offer_id))
         return offer_id == "a1b2c3d4"
 
+    def set_widget_active(self, sender, instance, active):
+        self.calls.append(("set_widget_active", sender, instance, active))
+
 
 class DBusApiTest(unittest.TestCase):
     def setUp(self):
@@ -120,7 +123,7 @@ class DBusApiTest(unittest.TestCase):
                       for m in interface.methods}
         self.assertEqual(signatures, {"GetSnapshot": ("", "s"), "GetHistory": ("ssx", "s"), "Refresh": ("s", "bi"),
                                       "RequestRedeem": ("s", "s"), "ConfirmRedeem": ("s", "s"),
-                                      "MarkOfferUsed": ("s", "b")})
+                                      "MarkOfferUsed": ("s", "b"), "SetWidgetActive": ("sb", "")})
         self.assertEqual({s.name: "".join(a.signature for a in s.args) for s in interface.signals},
                          {"SnapshotChanged": "s", "EventRaised": "s"})
 
@@ -160,6 +163,12 @@ class DBusApiTest(unittest.TestCase):
         async def body():
             self.assertEqual(await self.call("MarkOfferUsed", "(s)", ("a1b2c3d4",), "(b)"), (True,))
             self.assertEqual(await self.call("MarkOfferUsed", "(s)", ("deadbeef",), "(b)"), (False,))
+        on_glib_loop(body())
+
+    def test_set_widget_active_passes_sender(self):
+        async def body():
+            self.assertEqual(await self.call("SetWidgetActive", "(sb)", ("7", True), "()"), ())
+            self.assertEqual(self.handlers.calls, [("set_widget_active", self.client.get_unique_name(), "7", True)])
         on_glib_loop(body())
 
     def test_signals(self):

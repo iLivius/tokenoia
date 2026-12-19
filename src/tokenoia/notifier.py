@@ -97,6 +97,9 @@ class DBusNotifier:
         self._tokens: dict[int, str] = {}   # server id -> activation token, until the action it came with
         # Subscribed by the server's name, so only its current owner is heard: no other client can forge an action.
         connection.signal_subscribe(_NAME, _INTERFACE, None, _PATH, None, Gio.DBusSignalFlags.NONE, self._on_signal)
+        # A new server numbers its notifications from 1 again, so ids of the old one could fire another's key.
+        connection.signal_subscribe(_BUS, _BUS, "NameOwnerChanged", _BUS_PATH, _NAME, Gio.DBusSignalFlags.NONE,
+                                    self._on_owner_changed)
 
     def send(self, n: Notification) -> int | None:
         """Show n and return the server's id for it, or None when the call failed. Blocks for at most 5 s.
@@ -125,6 +128,12 @@ class DBusNotifier:
         (id_,) = reply.unpack()
         self._keys[id_] = n.key
         return id_
+
+    def _on_owner_changed(self, connection, sender, path, interface, signal, parameters) -> None:
+        """Forget every open notification: the server that showed them is gone, or a new one took its name."""
+        log.info("The notification server changed owner: forgot %d open notifications", len(self._keys))
+        self._keys.clear()
+        self._tokens.clear()
 
     def _on_signal(self, connection, sender, path, interface, signal, parameters) -> None:
         if parameters.get_type_string() != _SIGNALS.get(signal):

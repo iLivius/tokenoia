@@ -30,6 +30,8 @@ An invalid `config.toml` stops the service at its start: `systemctl --user start
 
 After other failures, systemd restarts the service 30 seconds later. If it fails to start five times within ten minutes, systemd stops restarting it. Find the cause in `journalctl --user -u tokenoia`, fix it, then run `systemctl --user reset-failed tokenoia` and `systemctl --user start tokenoia`.
 
+When `kpackagetool6` exists (KDE Plasma 6), `make install-user` also installs the Plasma widget; without it, the step is skipped with one line of output. After an update, the widget reloads at your next login: log out and back in.
+
 `make uninstall-user` stops and disables the service and removes what `make install-user` installed. Your data in `~/.local/state/tokenoia` and your settings in `~/.config/tokenoia` stay.
 
 ## Use
@@ -51,6 +53,22 @@ tokenoia offers add --provider claude --title "Free full reset" --expires 2026-1
 tokenoia offers list                # and: tokenoia offers used ID, tokenoia offers remove ID
 ```
 
+## At a glance
+
+On KDE Plasma 6, Tokenoia has a widget that shows both providers' limits as dials or bars. Install it with `make install-user` (see Install).
+
+- **Panel:** right-click the panel, choose "Add Widgets…", then Tokenoia. Click the widget to open the popup.
+- **Desktop:** the same widget works on the desktop. Right-click the desktop, choose "Add Widgets…", then Tokenoia.
+- **Look, Theme, Transparency:** Look is Cockpit or Bars. Theme is System, Light, Dark or Transparent. Transparency is a slider. Change them from the widget's right-click menu or its ⋮ menu, or under "Configure Tokenoia…".
+- **Even-pace marker:** a mark on each window shows how much of the window has passed. Past this mark you'll run out before the reset.
+
+The service also has a tray item, with the same numbers. Its menu has "Refresh" and "Settings…", which opens `config.toml` in your default editor (Tokenoia makes it from a commented template the first time); restart Tokenoia to apply a change.
+
+- **KDE:** the item sits in the tray. It is hidden in the tray's extra items while a panel widget is in use.
+- **GNOME:** the label is in the top bar. A single click opens the menu. This needs Ubuntu's AppIndicators extension; without it, Tokenoia sends one "No tray found" notification.
+
+Set `show` under `[tray]` to change this (see Configuration).
+
 ## Configuration
 
 The service reads `~/.config/tokenoia/config.toml` when it starts, so restart it after a change. Every key is optional:
@@ -61,6 +79,9 @@ quiet_hours = "22:30-07:30"   # local time; notifications wait for the end (see 
 thresholds = [80, 95]         # percent of a limit
 role = "primary"              # or "secondary": see Two machines
 shared_folder = ""            # see Two machines
+
+[tray]
+show = "auto"                 # "always", or "never" for no tray item
 
 [claude]
 enabled = true                # false switches Claude off
@@ -106,4 +127,7 @@ Tokenoia runs on the system Python (3.13 or later; Ubuntu 26.04 ships 3.14) and 
 ```sh
 make test               # unit tests
 make test-integration   # integration tests, on a private D-Bus session bus (dbus-run-session); they run no other way
+make test-qml           # the widget's QML tests, offscreen
 ```
+
+`make test-qml` needs `sudo apt install qt6-declarative-dev-tools qml6-module-qttest qml6-module-qtquick qml6-module-qtquick-shapes`. Without them it prints that hint and skips; `make test-qml QML_STRICT=1`, as CI runs it, fails instead. `make test-integration` also runs the widget's bridge against a stand-in service on a private bus; that test needs the same packages and a Plasma 6 desktop's QML modules, and skips without them.

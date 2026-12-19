@@ -19,12 +19,12 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 from tokenoia.config import Config, QuietHours
-from tokenoia.model import HEALTH_OK, Credit, Health, Offer, Provider, ProviderSnapshot, Window, WindowKind
+from tokenoia.model import HEALTH_OK, Credit, Health, Offer, Provider, ProviderSnapshot, SharedItem, Window, WindowKind
 from tokenoia.notifier import RecordingNotifier
 from tokenoia.providers.binaries import FoundBinary
 from tokenoia.providers.codex_redeem import RedeemSummary
 from tokenoia.service import Service
-from tokenoia.shared import SHARED_FILE, SharedDoc, SharedItem, SharedSync, merge, read_shared, write_shared
+from tokenoia.shared import SHARED_FILE, SharedDoc, SharedSync, merge, read_shared, write_shared
 from tokenoia.store import Store
 from tokenoia.timeutil import FakeClock, to_iso
 
@@ -354,14 +354,17 @@ class ServiceFlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([e.kind for e in self.store.list_events(T0 - timedelta(days=1))], ["threshold"])
 
     async def test_reset_across_unhealthy_read(self):
-        self.codex.queue(snap_weekly(90, resets_at=R), unhealthy("unavailable"), snap_weekly(0, resets_at=R + WEEK))
+        self.codex.queue(snap_weekly(90, resets_at=R), unhealthy("unavailable"), unhealthy("unavailable"),
+                         snap_weekly(0, resets_at=R + WEEK))
         self.advance_to(R - timedelta(hours=1))
         await self.svc.read_now(CODEX)
         self.advance_to(R - timedelta(minutes=30))
+        await self.svc.read_now(CODEX)   # held back for a second read
+        self.advance_to(R - timedelta(minutes=28))
         await self.svc.read_now(CODEX)
         latest = self.store.latest_snapshot(CODEX)
         self.assertEqual((latest.windows, latest.data_as_of, latest.health.since),
-                         ((), R - timedelta(hours=1), R - timedelta(minutes=30)))
+                         ((), R - timedelta(hours=1), R - timedelta(minutes=28)))
         self.advance_to(R + timedelta(minutes=5))
         await self.svc.read_now(CODEX)
         # One scheduled reset and no early reset, plus the source-recovered that ends the unhealthy read.
@@ -504,19 +507,24 @@ class ServiceFlowTest(unittest.IsolatedAsyncioTestCase):
         snap = await self.svc.read_now(CODEX)
         self.assertEqual(snap, self.store.latest_snapshot(CODEX))   # what the sentinel saw is what was stored
         self.assertEqual(snap.taken_at, T0)
-        self.codex.queue(unhealthy("unavailable"), unhealthy("unavailable"))
-        self.clock.advance(timedelta(minutes=1))
-        first = await self.svc.read_now(CODEX)
-        self.clock.advance(timedelta(minutes=1))
-        second = await self.svc.read_now(CODEX)
+        self.codex.queue(*[unhealthy("unavailable")] * 3)
+        reads = []
+        for _ in range(3):
+            self.clock.advance(timedelta(minutes=2))
+            reads.append(await self.svc.read_now(CODEX))
+        held, first, second = reads
+        self.assertEqual(held.taken_at, T0 + timedelta(minutes=2))   # held back for a second read, in whole seconds too
         self.assertEqual((first.health.since, second.health.since), (first.taken_at, first.taken_at))
-        self.assertEqual(first.taken_at, T0 + timedelta(minutes=1))
-        # "unavailable" waits for its second read in a row, which the second read is.
+        # "unavailable" waits for its second stored read in a row, which the third failure is.
         self.assertEqual(self.titles(), ["Tokenoia can't read Codex usage"])
 
     async def test_failed_claude_reads_store_their_backoff(self):
         for code in ("sign-in-claude", "unavailable"):   # sign-in-claude restarts the helper: it backs off too
             with self.subTest(code=code):
+                if code == "unavailable":   # its first failure is held back for a second read, 2 min later
+                    self.claude.queue(unhealthy(code))
+                    await self.svc.read_now(CLAUDE)
+                    self.clock.advance(timedelta(minutes=2))
                 delays = []
                 for _ in range(4):
                     self.claude.queue(unhealthy(code))
@@ -700,16 +708,146 @@ class ServiceFlowTest(unittest.IsolatedAsyncioTestCase):
         self.svc.tick()
         await wait_until(lambda: self.codex.reads == 3)
 
-    async def test_codex_errors_back_off(self):
-        self.codex.queue(*[replace(unhealthy("unavailable"), provider=CODEX)] * 3)
+    async def test_codex_errors_are_read_again_then_back_off(self):
+        self.codex.queue(*[replace(unhealthy("unavailable"), provider=CODEX)] * 4)
         await self.svc.start()
         await wait_until(lambda: self.codex.reads == 1)
-        for minutes, reads in ((9, 1), (1, 2), (19, 2), (1, 3)):   # 10 min after the first failure, then 20
+        self.assertIsNone(self.store.latest_snapshot(CODEX))   # held back for a second read
+        # The second read 2 min after the first failure; then 10 min after the failure it stored, then 20. The problem
+        # notifies once, at the second stored failure: 12 min after the first failure.
+        for minutes, reads, notified in ((1, 1, 0), (1, 2, 0), (9, 2, 0), (1, 3, 1), (19, 3, 1), (1, 4, 1)):
             self.advance(timedelta(minutes=minutes))
             self.svc.tick()
             await wait_until(lambda: self.codex.reads >= reads)
             await asyncio.sleep(0.05)
-            self.assertEqual(self.codex.reads, reads)
+            self.assertEqual((self.codex.reads, self.titles()), (reads, ["Tokenoia can't read Codex usage"] * notified))
+
+    async def test_a_failed_read_is_read_again_before_it_shows(self):
+        # Most failures seen in daily use were one-offs: errors of Codex's own requests, or reads made before the
+        # network was back after a suspend. A second read 2 min later shows whether the failure holds.
+        self.codex.queue(snap_weekly(10), replace(unhealthy("unavailable"), provider=CODEX), snap_weekly(11))
+        await self.svc.start()
+        await wait_until(lambda: self.codex.reads == 1)
+        self.advance(timedelta(minutes=5))
+        with self.assertLogs("tokenoia.service", "INFO") as logs:
+            self.svc.tick()
+            await wait_until(lambda: self.codex.reads == 2)
+        self.assertIn("INFO:tokenoia.service:A Codex read failed: reading again in 2 min before showing it",
+                      logs.output)
+        self.assertEqual(self.store.latest_snapshot(CODEX).taken_at, T0)   # nothing stored
+        self.assertTrue(self.svc.get_snapshot()["providers"]["codex"]["health"]["ok"])   # nor shown
+        self.advance(timedelta(seconds=119))
+        self.svc.tick()
+        await asyncio.sleep(0.05)
+        self.assertEqual(self.codex.reads, 2)
+        self.advance(timedelta(seconds=1))
+        self.svc.tick()
+        await wait_until(lambda: self.codex.reads == 3)
+        latest = self.store.latest_snapshot(CODEX)
+        self.assertEqual((latest.health.ok, latest.windows[0].used_percent), (True, 11.0))
+        self.assertEqual((self.notifier.sent, self.store.list_events(T0)), ([], []))   # no problem, so no recovery
+
+    async def test_other_failures_show_at_once(self):
+        # A sign-in, a rate limit, a missing or outdated binary: a second read wouldn't change them.
+        for code in ("sign-in-codex", "rate-limited", "no-binary", "update-codex"):
+            with self.subTest(code=code):
+                self.codex.queue(snap_weekly(10), unhealthy(code))
+                await self.svc.read_now(CODEX)
+                snap = await self.svc.read_now(CODEX)
+                self.assertEqual((snap.health.code, self.store.latest_snapshot(CODEX)), (code, snap))
+
+    async def test_a_failed_claude_read_is_read_again_after_the_refresh_gap(self):
+        # The second read starts Claude Code no sooner than a manual refresh may: 2 min, 15 with the on-demand helper.
+        for mode, gap in (("long-lived", 2), ("on-demand", 15)):
+            with self.subTest(mode=mode):
+                svc = self.make(claude_helper_mode=mode)
+                self.claude.queue(snap_claude(10), unhealthy("unavailable"))
+                await svc.read_now(CLAUDE)
+                await svc.read_now(CLAUDE)
+                reads = self.claude.reads
+                await svc.start()
+                self.advance(timedelta(minutes=gap, seconds=-1))
+                svc.tick()
+                await asyncio.sleep(0.05)
+                self.assertEqual(self.claude.reads, reads)
+                self.advance(timedelta(seconds=1))
+                svc.tick()
+                await wait_until(lambda: self.claude.reads == reads + 1)
+                await svc.close()
+
+    async def test_a_read_at_a_resume_gets_a_second_read_of_its_own(self):
+        # The lid closed right after a failed read, and the read at the resume, made before the network is back,
+        # fails too: it is a first failure, not the earlier one's second read.
+        unavailable = replace(unhealthy("unavailable"), provider=CODEX)
+        self.codex.queue(snap_weekly(10), unavailable, unavailable, snap_weekly(11))
+        await self.svc.start()
+        await wait_until(lambda: self.codex.reads == 1)
+        self.advance(timedelta(minutes=5))
+        self.svc.tick()
+        await wait_until(lambda: self.codex.reads == 2)
+        self.clock.advance(timedelta(hours=8))   # a suspend: the wall clock moves on, the monotonic one doesn't
+        self.svc.tick()
+        await wait_until(lambda: self.codex.reads == 3)
+        self.assertEqual(self.store.latest_snapshot(CODEX).taken_at, T0)   # held back as well
+        self.advance(timedelta(minutes=2))
+        self.svc.tick()
+        await wait_until(lambda: self.codex.reads == 4)
+        self.assertTrue(self.store.latest_snapshot(CODEX).health.ok)
+        self.assertEqual(self.store.list_events(T0), [])
+
+    async def test_a_failed_full_read_is_read_again_in_full(self):
+        self.codex.queue(snap_weekly(10), replace(unhealthy("unavailable"), provider=CODEX), snap_weekly(10))
+        await self.svc.start()
+        await wait_until(lambda: self.codex.reads == 1)   # at startup, in full
+        self.advance(timedelta(minutes=2))
+        self.assertEqual(self.svc.refresh("codex"), (True, 0))   # a manual refresh reads in full
+        await wait_until(lambda: self.codex.reads == 2)
+        self.advance(timedelta(minutes=2))
+        self.svc.tick()
+        await wait_until(lambda: self.codex.reads == 3)
+        self.assertEqual(self.codex.detail_reads, 3)   # though the last full read is only 4 min old
+
+    async def test_a_read_before_the_second_one_is_due_is_held_back_too(self):
+        # A rate-limits update without usable limits brings the next read to 60 s after the last. That read failing
+        # isn't the second read, which still comes 2 min after the first failure.
+        unavailable = replace(unhealthy("unavailable"), provider=CODEX)
+        self.codex.queue(snap_weekly(10), unavailable, unavailable, unavailable)
+        await self.svc.start()
+        await wait_until(lambda: self.codex.reads == 1)
+        self.advance(timedelta(minutes=5))
+        self.svc.tick()
+        await wait_until(lambda: self.codex.reads == 2)
+        self.codex.on_notification("account/rateLimits/updated", {"rateLimits": {"limitId": "other"}})
+        self.advance(timedelta(seconds=60))
+        self.svc.tick()
+        await wait_until(lambda: self.codex.reads == 3)
+        self.assertEqual(self.store.latest_snapshot(CODEX).taken_at, T0)   # held back as well
+        self.advance(timedelta(seconds=60))
+        self.svc.tick()
+        await wait_until(lambda: self.codex.reads == 4)
+        latest = self.store.latest_snapshot(CODEX)
+        self.assertEqual((latest.health.code, latest.taken_at), ("unavailable", T0 + timedelta(minutes=7)))
+
+    async def test_fresh_limits_meanwhile_make_the_next_failure_a_first_one(self):
+        # A usable rate-limits update while a second read is pending shows Codex healthy again, so the read that
+        # fails after it is a first failure, with a second read of its own.
+        unavailable = replace(unhealthy("unavailable"), provider=CODEX)
+        self.codex.queue(snap_weekly(10), unavailable, unavailable)
+        await self.svc.start()
+        await wait_until(lambda: self.codex.reads == 1)
+        self.advance(timedelta(minutes=5))
+        self.svc.tick()
+        await wait_until(lambda: self.codex.reads == 2)
+        bucket = {"limitId": "codex", "planType": "plus", "primary": None,
+                  "secondary": {"usedPercent": 11, "windowDurationMins": 10080, "resetsAt": int(R.timestamp())}}
+        self.advance(timedelta(seconds=30))
+        self.codex.on_notification("account/rateLimits/updated", {"rateLimits": bucket})
+        update_at = T0 + timedelta(minutes=5, seconds=30)
+        await wait_until(lambda: self.store.latest_snapshot(CODEX).taken_at == update_at)
+        self.advance(timedelta(seconds=90))
+        self.svc.tick()
+        await wait_until(lambda: self.codex.reads == 3)
+        self.assertEqual(self.store.latest_snapshot(CODEX).taken_at, update_at)   # held back
 
     async def test_rate_limits_update_runs_through_the_flow(self):
         self.codex.queue(snap_weekly(70))
@@ -1078,8 +1216,10 @@ class ServiceFlowTest(unittest.IsolatedAsyncioTestCase):
 
         self.claude.read = broken
         with self.assertLogs("tokenoia.service", "WARNING") as logs:
+            await self.svc.read_now(CLAUDE)   # held back for a second read, 2 min later
+            self.clock.advance(timedelta(minutes=2))
             snap = await self.svc.read_now(CLAUDE)
-        self.assertEqual(logs.output, ["WARNING:tokenoia.service:Reading Claude failed (RuntimeError)"])
+        self.assertEqual(logs.output, ["WARNING:tokenoia.service:Reading Claude failed (RuntimeError)"] * 2)
         self.assertEqual((snap.health.ok, snap.health.code, snap.health.message), (
             False, "unavailable", "Tokenoia couldn't read Claude usage (an internal error). It will keep retrying."))
         self.assertEqual(self.store.latest_snapshot(CLAUDE), snap)

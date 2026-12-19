@@ -117,6 +117,13 @@ redeem_enabled = true
             with self.subTest(value=value), self.assertRaisesRegex(ConfigError, "quiet_hours must"):
                 load_config(self.write(f"quiet_hours = {value}\n"))
 
+    def test_tray_show_key(self):
+        self.assertEqual(Config().tray_show, "auto")
+        self.assertEqual(load_config(self.write('[tray]\nshow = "never"\n')).tray_show, "never")
+        path = self.write('[tray]\nshow = "sometimes"\n')
+        with self.assertRaisesRegex(ConfigError, f"^{re.escape(str(path))}: tray.show must"):
+            load_config(path)
+
     def test_bad_values_name_the_file_and_key(self):
         for text, key in (('mute_notifications = "yes"\n', "mute_notifications"),
                           ('[claude]\nhelper_mode = "sometimes"\n', "claude.helper_mode"),

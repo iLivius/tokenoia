@@ -17,6 +17,7 @@ log = logging.getLogger(__name__)
 
 ROLES = ("primary", "secondary")
 HELPER_MODES = ("long-lived", "on-demand")
+TRAY_SHOWS = ("auto", "always", "never")   # auto: hide the tray item while a panel widget shows the numbers
 MIN_INTERVAL_MINUTES = 5
 
 
@@ -64,6 +65,7 @@ class Config:
     codex_enabled: bool = True    # the same for Codex
     codex_binary: Path | None = None
     codex_home: Path | None = None
+    tray_show: str = "auto"
     codex_redeem_enabled: bool = False
 
     def enabled(self, provider: str) -> bool:
@@ -154,8 +156,9 @@ _KEYS: tuple[tuple[str | None, str, str, Callable[[Any, str], Any]], ...] = (
     ("codex", "binary", "codex_binary", _path),
     ("codex", "home", "codex_home", _path),
     ("codex", "redeem_enabled", "codex_redeem_enabled", _bool),
+    ("tray", "show", "tray_show", partial(_choice, choices=TRAY_SHOWS)),
 )
-_TABLES = ("claude", "codex")
+_TABLES = ("claude", "codex", "tray")
 
 
 def _parse(data: dict[str, Any], path: Path) -> Config:

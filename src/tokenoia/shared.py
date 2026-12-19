@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from tokenoia.config import ROLES, Config
-from tokenoia.model import Provider
+from tokenoia.model import Provider, SharedItem
 from tokenoia.timeutil import Clock, parse_iso, to_iso
 
 if TYPE_CHECKING:
@@ -38,17 +38,6 @@ KINDS = ("offer", "sent", "snooze")
 # The copies Syncthing and Dropbox leave beside the file when two machines changed it at once.
 _STEM = SHARED_FILE.removesuffix(".json")
 CONFLICT_PATTERNS = (f"{_STEM}.sync-conflict-*.json", f"{_STEM} (*conflicted copy*).json")
-
-
-@dataclass(frozen=True)
-class SharedItem:
-    """One shared item. data holds its fields as they appear in the file, with times as to_iso text."""
-    kind: str   # offer, sent or snooze
-    id: str     # the offer id, or the notification key
-    data: dict[str, Any]
-    updated_at: datetime
-    machine_id: str
-    deleted: bool = False
 
 
 @dataclass

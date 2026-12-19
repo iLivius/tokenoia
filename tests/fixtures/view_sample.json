@@ -1,0 +1,137 @@
+{
+ "thresholds": [
+  80,
+  95
+ ],
+ "attention": true,
+ "badge": null,
+ "providers": [
+  {
+   "id": "claude",
+   "name": "Claude",
+   "glyph": "C",
+   "plan": "Max",
+   "state": "ok",
+   "message": "",
+   "data_as_of": "2026-11-28T10:02:00Z",
+   "stale_as_of": null,
+   "meters": [
+    {
+     "key": "session",
+     "label": "5-hour",
+     "short": "5h",
+     "main": true,
+     "glance": true,
+     "stale": false,
+     "used": 34.0,
+     "level": "normal",
+     "starts_at": "2026-11-28T08:05:00Z",
+     "resets_at": "2026-11-28T13:05:00Z",
+     "resets_text": "13:05",
+     "forecast_at": null,
+     "forecast_text": null,
+     "row_text": "Claude 5h 34% · resets 13:05"
+    },
+    {
+     "key": "weekly",
+     "label": "Weekly",
+     "short": "weekly",
+     "main": true,
+     "glance": true,
+     "stale": false,
+     "used": 61.0,
+     "level": "normal",
+     "starts_at": "2026-11-26T18:00:00Z",
+     "resets_at": "2026-12-03T18:00:00Z",
+     "resets_text": "Thu 18:00",
+     "forecast_at": "2026-11-29T11:40:59Z",
+     "forecast_text": "Limit around Sun 11:40 at this pace",
+     "row_text": "Claude weekly 61% · resets Thu 18:00"
+    }
+   ],
+   "extra_text": null
+  },
+  {
+   "id": "codex",
+   "name": "Codex",
+   "glyph": "X",
+   "plan": "Plus",
+   "state": "ok",
+   "message": "",
+   "data_as_of": "2026-11-28T10:04:00Z",
+   "stale_as_of": null,
+   "meters": [
+    {
+     "key": "codex:300",
+     "label": "5-hour",
+     "short": "5h",
+     "main": true,
+     "glance": true,
+     "stale": false,
+     "used": 22.0,
+     "level": "normal",
+     "starts_at": "2026-12-03T07:00:00Z",
+     "resets_at": "2026-12-03T12:00:00Z",
+     "resets_text": "Thu 12:00",
+     "forecast_at": null,
+     "forecast_text": null,
+     "row_text": "Codex 5h 22% · resets Thu 12:00"
+    },
+    {
+     "key": "codex:10080",
+     "label": "Weekly",
+     "short": "weekly",
+     "main": true,
+     "glance": true,
+     "stale": false,
+     "used": 47.0,
+     "level": "normal",
+     "starts_at": "2026-11-30T19:00:00Z",
+     "resets_at": "2026-12-07T19:00:00Z",
+     "resets_text": "Mon 07 Dec 19:00",
+     "forecast_at": null,
+     "forecast_text": null,
+     "row_text": "Codex weekly 47% · resets Mon 07 Dec 19:00"
+    }
+   ],
+   "extra_text": null
+  }
+ ],
+ "items": [
+  {
+   "kind": "credit",
+   "provider": "codex",
+   "id": "cr-1",
+   "title": "Codex reset credit",
+   "expires_at": "2026-12-02T20:30:00Z",
+   "expires_text": "Wed 02 Dec 20:30",
+   "hot": false
+  },
+  {
+   "kind": "offer",
+   "provider": "claude",
+   "id": "a1b2c3d4",
+   "title": "Claude: Free full reset",
+   "expires_at": "2026-12-10T22:00:00Z",
+   "expires_text": "Thu 10 Dec 22:00",
+   "hot": false
+  },
+  {
+   "kind": "credit",
+   "provider": "codex",
+   "id": "cr-2",
+   "title": "Granted for an outage",
+   "expires_at": "2026-12-20T20:30:00Z",
+   "expires_text": "Sun 20 Dec 20:30",
+   "hot": false
+  }
+ ],
+ "summary": [
+  "Claude 5h 34% · resets 13:05",
+  "Claude weekly 61% · resets Thu 18:00",
+  "Codex 5h 22% · resets Thu 12:00",
+  "Codex weekly 47% · resets Mon 07 Dec 19:00",
+  "Codex: 2 resets, next expires in 4 d 10 h",
+  "Claude: Free full reset, expires in 12 d 11 h"
+ ]
+}

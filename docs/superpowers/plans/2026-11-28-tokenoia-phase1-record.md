@@ -93,6 +93,10 @@ From the final whole-branch review (2026-11-29). The full list follows below.
 
 - **Before the second machine uses a shared folder:** per-provider gating (a primary with a provider off or missing silences it on both machines); the Task 14 minors (tombstone tie, per-tick warning, future heartbeat, mute's two sources); conflict copies never removed; per-machine timestamps in early-reset and source-problem keys.
 - **At the first real-desktop run (Task 5 and Task 17 Step 5):** the account/rateLimits/updated shape and a throttle for it; the two-databases XDG items; a login while Claude is healthy (an account switch) waits for the helper's 60-minute restart.
+  - First run, 2026-11-29, on the KDE machine:
+    - **Two databases:** settled. Neither the shell nor the user manager sets `XDG_*_HOME`, and the service listed an offer the CLI had just added.
+    - **account/rateLimits/updated:** none arrived while Codex sat idle. A 30-minute watch of `SnapshotChanged` saw publishes only at the scheduled reads (Codex every 5 min, Claude every 10 min), so the shape is still unobserved and no throttle is called for yet.
+    - **Account switch:** not exercised.
 - **Before Phase 2:** split service.py (the binaries cache and the gate); move SharedItem to model.py; fix Task 4's stale notification-id map before "default" opens the dashboard.
 - **Before Phase 3 enables redeem:** every Task 9 minor (the restart mark, TTL and clock jumps, compare-and-set, close during confirm, the workspace re-check); Task 15's cancel_pending closing flag; an age limit for resume_pending.
 - **Packaging:** the unit's PATH has no nvm folder (an npm Claude Code under nvm can't run its node shebang).

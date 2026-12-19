@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from typing import Any
 
 from tokenoia.timeutil import parse_iso, to_iso
 
@@ -123,6 +124,17 @@ class RedeemAttempt:
     outcome: str | None
     created_at: datetime
     updated_at: datetime
+
+
+@dataclass(frozen=True)
+class SharedItem:
+    """One shared item. data holds its fields as they appear in the file, with times as to_iso text."""
+    kind: str   # offer, sent or snooze
+    id: str     # the offer id, or the notification key
+    data: dict[str, Any]
+    updated_at: datetime
+    machine_id: str
+    deleted: bool = False
 
 
 def snapshot_to_dict(s: ProviderSnapshot, include_account: bool = True) -> dict:
