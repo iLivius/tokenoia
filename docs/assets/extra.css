@@ -1,0 +1,92 @@
+/* The site wears the widget's Cockpit colours: the Dark palette of plasmoid/io.github.tokenoia/contents/ui/palette.js
+   on the page colour of the widget's glass. tests/test_docs_site.py keeps the values equal to palette.js. */
+
+[data-md-color-scheme="slate"] {
+  --md-default-bg-color: #0e1016;
+  --md-default-bg-color--light: rgba(14, 16, 22, 0.54);
+  --md-default-bg-color--lighter: rgba(14, 16, 22, 0.26);
+  --md-default-bg-color--lightest: rgba(14, 16, 22, 0.07);
+  --md-default-fg-color: #eef0f3;
+  --md-default-fg-color--light: #9ba4b0;
+  --md-default-fg-color--lighter: rgba(155, 164, 176, 0.56);
+  --md-default-fg-color--lightest: #2d323a;
+  --md-typeset-color: #eef0f3;
+  --md-typeset-a-color: #4cc2ff;
+  --md-typeset-table-color: #2d323a;
+  --md-code-fg-color: #eef0f3;
+  --md-code-bg-color: #16181d;
+  --md-code-hl-color: #262a31;
+  --md-footer-fg-color: #eef0f3;
+  --md-footer-fg-color--light: #9ba4b0;
+  --md-footer-fg-color--lighter: #9ba4b0;
+  --md-footer-bg-color: #16181d;
+  --md-footer-bg-color--dark: #0e1016;
+}
+
+/* primary: custom and accent: custom in mkdocs.yml hand these to the site: the header is a surface like the
+   widget's cards, and hovers take the widget's normal-level blue, as links do. */
+[data-md-color-primary="custom"] {
+  --md-primary-fg-color: #16181d;
+  --md-primary-fg-color--light: #262a31;
+  --md-primary-fg-color--dark: #0e1016;
+  --md-primary-bg-color: #eef0f3;
+  --md-primary-bg-color--light: #9ba4b0;
+}
+
+[data-md-color-accent="custom"] {
+  --md-accent-fg-color: #4cc2ff;
+  --md-accent-fg-color--transparent: rgba(76, 194, 255, 0.1);
+  --md-accent-bg-color: #0e1016;
+  --md-accent-bg-color--light: rgba(14, 16, 22, 0.7);
+}
+
+/* The header's shadow is lost on a near-black page; a hairline in the widget's border colour separates it. */
+.md-header {
+  border-bottom: 1px solid #2d323a;
+  box-shadow: none;
+}
+
+/* Amber and red mean warn and critical in the widget, so on the site they mark only warning and danger notes. */
+.md-typeset .admonition.warning,
+.md-typeset details.warning {
+  border-color: #ffb224;
+}
+
+.md-typeset .warning > .admonition-title,
+.md-typeset .warning > summary {
+  background-color: rgba(255, 178, 36, 0.1);
+}
+
+.md-typeset .warning > .admonition-title::before,
+.md-typeset .warning > summary::before {
+  background-color: #ffb224;
+}
+
+.md-typeset .admonition.danger,
+.md-typeset details.danger {
+  border-color: #ff5d52;
+}
+
+.md-typeset .danger > .admonition-title,
+.md-typeset .danger > summary {
+  background-color: rgba(255, 93, 82, 0.1);
+}
+
+.md-typeset .danger > .admonition-title::before,
+.md-typeset .danger > summary::before {
+  background-color: #ff5d52;
+}
+
+/* Notes, tips and info share the link blue, so the page keeps two accent colours at most. */
+.md-typeset .admonition:is(.note, .tip, .info),
+.md-typeset details:is(.note, .tip, .info) {
+  border-color: #4cc2ff;
+}
+
+.md-typeset :is(.note, .tip, .info) > :is(.admonition-title, summary) {
+  background-color: rgba(76, 194, 255, 0.1);
+}
+
+.md-typeset :is(.note, .tip, .info) > :is(.admonition-title, summary)::before {
+  background-color: #4cc2ff;
+}

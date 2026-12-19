@@ -1,0 +1,60 @@
+# The documentation site: make docs serves it while you edit, make docs-check builds it strictly. The settings stay
+# plain (theme, palette, extra CSS, Markdown extensions), which Zensical, Material's successor, also reads.
+site_name: Tokenoia
+site_description: It's not paranoia if your tokens really are burning.
+
+theme:
+  name: material
+  # System fonts, so no page fetches Google Fonts.
+  font: false
+  # Dark only, in the widget's Cockpit colours (assets/extra.css); there is no light scheme to switch to.
+  palette:
+    scheme: slate
+    primary: custom
+    accent: custom
+  favicon: assets/logo.svg
+  logo: assets/logo.svg
+  features:
+    - navigation.top
+    - navigation.footer
+    - content.code.copy
+    - search.highlight
+    - toc.follow
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+
+# The design notes and plans under docs/ are the project's working papers, not user documentation.
+exclude_docs: |
+  design/
+  superpowers/
+
+extra_css:
+  - assets/extra.css
+
+# A plain footer link: a repository link in the header would make Material fetch the repository's facts from GitHub's
+# API in the reader's browser.
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/iLivius/tokenoia
+
+nav:
+  - Home: index.md
+  - Install: install.md
+  - At a glance: glance.md
+  - Use: use.md
+  - Configuration: configuration.md
+  - Two machines: two-machines.md
+  - Privacy: privacy.md
+  - Troubleshooting: troubleshooting.md
+  - Development: development.md

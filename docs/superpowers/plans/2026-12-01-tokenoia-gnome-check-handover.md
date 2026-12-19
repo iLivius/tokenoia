@@ -4,7 +4,7 @@ Date: 2026-12-01. For a Claude Code session, in VS Code or a terminal, on an **U
 
 ## What this is
 
-Tokenoia shows how much of the user's Claude Code and Codex usage is left, on the Linux desktop. It is a user service with a `tokenoia` command, notifications, and a tray item. Phase 2 is in https://github.com/iLivius/tokenoia/pull/1, on the branch `phase-2-glance`. It was checked by hand on KDE Plasma. The last step is the GNOME check, in `docs/superpowers/plans/2026-11-29-tokenoia-phase2-gnome-check.md` in the repository.
+Tokenoia shows how much of the user's Claude Code and Codex usage is left, on the Linux desktop. It is a user service with a `tokenoia` command, notifications, and a tray item. Phase 2 is merged into `main` (https://github.com/iLivius/tokenoia/pull/1). It was checked by hand on KDE Plasma. The last step is the GNOME check, in `docs/superpowers/plans/2026-11-29-tokenoia-phase2-gnome-check.md` in the repository.
 
 Your job has three parts:
 - go through the check with the user;
@@ -37,8 +37,8 @@ Tell the user why, and stop.
    ```sh
    sudo apt install git gh python3 python3-gi gir1.2-glib-2.0 dbus make tzdata
    ```
-2. **GitHub:** run `gh auth status`. The repository is private: if gh isn't signed in, the user runs `gh auth login` (GitHub.com, HTTPS, a web browser).
-3. **Clone:** run `gh repo clone iLivius/tokenoia ~/tokenoia -- --branch phase-2-glance`. Note `git -C ~/tokenoia log --oneline -1` for the report. Make `~/tokenoia-gnome-check` for your notes.
+2. **GitHub:** run `gh auth status`. The repository is public, so cloning needs no sign-in, but posting the report does: if gh isn't signed in, the user runs `gh auth login` (GitHub.com, HTTPS, a web browser).
+3. **Clone:** run `gh repo clone iLivius/tokenoia ~/tokenoia`. If `~/tokenoia` is an earlier clone, update it instead: `git -C ~/tokenoia switch main && git -C ~/tokenoia pull`. Note `git -C ~/tokenoia log --oneline -1` for the report. Make `~/tokenoia-gnome-check` for your notes.
 4. **Claude Code and Codex:** Tokenoia reads the limits through the official programs. Check what's there with `command -v claude codex` and `ls ~/.vscode/extensions | grep -i -E 'claude|openai'`.
    - Claude Code must be 2.1.329 or newer.
    - Codex must be signed in with the user's ChatGPT account.
@@ -96,7 +96,7 @@ Write `~/tokenoia-gnome-check/report.md` in this form:
 ## GNOME check on Ubuntu 26.04
 
 - Machine: Ubuntu <VERSION_ID>, <gnome-shell --version>, <$XDG_SESSION_TYPE>, AppIndicators <version from gnome-extensions info ubuntu-appindicators@ubuntu.com>, <a real machine, or a VM and which>
-- Tested: phase-2-glance at <commit>
+- Tested: main at <commit>
 - Tests: make test <N OK, M skipped>; make test-integration <N OK, M skipped>
 - Claude Code <version>; Codex <version, or "not installed">
 
@@ -112,7 +112,7 @@ Show the report to the user. With their OK, post it:
 ```sh
 gh pr comment 1 --repo iLivius/tokenoia --body-file ~/tokenoia-gnome-check/report.md
 ```
-Then ask the user to tell the session on their Kubuntu machine "GNOME report posted". That session reads the comment there.
+Then ask the user to tell the session on their Kubuntu machine "GNOME report posted". That session reads the comment there; if the check passed, it takes the "hasn't been tried on GNOME" notes out of README.md, docs/index.md and docs/glance.md.
 
 ## Afterwards
 
