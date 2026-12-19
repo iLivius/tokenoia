@@ -70,7 +70,8 @@ class Service:
     """Reads the providers, notifies, and delivers the reminders that fall due, one tick at a time.
 
     Reads (read_now) run one at a time per provider; each is stored, goes through the sentinel, and ends in state.json
-    and the API's signals. A read loop per provider runs from start() to close(), and the minute tick wakes it.
+    and the API's signals, except a failure held back for a second read (_hold_back). A read loop per provider runs
+    from start() to close(), and the minute tick wakes it.
     claude, codex, redeemer and binaries are left out for a provider switched off in config, whatever is passed.
     binaries goes to ClaudeCopies, which scans with it at the first tick and then hourly; resolve_claude_binary() and
     warnings() ask it.
@@ -124,7 +125,7 @@ class Service:
         self._reading: dict[Provider, tuple[asyncio.Task, bool]] = {}   # the read in flight, and whether it is full
         self._read_end: dict[Provider, datetime] = {}   # when this run's latest read ended
         self._next_due: dict[Provider, datetime] = {}
-        self._retry_pending: set[Provider] = set()   # whose failed read was held back: the next read is taken as is
+        self._retry_pending: dict[Provider, datetime] = {}   # a held-back failure's second read: when it is due
         self._wake = {p: asyncio.Event() for p in Provider}
         self._backoff = {CLAUDE: self._claude_backoff(), CODEX: Backoff(self._cadence.codex_idle)}
         self._codex_full_wanted = True   # a full read at startup, and after a sign-in
@@ -337,13 +338,14 @@ class Service:
         """Store snapshot, observe it, notify its events, then write state.json and emit the signals.
 
         read is False for a rate-limits notification taken in place of a read: it touches neither the backoff nor the
-        schedule.
+        schedule. Either way, a failure held back for a second read is settled: once a healthy update is shown, the
+        next failure is a first one again.
         """
         snapshot = snapshot_from_dict(snapshot_to_dict(snapshot))   # whole seconds, exactly as stored
         now = snapshot.taken_at
         delay = None
+        self._retry_pending.pop(p, None)
         if read:
-            self._retry_pending.discard(p)
             if snapshot.health.ok:
                 self._backoff[p].reset()
             else:
@@ -393,21 +395,28 @@ class Service:
     def _hold_back(self, p: Provider, snapshot: ProviderSnapshot, full: bool, prev: ProviderSnapshot | None) -> bool:
         """Hold back a read that failed as unavailable while p shows no problem (prev, the latest stored snapshot, is
         healthy or missing): store and notify nothing, and read p again _refresh_gap(p) after it, in full if this read
-        was. The read after that is taken as it comes. Return whether snapshot was held back.
+        was. A failed read that ends before that second read is due, brought forward by another trigger, is held back
+        too; the second read is taken as it comes. Return whether snapshot was held back.
 
         In daily use most such failures were one-offs: errors of Codex's own requests, and reads made before the
         network was back after a suspend. A lasting failure shows a gap later, and notifies at the stored read after.
         """
-        if (snapshot.health.ok or snapshot.health.code != "unavailable" or p in self._retry_pending
-                or (prev is not None and not prev.health.ok)):
+        if snapshot.health.ok or snapshot.health.code != "unavailable" or (prev is not None and not prev.health.ok):
             return False
-        self._retry_pending.add(p)
-        gap = self._refresh_gap(p)
+        due = self._retry_pending.get(p)
+        if due is not None and snapshot.taken_at >= due:
+            return False   # the second read
+        if due is None:
+            gap = self._refresh_gap(p)
+            due = self._retry_pending[p] = snapshot.taken_at + gap
+            log.info("A %s read failed: reading again in %d min before showing it", p.display,
+                     gap // timedelta(minutes=1))
+        else:
+            log.info("A %s read failed before its second read was due: held back as well", p.display)
         self._read_end[p] = snapshot.taken_at
-        self._next_due[p] = snapshot.taken_at + gap
+        self._next_due[p] = due
         if p is CODEX and full:
             self._codex_full_wanted = True
-        log.info("A %s read failed: reading again in %d min before showing it", p.display, gap // timedelta(minutes=1))
         return True
 
     def _refresh_gap(self, p: Provider) -> timedelta:
