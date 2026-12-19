@@ -94,3 +94,13 @@ class InstallTest(unittest.TestCase):
         out = self.make("install-user", kpackagetool=self.home / "absent")
         self.assertIn("\nPlasma widget skipped:", out)
         self.assertTrue(self.launcher.exists())
+
+
+class UnitTest(unittest.TestCase):
+    def test_service_stops_before_the_session_bus(self):
+        # When the user manager exits, at logout or shutdown, it stops units in parallel unless they are ordered. The
+        # session bus then went a second into Tokenoia's own stop, and closed its connection halfway. Ordered after
+        # dbus.service, like the desktop portals and WirePlumber, the service is stopped before the bus is.
+        unit = (REPO / "data" / "tokenoia.service").read_text()
+        after = [word for line in unit.splitlines() if line.startswith("After=") for word in line[len("After="):].split()]
+        self.assertIn("dbus.service", after)

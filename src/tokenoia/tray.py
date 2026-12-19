@@ -183,7 +183,11 @@ class TrayItem:
 
     def _on_name_lost(self, connection, name) -> None:
         self._owned = False
-        if not self._closed:
+        if self._closed:
+            return
+        if connection is None or connection.is_closed():   # the bus went away, and the name with it
+            log.info("The tray item lost its bus connection")
+        else:
             log.warning("The tray item could not own its bus name")
 
     def _on_watcher_appeared(self, connection, name, owner) -> None:

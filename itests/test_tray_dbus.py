@@ -268,6 +268,34 @@ class TrayItemTest(unittest.TestCase):
             self.client, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner",
             GLib.Variant("(s)", (self.tray.name,)), "(b)").unpack()[0]))
 
+    def test_a_closed_connection_is_no_lost_name(self):
+        # When the session bus stops under the service, the connection closes and the name goes with it. No other
+        # process holds the name then, so it isn't reported as one.
+        bus = connect()
+        tray = TrayItem(bus, lambda: None, pid=4242)
+        self.addCleanup(tray.close)
+        self.assertTrue(spin_until(lambda: call(
+            self.client, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner",
+            GLib.Variant("(s)", (tray.name,)), "(b)").unpack()[0]))
+        with self.assertLogs("tokenoia.tray", "INFO") as logs:
+            bus.close_sync(None)
+            self.assertTrue(spin_until(lambda: logs.output))
+        self.assertEqual(logs.output, ["INFO:tokenoia.tray:The tray item lost its bus connection"])
+
+    def test_a_name_held_elsewhere_is_reported(self):
+        # Another process holding the item's name keeps the item from being shown: that is worth the warning.
+        holder, bus = connect(), connect()
+        self.addCleanup(holder.close_sync, None)
+        self.addCleanup(bus.close_sync, None)
+        holder.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
+                         GLib.Variant("(su)", ("org.kde.StatusNotifierItem-4243-1", 4)), GLib.VariantType("(u)"),
+                         Gio.DBusCallFlags.NONE, 2000, None)   # 4: don't queue
+        with self.assertLogs("tokenoia.tray", "WARNING") as logs:
+            tray = TrayItem(bus, lambda: None, pid=4243)
+            self.addCleanup(tray.close)
+            self.assertTrue(spin_until(lambda: logs.output))
+        self.assertEqual(logs.output, ["WARNING:tokenoia.tray:The tray item could not own its bus name"])
+
 
 if __name__ == "__main__":
     unittest.main()
