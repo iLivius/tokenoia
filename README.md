@@ -2,6 +2,7 @@
 
 <p align="center">
   <a href="https://github.com/iLivius/tokenoia/actions/workflows/ci.yml"><img src="https://github.com/iLivius/tokenoia/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://ilivius.github.io/tokenoia/"><img src="https://img.shields.io/badge/docs-ilivius.github.io%2Ftokenoia-4cc2ff?labelColor=16181d" alt="Documentation: ilivius.github.io/tokenoia"></a>
   <img src="https://img.shields.io/badge/license-MIT-4cc2ff?labelColor=16181d" alt="License: MIT">
   <img src="https://img.shields.io/badge/KDE_Plasma-6-4cc2ff?labelColor=16181d" alt="KDE Plasma 6">
   <img src="https://img.shields.io/badge/GNOME-tray-4cc2ff?labelColor=16181d" alt="GNOME tray">

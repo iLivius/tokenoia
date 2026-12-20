@@ -46,11 +46,43 @@ _LINK = re.compile(r'\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
 _NAV_LINE = re.compile(r"^[ \t]*-[ \t]+([^:\n]+):[ \t]+(\S+\.md)[ \t]*$", re.MULTILINE)
 
 
-def _dark_palette() -> dict[str, str]:
-    """The widget's Dark colours, read from the dark: { ... } block of palette.js."""
-    match = re.search(r"\bdark:\s*\{([^}]*)\}", PALETTE_JS.read_text(encoding="utf-8"))
-    assert match is not None, "no dark: { ... } block in palette.js"
+# Material's colour schemes, and the widget palette each one wears.
+SCHEMES = {"default": "light", "slate": "dark"}
+
+
+def _palette(name: str) -> dict[str, str]:
+    """The widget's colours for its Light or Dark theme ("light" or "dark"), from that block of palette.js."""
+    match = re.search(rf"\b{name}:\s*\{{([^}}]*)\}}", PALETTE_JS.read_text(encoding="utf-8"))
+    assert match is not None, f"no {name}: {{ ... }} block in palette.js"
     return {key: value.lower() for key, value in re.findall(r'(\w+):\s*"(#[0-9a-fA-F]{6})"', match.group(1))}
+
+
+def _palette_entries(text: str) -> list[dict[str, str]]:
+    """The entries of mkdocs.yml's palette: list, each as key: value, with the toggle's keys as toggle.icon and
+    toggle.name. Empty when the palette is a single mapping rather than a list."""
+    block = re.search(r"(?m)^  palette:[ \t]*\n((?:(?:    .*)?\n)+)", text)
+    assert block is not None, "no palette: under theme:"
+    entries = []
+    for item in re.split(r"(?m)^    - ", block.group(1))[1:]:
+        entry, parent = {}, ""
+        for line in ("      " + item).splitlines():
+            match = re.match(r"( *)([\w.-]+):[ \t]*(.*?)[ \t]*$", line)
+            if match is None:
+                continue
+            indent, key, value = len(match.group(1)), match.group(2), match.group(3).strip('"')
+            if indent == 6:
+                parent = "" if value else key
+                if value:
+                    entry[key] = value
+            elif indent == 8 and parent:
+                entry[f"{parent}.{key}"] = value
+        entries.append(entry)
+    return entries
+
+
+def _declarations(body: str) -> dict[str, str]:
+    """A CSS rule's declarations, property to value."""
+    return {prop: value.strip() for prop, value in re.findall(r"([\w-]+)\s*:\s*([^;]+);?", body)}
 
 
 def _png_size(path: Path) -> tuple[int, int]:
@@ -123,13 +155,12 @@ class DocsSiteTest(unittest.TestCase):
 
     def test_theme_settings(self) -> None:
         text = MKDOCS_YML.read_text(encoding="utf-8")
-        for setting in ("name: material", "font: false", "scheme: slate", "logo: assets/logo.svg",
-                        "favicon: assets/logo.svg"):
+        for setting in ("name: material", "font: false", "logo: assets/logo.svg", "favicon: assets/logo.svg"):
             self.assertRegex(text, rf"(?m)^\s*{re.escape(setting)}\s*$")
         self.assertNotIn("material/gauge", text)
-        # A toggle would add a light scheme. A repository link in the header makes Material fetch the repository's
-        # facts from GitHub's API in the reader's browser, and scripts or analytics would load things from the network.
-        for absent in ("toggle:", "extra_javascript", "analytics", "repo_url"):
+        # A repository link in the header makes Material fetch the repository's facts from GitHub's API in the
+        # reader's browser, and scripts or analytics would load things from the network.
+        for absent in ("extra_javascript", "analytics", "repo_url"):
             self.assertNotIn(absent, text)
         exclude = re.search(r"(?m)^exclude_docs:\s*\|\s*\n((?:[ \t]+\S.*(?:\n|$))+)", text)
         assert exclude is not None, "no exclude_docs block"
@@ -142,17 +173,62 @@ class DocsSiteTest(unittest.TestCase):
         # MkDocs writes the canonical links, the sitemap and the 404 page's asset paths from it.
         self.assertRegex(MKDOCS_YML.read_text(encoding="utf-8"), rf"(?m)^site_url:\s*{re.escape(SITE_URL)}\s*$")
 
-    def test_colours_match_widget(self) -> None:
-        css = EXTRA_CSS.read_text(encoding="utf-8").lower()
-        dark = _dark_palette()
-        for key in ("bg", "bg2", "tr", "tx", "mu", "ok", "wa", "cr"):
-            self.assertIn(dark[key], css, f"palette.js dark.{key}")
-        self.assertRegex(css, r"--md-default-bg-color:\s*#0e1016\b")
-        # Amber and red mean warn and critical in the widget, so on the site they colour only warning and danger notes.
-        for colour in (dark["wa"], dark["cr"]):
-            for selector, body in _css_rules(css):
-                if colour in body:
-                    self.assertRegex(selector, r"warning|danger", f"{colour} in a rule for {selector!r}")
+    def test_palette_follows_the_system_and_toggles(self) -> None:
+        # Light and dark, both in the widget's colours. The media queries make the site follow the reader's system
+        # setting until they use the toggle in the header; Material then remembers their pick.
+        custom = {"primary": "custom", "accent": "custom"}
+        self.assertEqual(_palette_entries(MKDOCS_YML.read_text(encoding="utf-8")), [
+            {"media": "(prefers-color-scheme: light)", "scheme": "default", **custom,
+             "toggle.icon": "material/brightness-7", "toggle.name": "Switch to dark mode"},
+            {"media": "(prefers-color-scheme: dark)", "scheme": "slate", **custom,
+             "toggle.icon": "material/brightness-4", "toggle.name": "Switch to light mode"},
+        ])
+
+    def test_each_scheme_wears_the_widgets_palette(self) -> None:
+        rules = dict(_css_rules(EXTRA_CSS.read_text(encoding="utf-8").lower()))
+        for scheme, name in SCHEMES.items():
+            palette = _palette(name)
+            with self.subTest(scheme=scheme):
+                block = _declarations(rules[f'[data-md-color-scheme="{scheme}"]'])
+                for key in ("bg", "bg2", "tr", "tx", "mu", "ok", "waf", "crf"):
+                    self.assertIn(palette[key], block.values(), f"palette.js {name}.{key}")
+                self.assertEqual(block["--md-typeset-color"], palette["tx"])
+                self.assertEqual(block["--md-typeset-a-color"], palette["ok"])
+        # The dark page is the widget's glass, a shade under its cards; the light page is the white of its cards.
+        self.assertEqual(_declarations(rules['[data-md-color-scheme="slate"]'])["--md-default-bg-color"], "#0e1016")
+        self.assertEqual(_declarations(rules['[data-md-color-scheme="default"]'])["--md-default-bg-color"],
+                         _palette("light")["bg"])
+
+    def test_header_and_hovers_follow_the_scheme(self) -> None:
+        # primary: custom and accent: custom hand them to extra.css: the header is a surface in the widget's card
+        # colour, with its text colour on it, and hovers take the link blue.
+        rules = dict(_css_rules(EXTRA_CSS.read_text(encoding="utf-8").lower()))
+        for scheme, name in SCHEMES.items():
+            palette = _palette(name)
+            with self.subTest(scheme=scheme):
+                header = _declarations(rules[f'[data-md-color-scheme="{scheme}"][data-md-color-primary="custom"]'])
+                self.assertEqual(header["--md-primary-fg-color"], palette["bg"])
+                self.assertEqual(header["--md-primary-bg-color"], palette["tx"])
+                hover = _declarations(rules[f'[data-md-color-scheme="{scheme}"][data-md-color-accent="custom"]'])
+                self.assertEqual(hover["--md-accent-fg-color"], palette["ok"])
+
+    def test_amber_and_red_mark_only_warnings_and_dangers(self) -> None:
+        # Amber and red mean warn and critical in the widget, so on the site they colour only warning and danger notes:
+        # each scheme names its own as --tokenoia-warn and --tokenoia-critical, and only those notes' rules use them.
+        colours = {_palette(name)[key] for name in SCHEMES.values() for key in ("wa", "waf", "cr", "crf")}
+        for selector, body in _css_rules(EXTRA_CSS.read_text(encoding="utf-8").lower()):
+            for prop, value in _declarations(body).items():
+                with self.subTest(selector=selector, property=prop):
+                    if any(colour in value for colour in colours):
+                        self.assertIn(prop, ("--tokenoia-warn", "--tokenoia-critical"))
+                    if re.search(r"var\(--tokenoia-(warn|critical)\b", value):
+                        self.assertRegex(selector, r"warning|danger")
+        for scheme in SCHEMES:
+            with self.subTest(scheme=scheme):
+                block = _declarations(dict(_css_rules(EXTRA_CSS.read_text(encoding="utf-8").lower()))
+                                      [f'[data-md-color-scheme="{scheme}"]'])
+                self.assertIn("--tokenoia-warn", block)
+                self.assertIn("--tokenoia-critical", block)
 
     def test_css_loads_nothing_remote(self) -> None:
         css = EXTRA_CSS.read_text(encoding="utf-8")
@@ -265,6 +341,12 @@ class ReadmeTest(unittest.TestCase):
 
     def test_readme_links_the_site(self) -> None:
         self.assertIn(f"]({SITE_URL})", README.read_text(encoding="utf-8"))
+
+    def test_readme_badges_link_the_site(self) -> None:
+        # The badge row under the banner is the first thing a visitor sees, so the site has a badge there.
+        badges = re.search(r'(?s)<p align="center">[ \t]*\n(.*?)</p>', README.read_text(encoding="utf-8"))
+        assert badges is not None, "no badge row"
+        self.assertIn(f'<a href="{SITE_URL}">', badges.group(1))
 
     def test_readme_claims_match_the_code(self) -> None:
         text = README.read_text(encoding="utf-8")

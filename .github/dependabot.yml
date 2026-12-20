@@ -1,0 +1,14 @@
+# Dependabot looks at the actions the workflows use once a month, and opens one pull request for all their new
+# versions, which runs CI like any other. Tokenoia has no pip dependencies (pyproject.toml), so the actions are all
+# there is to watch. An action with a known flaw shows sooner, as a Dependabot alert.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "ci"

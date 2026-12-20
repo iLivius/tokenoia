@@ -36,6 +36,8 @@ Each push to `main` publishes the site to [ilivius.github.io/tokenoia](https://i
 
 GitHub Actions runs on every pull request, forks' included, and on every push to `main`, in an Ubuntu 26.04 container: a byte-compile check, the unit tests, the QML tests and the docs build (both strict), and the integration tests. `main` only takes a pull request whose `test` check passed; a branch pushed without a pull request runs nothing.
 
+Dependabot looks at the workflows' actions once a month and opens one pull request for their new versions (`.github/dependabot.yml`). GitHub's secret scanning, which also stops a push that adds a key or a token, and CodeQL code scanning watch the repository; what they find goes to its Security tab.
+
 ## How it fits together
 
 - **The service** (`src/tokenoia/service.py`) is always on: Python and GLib, no Qt. It owns all data and all contact with the providers.
