@@ -8,6 +8,11 @@ on:
     branches: [main]
   pull_request:
 
+# Reading the code is all CI needs, and it runs other people's pull requests. The repository's default token is
+# read-only already; this keeps CI's that way if the default changes.
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest

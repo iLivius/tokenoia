@@ -11,11 +11,23 @@ theme:
   name: material
   # System fonts, so no page fetches Google Fonts.
   font: false
-  # Dark only, in the widget's Cockpit colours (assets/extra.css); there is no light scheme to switch to.
+  # Light and dark, in the widget's Cockpit colours: its Light and Dark palettes (assets/extra.css). The site follows
+  # the reader's system setting until they use the toggle in the header; the browser then keeps their pick.
   palette:
-    scheme: slate
-    primary: custom
-    accent: custom
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
   favicon: assets/logo.svg
   logo: assets/logo.svg
   features:

@@ -7,6 +7,7 @@ REPO = Path(__file__).resolve().parents[1]
 WORKFLOWS = REPO / ".github" / "workflows"
 CI = WORKFLOWS / "ci.yml"
 DOCS = WORKFLOWS / "docs.yml"
+DEPENDABOT = REPO / ".github" / "dependabot.yml"
 
 
 def _top_level(text: str, key: str) -> str:
@@ -64,6 +65,11 @@ class CiWorkflowTest(unittest.TestCase):
         # Renaming the job renames its check, and main's branch protection waits for one named test.
         self.assertEqual(list(_jobs(CI.read_text())), ["test"])
 
+    def test_its_token_only_reads(self):
+        # The repository's default token is read-only already. Saying so here keeps it that way if the default
+        # changes: CI runs other people's pull requests, and needs to read the code, nothing more.
+        self.assertEqual(_top_level(CI.read_text(), "permissions").split(), ["contents:", "read"])
+
 
 class DocsWorkflowTest(unittest.TestCase):
     def test_publishes_from_main_only(self):
@@ -93,3 +99,21 @@ class DocsWorkflowTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DependabotTest(unittest.TestCase):
+    def test_watches_what_the_repository_depends_on(self):
+        # Tokenoia has no pip dependencies, so the actions the workflows use are all there is to watch. A dependency
+        # added to pyproject.toml needs a pip entry here too.
+        self.assertRegex((REPO / "pyproject.toml").read_text(), r"(?m)^dependencies = \[\][ \t]*$")
+        text = DEPENDABOT.read_text()
+        self.assertRegex(text, r"(?m)^version: 2[ \t]*$")
+        updates = _top_level(text, "updates")
+        self.assertEqual(re.findall(r'(?m)^  - package-ecosystem:[ \t]*"?([\w-]+)"?', updates), ["github-actions"])
+        self.assertRegex(updates, r'(?m)^    directory:[ \t]*"/"[ \t]*$')
+
+    def test_one_pull_request_a_month(self):
+        # All the actions' new versions come together, in one pull request that runs CI like any other.
+        updates = _top_level(DEPENDABOT.read_text(), "updates")
+        self.assertRegex(updates, r'(?m)^      interval:[ \t]*"?monthly"?[ \t]*$')
+        self.assertRegex(updates, r'(?m)^        patterns:[ \t]*\[[ \t]*"\*"[ \t]*\][ \t]*$')

@@ -19,7 +19,7 @@ A newcomer should learn in one screen what Tokenoia does, see it, and install it
   - a site of nine pages;
   - every fact in today's README kept somewhere in the site;
   - `mkdocs build --strict` passes with Ubuntu's packages, and CI checks it.
-- **Non-goals:** publishing now; a light theme; versioned or translated docs; generated API reference.
+- **Non-goals:** publishing now; ~~a light theme~~ (added on 2026-12-20, below); versioned or translated docs; generated API reference.
 - **Anti-goals:**
   - marketing prose or walls of text;
   - pictures with real account numbers;
@@ -41,7 +41,7 @@ A newcomer should learn in one screen what Tokenoia does, see it, and install it
 
 ## Look
 
-- **Colours.** Dark only, with no light toggle. The colours come from the widget's Dark set in `palette.js`:
+- **Colours.** Dark only, with no light toggle. *Changed on 2026-12-20, at the user's request: a light scheme in the widget's Light colours too, with a toggle in the header, following the reader's system setting until they use it (design notes, 11).* The colours come from the widget's Dark set in `palette.js`:
   - page `#0e1016`;
   - surfaces `#16181d` and `#262a31`;
   - borders `#2d323a`;
