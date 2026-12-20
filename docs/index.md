@@ -10,6 +10,6 @@ Tokenoia is in early development, for Ubuntu 26.04 (GNOME) and Kubuntu 26.04 (KD
 
 ## Where to next
 
-- [Install](install.md): what Tokenoia needs, and four commands.
+- [Install](install.md): what Tokenoia needs, and six commands.
 - [At a glance](glance.md): the panel widget, the desktop widget and the tray.
 - [Privacy](privacy.md): what Tokenoia reads, what it stores, and what it never touches.

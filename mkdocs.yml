@@ -1,7 +1,11 @@
-# The documentation site: make docs serves it while you edit, make docs-check builds it strictly. The settings stay
-# plain (theme, palette, extra CSS, Markdown extensions), which Zensical, Material's successor, also reads.
+# The documentation site: make docs serves it while you edit, make docs-check builds it strictly, and GitHub Pages
+# publishes it from main (.github/workflows/docs.yml). The settings stay plain (theme, palette, extra CSS, Markdown
+# extensions), which Zensical, Material's successor, also reads.
 site_name: Tokenoia
 site_description: It's not paranoia if your tokens really are burning.
+# Where Pages publishes the site. MkDocs takes the canonical links and the 404 page's asset paths from it, and
+# make docs serves under its path: http://127.0.0.1:8000/tokenoia/.
+site_url: https://ilivius.github.io/tokenoia/
 
 theme:
   name: material

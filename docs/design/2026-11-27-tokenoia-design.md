@@ -516,7 +516,7 @@ Snapshots are kept for 90 days and downsampled after 7 days. No secrets are stor
 
 ### 7.10 Packaging, install and publishing
 
-- **Repository:** public on GitHub, MIT license, with CI running lint and the unit tests on every push.
+- **Repository:** public on GitHub, MIT license. CI runs lint and the tests on every pull request and every push to main, and main only takes a pull request whose CI passed. The docs site is published to GitHub Pages from main.
 - **During development:** a user-level install from the source tree into `~/.local` (`make install-user`). No sudo, except installing the PySide6 packages once for the dashboard.
 - **Releases:** one `.deb` for Ubuntu 26.04 that covers both desktops, attached to GitHub Releases (a PPA is optional). It installs the service unit, the .desktop file, icons, the widget (in the system plasmoid path) and the optional GNOME Shell extension. An AppImage is optional.
 - **No Flatpak or Snap:** their sandboxes block reading the CLIs' configuration and running the CLIs.
@@ -677,3 +677,7 @@ The user often runs Tokenoia on both machines at once, with the same accounts. E
 
 **From the user, daily use, 2026-12-19**
 - A read that fails as "unavailable" while its provider shows no problem is read again once, after the manual-refresh gap, before the failure shows, starts the backoff or counts toward a notification. Failed reads that come before that second read is due are held back too; a resume, or fresh limits from a rate-limits update, starts over (7.3, 7.4). Why, and what was weighed: the Phase 2 record, "Found in daily use".
+
+**From the user, publishing, 2026-12-20**
+- The repository goes public before the GNOME check. Until the check passes, the README and the docs say Tokenoia hasn't been tried on GNOME yet. main only takes a pull request whose CI passed, administrators included (7.10).
+- The README and the install page start with the clone, CI also runs on pull requests, forks' included, and the docs site is published to GitHub Pages from main (7.10).

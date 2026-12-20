@@ -1,29 +1,94 @@
-"""Checks on CI's workflow file, for mistakes that only show once GitHub runs it."""
+"""Checks on the GitHub Actions workflows, for mistakes that only show once GitHub runs them."""
 import re
 import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-CI = REPO / ".github" / "workflows" / "ci.yml"
+WORKFLOWS = REPO / ".github" / "workflows"
+CI = WORKFLOWS / "ci.yml"
+DOCS = WORKFLOWS / "docs.yml"
 
 
-class CiWorkflowTest(unittest.TestCase):
+def _top_level(text: str, key: str) -> str:
+    """The indented block under a top-level key, such as on: or permissions:."""
+    match = re.search(rf"(?ms)^{re.escape(key)}:[ \t]*\n(.*?)(?=^\S|\Z)", text)
+    assert match is not None, f"no top-level {key}: block"
+    return match.group(1)
+
+
+def _jobs(text: str) -> dict[str, str]:
+    """Each job's block, by the job's id."""
+    return dict(re.findall(r"(?ms)^  ([\w-]+):[ \t]*\n(.*?)(?=^  [\w-]+:[ \t]*$|\Z)", _top_level(text, "jobs")))
+
+
+class WorkflowsTest(unittest.TestCase):
     def test_backslash_line_breaks_sit_in_literal_blocks(self):
         # A trailing backslash continues a command only inside a literal block (`run: |`): in a plain or folded value,
         # YAML turns the line break into a space, so the shell gets an escaped space glued to the next word. That is
         # how apt came to look for " qt6-declarative-dev-tools" on GitHub.
-        lines = CI.read_text().splitlines()
-        for number, line in enumerate(lines, 1):
-            if line.rstrip().endswith("\\"):
-                key = next((k for k in reversed(lines[:number]) if re.match(r"\s*(- )?run:", k)), "")
-                self.assertRegex(key, r"run:\s*\|", f"ci.yml line {number} continues a command outside a `run: |` block")
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            lines = path.read_text().splitlines()
+            for number, line in enumerate(lines, 1):
+                if line.rstrip().endswith("\\"):
+                    key = next((k for k in reversed(lines[:number]) if re.match(r"\s*(- )?run:", k)), "")
+                    self.assertRegex(key, r"run:\s*\|",
+                                     f"{path.name} line {number} continues a command outside a `run: |` block")
 
     def test_packages_come_from_azures_mirror(self):
         # GitHub's runners sit in Azure. From there archive.ubuntu.com sent the packages at about 160 kB/s, and the
         # install took 17 to 25 minutes. Ubuntu's Azure mirror sits next to the runners; apt must know it before it updates.
-        step = re.search(r"- name: Install system packages\n(.*?)\n\s*- ", CI.read_text(), re.S).group(1)
-        self.assertIn("azure.archive.ubuntu.com", step)
-        self.assertLess(step.index("azure.archive.ubuntu.com"), step.index("apt-get update"))
+        for path in (CI, DOCS):
+            with self.subTest(workflow=path.name):
+                step = re.search(r"- name: Install system packages\n(.*?)\n\s*- ", path.read_text(), re.S).group(1)
+                self.assertIn("azure.archive.ubuntu.com", step)
+                self.assertLess(step.index("azure.archive.ubuntu.com"), step.index("apt-get update"))
+
+    def test_actions_are_githubs_own(self):
+        # The repository allows only actions made by GitHub: any other fails the run before its first step.
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            for action in re.findall(r"(?m)^\s*(?:- )?uses:\s*(\S+)", path.read_text()):
+                with self.subTest(workflow=path.name, action=action):
+                    self.assertRegex(action, r"^(actions|github)/[\w.-]+@v\d+$")
+
+
+class CiWorkflowTest(unittest.TestCase):
+    def test_runs_on_pull_requests_and_main(self):
+        # main takes only a pull request whose test check passed. A fork's pull request gets that check only from a
+        # pull_request run, since the fork's own push runs report to the fork; and with pushes run on main alone, a
+        # pull request from a branch here runs once, not twice.
+        on = _top_level(CI.read_text(), "on")
+        self.assertRegex(on, r"(?m)^  pull_request:[ \t]*$")
+        self.assertRegex(on, r"(?m)^  push:[ \t]*\n    branches: \[main\][ \t]*$")
+
+    def test_its_job_is_the_check_main_requires(self):
+        # Renaming the job renames its check, and main's branch protection waits for one named test.
+        self.assertEqual(list(_jobs(CI.read_text())), ["test"])
+
+
+class DocsWorkflowTest(unittest.TestCase):
+    def test_publishes_from_main_only(self):
+        on = _top_level(DOCS.read_text(), "on")
+        self.assertRegex(on, r"(?m)^  push:[ \t]*\n    branches: \[main\][ \t]*$")
+        self.assertNotIn("pull_request", on)
+
+    def test_builds_the_site_ci_checks(self):
+        # Ubuntu's MkDocs packages and a strict build, as make docs-check runs in CI: the site published is the one
+        # CI passed.
+        build = _jobs(DOCS.read_text())["build"]
+        self.assertIn("container: ubuntu:26.04\n", build)
+        self.assertRegex(build, r"apt-get install -y [^\n]*\bmkdocs mkdocs-material\b")
+        self.assertIn("run: mkdocs build --strict --site-dir site\n", build)
+        self.assertRegex(build, r"uses: actions/upload-pages-artifact@v\d+\n\s+with:\n\s+path: site\n")
+
+    def test_only_the_deploy_job_writes_to_pages(self):
+        text = DOCS.read_text()
+        self.assertEqual(_top_level(text, "permissions").split(), ["contents:", "read"])
+        jobs = _jobs(text)
+        self.assertEqual(list(jobs), ["build", "deploy"])
+        self.assertNotIn("write", jobs["build"])
+        for permission in ("pages: write", "id-token: write"):
+            self.assertIn(permission, jobs["deploy"])
+        self.assertIn("uses: actions/deploy-pages@v", jobs["deploy"])
 
 
 if __name__ == "__main__":

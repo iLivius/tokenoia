@@ -1,0 +1,48 @@
+name: Docs
+
+# Publishes the documentation site to GitHub Pages (https://ilivius.github.io/tokenoia/) from main, built the way CI's
+# docs check builds it: strictly, with Ubuntu's own MkDocs packages. workflow_dispatch republishes it by hand.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deployment at a time: a newer push waits for the one in progress instead of cancelling it halfway.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      # Ubuntu's Azure mirror sits next to GitHub's runners, as in ci.yml.
+      - name: Install system packages
+        run: |
+          sed -i 's|http://archive.ubuntu.com/ubuntu|http://azure.archive.ubuntu.com/ubuntu|' /etc/apt/sources.list.d/ubuntu.sources
+          apt-get update && apt-get install -y mkdocs mkdocs-material
+      - uses: actions/checkout@v7
+      - name: Build
+        run: mkdocs build --strict --site-dir site
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
