@@ -26,10 +26,10 @@ test-qml:
 	QT_QPA_PLATFORM=offscreen QML_XHR_ALLOW_FILE_READ=1 "$$runner" -input tests/qml \
 		&& echo "QML tests: PASS" || { echo "QML tests: FAIL"; exit 1; }
 
-# The documentation site, from mkdocs.yml and docs/. make docs serves it at http://127.0.0.1:8000 while you edit;
-# make docs-check builds it strictly, into a throwaway folder, so a broken link or a missing page fails. MkDocs comes
-# from Ubuntu's packages, never pip, as the first mkdocs found unless MKDOCS names one. Without it docs-check says what
-# to install and passes, unless DOCS_STRICT=1, as in CI: then it fails, so a docs break doesn't pass unseen.
+# The documentation site, from mkdocs.yml and docs/. make docs serves it at http://127.0.0.1:8000/tokenoia/ while you
+# edit; make docs-check builds it strictly, into a throwaway folder, so a broken link or a missing page fails. MkDocs
+# comes from Ubuntu's packages, never pip, as the first mkdocs found unless MKDOCS names one. Without it docs-check
+# says what to install and passes, unless DOCS_STRICT=1, as in CI: then it fails, so a docs break doesn't pass unseen.
 DOCS_PACKAGES = mkdocs mkdocs-material
 docs:
 	$(or $(MKDOCS),mkdocs) serve

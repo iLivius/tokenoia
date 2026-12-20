@@ -1,6 +1,12 @@
 name: CI
 
-on: push
+# Every pull request, forks' included, and every push to main. main only takes a pull request whose test check
+# passed: a fork's pull request gets that check only from a pull_request run, as the fork's own runs report to the
+# fork, and a pull request from a branch here runs once rather than once more for its push.
+on:
+  push:
+    branches: [main]
+  pull_request:
 
 jobs:
   test:

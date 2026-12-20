@@ -23,16 +23,18 @@ make test-qml           # the widget's QML tests, offscreen
 The site is built with MkDocs and Material for MkDocs, from Ubuntu's packages: `sudo apt install mkdocs mkdocs-material`.
 
 ```sh
-make docs               # serve the site at http://127.0.0.1:8000 while you edit
+make docs               # serve the site at http://127.0.0.1:8000/tokenoia/ while you edit
 make docs-check         # build it strictly, so a broken link or a missing page fails
 make docs-images        # render the widget pictures from the sample view
 ```
 
 Without MkDocs, `make docs-check` prints the hint and passes; with `DOCS_STRICT=1`, as in CI, it fails. `make docs-images` needs the Qt packages above.
 
+Each push to `main` publishes the site to [ilivius.github.io/tokenoia](https://ilivius.github.io/tokenoia/), built the same way: strictly, with Ubuntu's MkDocs packages (`.github/workflows/docs.yml`).
+
 ## CI
 
-GitHub Actions runs every push in an Ubuntu 26.04 container: a byte-compile check, the unit tests, the QML tests and the docs build (both strict), and the integration tests.
+GitHub Actions runs on every pull request, forks' included, and on every push to `main`, in an Ubuntu 26.04 container: a byte-compile check, the unit tests, the QML tests and the docs build (both strict), and the integration tests. `main` only takes a pull request whose `test` check passed; a branch pushed without a pull request runs nothing.
 
 ## How it fits together
 

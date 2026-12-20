@@ -36,8 +36,10 @@ NAV = [
     ("Development", "development.md"),
 ]
 # The install, in the order the install page and the README's quick start give it.
-INSTALL_COMMANDS = ["make install-user", "tokenoia login claude", "systemctl --user enable --now tokenoia.service",
-                    "tokenoia status"]
+INSTALL_COMMANDS = ["git clone https://github.com/iLivius/tokenoia.git", "cd tokenoia", "make install-user",
+                    "tokenoia login claude", "systemctl --user enable --now tokenoia.service", "tokenoia status"]
+# Where GitHub Pages publishes the site, from main (.github/workflows/docs.yml).
+SITE_URL = "https://ilivius.github.io/tokenoia/"
 # A Markdown link or image target: ](target) or ](target "title").
 _LINK = re.compile(r'\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
 # One nav entry per line: "  - Title: file.md".
@@ -136,6 +138,10 @@ class DocsSiteTest(unittest.TestCase):
         if plugins is not None:
             self.assertEqual([line.strip() for line in plugins.group(1).splitlines()], ["- search"])
 
+    def test_site_url_is_where_pages_publishes(self) -> None:
+        # MkDocs writes the canonical links, the sitemap and the 404 page's asset paths from it.
+        self.assertRegex(MKDOCS_YML.read_text(encoding="utf-8"), rf"(?m)^site_url:\s*{re.escape(SITE_URL)}\s*$")
+
     def test_colours_match_widget(self) -> None:
         css = EXTRA_CSS.read_text(encoding="utf-8").lower()
         dark = _dark_palette()
@@ -185,6 +191,14 @@ class DocsPagesTest(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
         for command in ("systemctl --user reset-failed tokenoia", "journalctl --user -u tokenoia"):
             self.assertIn(command, text)
+
+    def test_install_page_gets_and_updates_the_code(self) -> None:
+        text = self.page("install.md")
+        apt = re.search(r"`sudo apt install ([^`]+)`", text)
+        assert apt is not None, "no apt line on the install page"
+        self.assertIn("git", apt.group(1).split())
+        update = text.split("\n## Update\n", 1)[1].split("\n## ", 1)[0]
+        self.assertLess(update.index("git pull"), update.index("make install-user"))
 
     def test_notifications_are_listed(self) -> None:
         # One line per kind the sentinel and the reminders send (sentinel.py, reminders.py).
@@ -248,6 +262,9 @@ class ReadmeTest(unittest.TestCase):
         positions = [block.find(command) for command in INSTALL_COMMANDS]
         self.assertNotIn(-1, positions)
         self.assertEqual(positions, sorted(positions))
+
+    def test_readme_links_the_site(self) -> None:
+        self.assertIn(f"]({SITE_URL})", README.read_text(encoding="utf-8"))
 
     def test_readme_claims_match_the_code(self) -> None:
         text = README.read_text(encoding="utf-8")
