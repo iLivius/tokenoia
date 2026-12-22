@@ -692,6 +692,9 @@ The user often runs Tokenoia on both machines at once, with the same accounts. E
 - The dashboard keeps its Look, Theme and Transparency in `~/.config/tokenoia/dashboard.json`, not in `config.toml`, which is edited by hand from a commented template. They apply at once (7.7.6).
 - The view gains `lasts` on each meter (at this pace, the limit holds until the reset) and `headline` (`{text, detail, level}`): the most pressing fact, from fixed rules and in plain words; the voice comes later. Codex's `extra_text` carries its reset credits (7.7.5, 7.8).
 
+**From the user, docs, 2026-12-22**
+- Every page of the docs site links the repository in the header's top right, as the author's other documentation sites do. Unlike theirs, the link shows no version, stars or forks: Material fetches those from GitHub's API in the reader's browser, and the site's pages load nothing from other sites.
+
 **From the user, the dashboard on GNOME, 2026-12-22 (the user asked that it look as good as the widget's popup and open with one click; how is Claude's, and the user can override it)**
 - In the Cockpit look the dashboard follows the popup: dials without a needle, the reset and the countdown under each, the warnings at the end of the card, and one column of cards, or two equally tall ones from 880 px wide (7.7.6).
 - The window opens 480 px wide and as tall as its content, up to 90 % of the screen it is on. Opened before the first readings, it grows once they come, unless the user has changed its height (7.7.3).

@@ -1,0 +1,13 @@
+{#-
+  The link to the repository in the header, in place of Material's partials/source.html. It is Material's own markup
+  without data-md-component="source": Material's script asks GitHub's API for the version, stars and forks of every
+  link with that mark, from the reader's browser, and the site's pages load nothing from other sites.
+-#}
+<a href="{{ config.repo_url }}" title="{{ lang.t('source') }}" class="md-source">
+  <div class="md-source__icon md-icon">
+    {% include ".icons/" ~ config.theme.icon.repo ~ ".svg" %}
+  </div>
+  <div class="md-source__repository">
+    {{ config.repo_name }}
+  </div>
+</a>
