@@ -158,9 +158,8 @@ class DocsSiteTest(unittest.TestCase):
         for setting in ("name: material", "font: false", "logo: assets/logo.svg", "favicon: assets/logo.svg"):
             self.assertRegex(text, rf"(?m)^\s*{re.escape(setting)}\s*$")
         self.assertNotIn("material/gauge", text)
-        # A repository link in the header makes Material fetch the repository's facts from GitHub's API in the
-        # reader's browser, and scripts or analytics would load things from the network.
-        for absent in ("extra_javascript", "analytics", "repo_url"):
+        # Scripts or analytics would load things from the network.
+        for absent in ("extra_javascript", "analytics"):
             self.assertNotIn(absent, text)
         exclude = re.search(r"(?m)^exclude_docs:\s*\|\s*\n((?:[ \t]+\S.*(?:\n|$))+)", text)
         assert exclude is not None, "no exclude_docs block"
@@ -168,6 +167,19 @@ class DocsSiteTest(unittest.TestCase):
         plugins = re.search(r"(?m)^plugins:\s*\n((?:[ \t]+-.*(?:\n|$))+)", text)
         if plugins is not None:
             self.assertEqual([line.strip() for line in plugins.group(1).splitlines()], ["- search"])
+
+    def test_header_links_the_repository_without_asking_github(self) -> None:
+        # Material marks its own link data-md-component="source", and its script then asks GitHub's API for the
+        # version, stars and forks from the reader's browser. The site's copy of the link leaves the mark out.
+        text = MKDOCS_YML.read_text(encoding="utf-8")
+        for setting in ("repo_url: https://github.com/iLivius/tokenoia", "repo_name: iLivius/tokenoia",
+                        "repo: fontawesome/brands/github", "custom_dir: tools/docs-theme"):
+            self.assertRegex(text, rf"(?m)^\s*{re.escape(setting)}\s*$")
+        link = (ROOT / "tools" / "docs-theme" / "partials" / "source.html").read_text(encoding="utf-8")
+        markup = re.sub(r"\{#.*?#\}", "", link, flags=re.DOTALL)
+        self.assertIn('<a href="{{ config.repo_url }}"', markup)
+        self.assertIn('class="md-source"', markup)
+        self.assertNotIn("data-md-component", markup)
 
     def test_site_url_is_where_pages_publishes(self) -> None:
         # MkDocs writes the canonical links, the sitemap and the 404 page's asset paths from it.
