@@ -42,7 +42,7 @@ enabled = false
 
 A file that Tokenoia made, from the tray's "Settings…" or the dashboard's "Configure Tokenoia…", has the `[codex]` line already. There, remove the `#` from `# enabled = true` and change `true` to `false`; don't add a second `[codex]` line.
 
-From your next login, `tokenoia` alone works too. On KDE, add the widget from the panel's "Add Widgets…". On GNOME, the label appears in the top bar, with Ubuntu's AppIndicators extension.
+From your next login, `tokenoia` alone works too. On KDE, add the widget from the panel's "Add Widgets…". On GNOME, the label appears in the top bar, with Ubuntu's AppIndicators extension; turn on [Tokenoia's own GNOME Shell extension](docs/install.md#the-gnome-shell-extension) and a click on it opens the dashboard.
 
 ## Privacy
 

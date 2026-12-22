@@ -33,6 +33,9 @@ BUS = "org.freedesktop.DBus"
 BUS_PATH = "/org/freedesktop/DBus"
 DO_NOT_QUEUE = 4    # a RequestName flag
 PRIMARY_OWNER = 1   # a RequestName reply
+RELEASED = 1        # a ReleaseName reply
+EXTENSION = "io.github.tokenoia.ShellExtension"   # owned by the GNOME Shell extension while it runs
+API = ("/io/github/tokenoia", "io.github.tokenoia.Service1")
 CONFIG = """mute_notifications = true
 [claude]
 binary = "/bin/false"
@@ -184,6 +187,102 @@ class RunServiceTest(unittest.TestCase):
                 child.kill()
                 self.fail(f"GetSnapshot never returned the document; the service's stderr: {child.communicate()[1]!r}")
             time.sleep(0.05)
+
+    def call_api(self, method, reply_type):
+        """Call method of the service's API and return its reply's single value."""
+        reply = self.bus.call_sync(NAME, *API, method, None, GLib.VariantType(reply_type),
+                                   Gio.DBusCallFlags.NO_AUTO_START, 2000, None)
+        return reply.unpack()[0]
+
+    def item(self, child):
+        """The tray item's (Status, XAyatanaLabel), read from its own bus name; None while it isn't there yet."""
+        values = []
+        for name in ("Status", "XAyatanaLabel"):
+            try:
+                reply = self.bus.call_sync(f"org.kde.StatusNotifierItem-{child.pid}-1", "/StatusNotifierItem",
+                                           "org.freedesktop.DBus.Properties", "Get",
+                                           GLib.Variant("(ss)", ("org.kde.StatusNotifierItem", name)),
+                                           GLib.VariantType("(v)"), Gio.DBusCallFlags.NO_AUTO_START, 2000, None)
+            except GLib.Error as e:   # its name isn't owned yet, or its object isn't exported yet
+                if Gio.DBusError.get_remote_error(e) not in ("org.freedesktop.DBus.Error.ServiceUnknown",
+                                                             "org.freedesktop.DBus.Error.NameHasNoOwner",
+                                                             "org.freedesktop.DBus.Error.UnknownObject"):
+                    raise
+                return None
+            values.append(reply.unpack()[0])
+        return tuple(values)
+
+    def wait_for_item(self, child, until, timeout=10):
+        """Read the tray item until until(status, label) holds. Return every status read meanwhile, that one last."""
+        deadline, seen = time.monotonic() + timeout, []
+        while True:
+            if (item := self.item(child)) is not None:
+                seen.append(item[0])
+                if until(*item):
+                    return seen
+            if child.poll() is not None or time.monotonic() > deadline:
+                child.kill()
+                self.fail(f"the tray item never got there, after {seen[-3:]}; the service's stderr: "
+                          f"{child.communicate()[1]!r}")
+            time.sleep(0.02)
+
+    def stop(self, child):
+        child.send_signal(signal.SIGTERM)
+        out, err = child.communicate(timeout=5)
+        self.assertEqual(child.returncode, 0, err)
+        self.assertEqual([line for line in err.splitlines() if not line.startswith("INFO tokenoia.")], [])
+
+    def test_the_extension_hides_the_tray_item(self):
+        # The GNOME Shell extension owns its name while it runs, and the tray item steps aside then, with show "auto".
+        child = self.start()
+        self.wait_for_owner(child, 5)
+        self.wait_for_item(child, lambda status, label: label != "" and status == "Active")
+        extension = connect()
+        self.addCleanup(extension.close_sync, None)
+        self.assertEqual(call_bus(extension, "RequestName", GLib.Variant("(su)", (EXTENSION, DO_NOT_QUEUE)), "(u)"),
+                         PRIMARY_OWNER)
+        self.wait_for_item(child, lambda status, label: status == "Passive")
+        self.assertEqual(call_bus(extension, "ReleaseName", GLib.Variant("(s)", (EXTENSION,)), "(u)"), RELEASED)
+        self.wait_for_item(child, lambda status, label: status == "Active")
+        self.stop(child)
+
+    def test_an_extension_there_first_never_sees_the_tray_item(self):
+        # As at login: the extension runs before the service starts. The item gets its first content only once the
+        # service knows that, so it is never Active, not for a moment.
+        extension = connect()
+        self.addCleanup(extension.close_sync, None)
+        self.assertEqual(call_bus(extension, "RequestName", GLib.Variant("(su)", (EXTENSION, DO_NOT_QUEUE)), "(u)"),
+                         PRIMARY_OWNER)
+        child = self.start()
+        seen = self.wait_for_item(child, lambda status, label: label != "")
+        self.assertEqual(set(seen), {"Passive"})
+        self.stop(child)
+
+    def test_the_extension_gets_the_tray_and_the_settings(self):
+        child = self.start()
+        self.wait_for_owner(child, 5)
+        deadline = time.monotonic() + 10
+        while True:   # the API comes a moment after the name, and the document with the first publish
+            try:
+                doc = json.loads(self.call_api("GetTray", "(s)"))
+                if doc["label"]:
+                    break
+            except GLib.Error as e:
+                if Gio.DBusError.get_remote_error(e) not in ("org.freedesktop.DBus.Error.UnknownMethod",
+                                                             "org.freedesktop.DBus.Error.UnknownObject"):
+                    raise
+            if child.poll() is not None or time.monotonic() > deadline:
+                child.kill()
+                self.fail(f"GetTray never returned a label; the service's stderr: {child.communicate()[1]!r}")
+            time.sleep(0.05)
+        self.assertEqual(doc["label"], "C – · X –")   # /bin/false reads nothing
+        self.assertTrue(doc["icon"].startswith("<svg "))
+        self.assertEqual(doc["refresh"], {"label": "Refresh", "enabled": True})
+        self.assertEqual(doc["label"], self.item(child)[1])   # the tray item's label
+        config = self.dir / "config" / "tokenoia" / "config.toml"
+        self.assertEqual(self.call_api("PrepareSettings", "(s)"), config.as_uri())
+        self.assertEqual(config.read_text(), CONFIG)   # there already: left as it was
+        self.stop(child)
 
     def test_switched_off_provider_left_out(self):
         (self.dir / "config" / "tokenoia" / "config.toml").write_text(

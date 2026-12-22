@@ -79,6 +79,12 @@ class CiWorkflowTest(unittest.TestCase):
         # changes: CI runs other people's pull requests, and needs to read the code, nothing more.
         self.assertEqual(_top_level(CI.read_text(), "permissions").split(), ["contents:", "read"])
 
+    def test_the_extension_parse_check_runs(self):
+        # Without gjs, tests/test_gnome_extension.py skips its check that GNOME Shell could parse the extension.
+        step = re.search(r"- name: Install system packages\n(.*?)\n\s*- ", CI.read_text(), re.S).group(1)
+        command = re.search(r"apt-get install -y ((?:[^\n]*\\\n)*[^\n]*)", step).group(1)
+        self.assertIn("gjs", command.replace("\\\n", " ").split())
+
     def test_the_qt_tests_fail_rather_than_skip(self):
         # Without PySide6 or one of its Qt Quick modules, the dashboard's Qt tests skip, unless TOKENOIA_REQUIRE_QT is
         # 1: then they fail, so a packaging break can't pass CI unseen. The job's env sets it for every step, and the

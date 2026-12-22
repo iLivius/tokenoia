@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from tokenoia.config import _KEYS, Config, load_config
-from tokenoia.settings_file import HEADER, TEMPLATE, open_settings
+from tokenoia.settings_file import HEADER, TEMPLATE, ensure_settings, open_settings
 
 
 class OpenSettingsTest(unittest.TestCase):
@@ -81,6 +81,35 @@ class OpenSettingsTest(unittest.TestCase):
         with self.assertLogs("tokenoia.settings_file", "WARNING"):
             open_settings(self.path, None, self.launch)
         self.assertEqual(self.launched, [])
+
+
+
+class EnsureSettingsTest(unittest.TestCase):
+    """What the GNOME Shell extension's "Settings…" asks of the service (PrepareSettings): the file, made from the
+    template when it is missing, and its URI. The extension opens it."""
+
+    def setUp(self):
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.path = self.tmp / "a folder" / "config.toml"   # a space, which the URI escapes
+
+    def test_a_missing_file_is_made_and_its_uri_returned(self):
+        self.assertEqual(ensure_settings(self.path), self.path.as_uri())
+        self.assertIn("%20", self.path.as_uri())
+        self.assertEqual(self.path.read_text(), TEMPLATE)
+        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(self.path.parent.stat().st_mode), 0o700)
+
+    def test_an_existing_file_is_left_alone(self):
+        self.path.parent.mkdir()
+        self.path.write_text("role = 'secondary'\n")
+        self.assertEqual(ensure_settings(self.path), self.path.as_uri())
+        self.assertEqual(self.path.read_text(), "role = 'secondary'\n")
+
+    def test_a_failure_raises(self):
+        # The D-Bus API answers PrepareSettings with an error, and logs its type only.
+        (self.tmp / "a folder").write_text("a file where the folder should be")
+        with self.assertRaises(OSError):
+            ensure_settings(self.path)
 
 
 if __name__ == "__main__":

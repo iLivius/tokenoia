@@ -1,12 +1,18 @@
 .PHONY: test test-qml test-integration install-user uninstall-user docs docs-check docs-images
 
-# The user install. Every path is under $(HOME); the tests swap SYSTEMCTL and KPACKAGETOOL for stand-ins.
+# The user install. Every path is under $(HOME); the tests swap SYSTEMCTL, KPACKAGETOOL, GNOME_SHELL, GNOME_EXTENSIONS
+# and GSETTINGS for stand-ins.
 SYSTEMCTL ?= systemctl
 KPACKAGETOOL ?= kpackagetool6
+GNOME_SHELL ?= gnome-shell
+GNOME_EXTENSIONS ?= gnome-extensions
+GSETTINGS ?= gsettings
 LIB_DIR = $(HOME)/.local/lib/tokenoia
 BIN_DIR = $(HOME)/.local/bin
 UNIT_DIR = $(HOME)/.config/systemd/user
 APP_DIR = $(HOME)/.local/share/applications
+EXTENSION_UUID = tokenoia@ilivius.github.io
+EXTENSIONS_DIR = $(HOME)/.local/share/gnome-shell/extensions
 
 test:
 	PYTHONPATH=src python3 -m unittest discover -s tests -t . -v
@@ -73,6 +79,10 @@ test-integration:
 # (tools/desktop_entry.py), as GNOME skips an entry whose program it can't find and ~/.local/bin joins PATH only from
 # the next login. The same isolated Python renders it, never the python3 first on PATH. It is written beside the old
 # entry and renamed over it once complete, so a failed render leaves the old entry as it was and nothing beside it.
+# Where gnome-shell exists, the GNOME Shell extension's folder replaces the earlier one. The install never turns the
+# extension on: it says how while GNOME Shell's settings don't list it as on, and when GNOME Shell runs no extension a
+# user installs (disable-user-extensions). GNOME Shell finds a new extension, and runs a new version of one, only from
+# the next login, and until then gnome-extensions enable answers that the extension does not exist.
 install-user:
 	rm -rf "$(LIB_DIR)/tokenoia"
 	mkdir -p "$(LIB_DIR)" "$(BIN_DIR)"
@@ -95,6 +105,21 @@ install-user:
 	else \
 		echo "Plasma widget skipped: $(KPACKAGETOOL) not found"; \
 	fi
+	@if command -v $(GNOME_SHELL) >/dev/null 2>&1; then \
+		rm -rf "$(EXTENSIONS_DIR)/$(EXTENSION_UUID)" && install -d -m 755 "$(EXTENSIONS_DIR)/$(EXTENSION_UUID)" \
+			&& install -m 644 "gnome-extension/$(EXTENSION_UUID)"/* "$(EXTENSIONS_DIR)/$(EXTENSION_UUID)" || exit 1; \
+		case "$$($(GSETTINGS) get org.gnome.shell enabled-extensions 2>/dev/null)" in \
+			*"'$(EXTENSION_UUID)'"*) echo "GNOME Shell extension updated: the new version runs from your next login.";; \
+			*) echo "GNOME Shell extension installed. GNOME Shell finds it at your next login: log out and back" \
+				"in, then turn it on with gnome-extensions enable $(EXTENSION_UUID)";; \
+		esac; \
+		if [ "$$($(GSETTINGS) get org.gnome.shell disable-user-extensions 2>/dev/null)" = true ]; then \
+			echo "GNOME Shell runs no extension you install yourself until you allow it:" \
+				"gsettings set org.gnome.shell disable-user-extensions false"; \
+		fi; \
+	else \
+		echo "GNOME Shell extension skipped: $(GNOME_SHELL) not found"; \
+	fi
 	$(SYSTEMCTL) --user daemon-reload
 	@case ":$$PATH:" in *":$(BIN_DIR):"*|*":$(BIN_DIR)/:"*) ;; \
 		*) echo "$(BIN_DIR) isn't on your PATH yet: Ubuntu adds it at your next login. Until then, run" \
@@ -103,11 +128,16 @@ install-user:
 
 # The service stops before its files go, and it may not be installed or enabled at all. The data in
 # ~/.local/state/tokenoia and the settings in ~/.config/tokenoia stay. The widget may not be installed either, nor
-# kpackagetool6, as on GNOME.
+# kpackagetool6, as on GNOME. The GNOME Shell extension is turned off first, so its label goes at once and no setting
+# lists it as on; GNOME Shell drops its code at the next login.
 uninstall-user:
 	@if command -v $(KPACKAGETOOL) >/dev/null 2>&1; then \
 		$(KPACKAGETOOL) -t Plasma/Applet -r io.github.tokenoia || true; \
 	fi
+	@if [ -d "$(EXTENSIONS_DIR)/$(EXTENSION_UUID)" ] && command -v $(GNOME_EXTENSIONS) >/dev/null 2>&1; then \
+		$(GNOME_EXTENSIONS) disable $(EXTENSION_UUID) >/dev/null 2>&1 || true; \
+	fi
+	rm -rf "$(EXTENSIONS_DIR)/$(EXTENSION_UUID)"
 	-$(SYSTEMCTL) --user disable --now tokenoia.service
 	rm -rf "$(LIB_DIR)"
 	rm -f "$(BIN_DIR)/tokenoia" "$(UNIT_DIR)/tokenoia.service" "$(APP_DIR)/io.github.tokenoia.desktop"

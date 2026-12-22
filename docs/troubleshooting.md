@@ -31,7 +31,7 @@ Run `tokenoia login claude`. Older Claude Code copies that run at the same time 
 
 ## No label in the top bar on GNOME
 
-The label needs Ubuntu's AppIndicators extension, `ubuntu-appindicators@ubuntu.com`. Check that it's on with:
+With Tokenoia's GNOME Shell extension on, the label is the extension's: see [The GNOME Shell extension doesn't load](#the-gnome-shell-extension-doesnt-load). Without it, the label needs Ubuntu's AppIndicators extension, `ubuntu-appindicators@ubuntu.com`. Check that it's on with:
 
 ```sh
 gnome-extensions info ubuntu-appindicators@ubuntu.com
@@ -40,6 +40,21 @@ gnome-extensions info ubuntu-appindicators@ubuntu.com
 It should say `Enabled: Yes`. If not, turn it on with `gnome-extensions enable ubuntu-appindicators@ubuntu.com`, then log out and back in. The Extensions app does the same, but Ubuntu doesn't install it by default: `sudo apt install gnome-shell-extension-prefs` adds it. Without the extension, Tokenoia sends a "No tray found" notification a minute after the service starts, only once on each machine. Either way, "Tokenoia" in the app grid opens the [dashboard](glance.md#the-dashboard).
 
 The label shows only while the service runs, and not when `show` under `[tray]` is `"never"`.
+
+## The GNOME Shell extension doesn't load
+
+If a click on the label still opens the menu, Tokenoia's GNOME Shell extension isn't running. Check it with:
+
+```sh
+gnome-extensions info tokenoia@ilivius.github.io
+```
+
+- **It says the extension doesn't exist,** as `gnome-extensions enable` does: GNOME Shell finds a new extension only at login, and hasn't looked since it was installed. Log out and back in, then turn it on. If it still doesn't exist, run `make install-user` again: without `gnome-shell` it skips the extension.
+- **`Enabled: No`:** turn it on with `gnome-extensions enable tokenoia@ilivius.github.io`, and it starts at once. If it still says `Enabled: No`, GNOME Shell runs no extension that you install yourself, and `gsettings get org.gnome.shell disable-user-extensions` says `true`: see [The GNOME Shell extension](install.md#the-gnome-shell-extension).
+- **`State: OUT OF DATE`:** the extension is made for another version of GNOME Shell than yours, which `gnome-shell --version` shows. Update Tokenoia.
+- **`State: ERROR`:** GNOME Shell's log says why: `journalctl -b /usr/bin/gnome-shell | grep -i tokenoia`.
+
+While the service is stopped, the extension shows a plain icon with no numbers, and its menu says "Tokenoia isn't running."
 
 ## The dashboard doesn't open
 

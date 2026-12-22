@@ -187,6 +187,7 @@ class StubApi:
         self.calls = calls
         self.snapshot_changed = []
         self.events = []
+        self.tray_changed = []
         self.cancel_error = None
 
     def emit_snapshot_changed(self, doc):
@@ -194,6 +195,9 @@ class StubApi:
 
     def emit_event(self, event):
         self.events.append(json.loads(json.dumps(event)))
+
+    def emit_tray_changed(self, doc):
+        self.tray_changed.append(json.loads(json.dumps(doc)))
 
     def close(self):
         self.calls.append("api.close")
@@ -1373,7 +1377,9 @@ class ServiceFlowTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_read_loops_survive_errors(self):
         real_get_meta = self.store.get_meta
-        failures = {"last_read_started:claude": 1, "last_full_read:codex": 1}
+        # The publish at the start reads Claude's first, for the Refresh row of the GNOME Shell extension's tray
+        # document, and logs its failure; the Claude loop's first step gets the second.
+        failures = {"last_read_started:claude": 2, "last_full_read:codex": 1}
 
         def get_meta(key):
             if failures.get(key, 0) > 0:
@@ -1393,7 +1399,8 @@ class ServiceFlowTest(unittest.IsolatedAsyncioTestCase):
             await wait_until(lambda: self.codex.reads == 2)
         self.assertEqual(sorted(logs.output), [
             "WARNING:tokenoia.service:The Claude read loop failed (OperationalError); it goes on",
-            "WARNING:tokenoia.service:The Codex read loop failed (OperationalError); it goes on"])
+            "WARNING:tokenoia.service:The Codex read loop failed (OperationalError); it goes on",
+            "WARNING:tokenoia.service:The tray item can't be updated (OperationalError)"])
 
     async def test_refresh_ignores_the_error_backoff(self):
         self.claude.queue(unhealthy("sign-in-claude"))   # as before tokenoia login claude

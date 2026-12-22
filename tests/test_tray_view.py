@@ -1,13 +1,15 @@
 import html
 import itertools
+import json
 import re
 import unittest
+import xml.etree.ElementTree as ET
 from datetime import UTC, datetime, timedelta
 
 from tests.test_view import NOW, T, _codex, _doc, _offer, _section, _win
 from tokenoia.providers.codex_provider import _NO_BINARY as NO_CODEX
-from tokenoia.tray_view import (REFRESH_ID, SETTINGS_ID, SIZES, RefreshRow, label, menu_label, pixmap, refresh_row,
-                                status, tray_content)
+from tokenoia.tray_view import (REFRESH_ID, SETTINGS_ID, SIZES, RefreshRow, bars_svg, empty_tray_doc, label,
+                                menu_label, pixmap, refresh_row, status, tray_content, tray_doc)
 from tokenoia.view import build_view
 
 # Texts with "_" at the start, at the end, in runs of two and three, several apart, and none; then every text of up to
@@ -209,6 +211,86 @@ class TrayViewTest(unittest.TestCase):
             self.assertEqual(len(data), w * h * 4)
         self.assertEqual(content.label, "C 82% · X 22%")
         self.assertEqual(content.status, "NeedsAttention")  # 82 % early in the window forecasts a limit
+
+
+
+def rasterize(svg, size=16):
+    """The ARGB cells, as pixmap's, that the SVG's rectangles cover in a size x size grid of its viewBox: every
+    rectangle lies on whole cells, so a cell is either covered or not."""
+    root = ET.fromstring(svg)
+    cells = [(0, 0, 0, 0)] * (size * size)
+    for rect in root.iter("{http://www.w3.org/2000/svg}rect"):
+        x, y, w, h = (int(rect.get(k)) for k in ("x", "y", "width", "height"))
+        fill = rect.get("fill")
+        alpha = round(float(rect.get("fill-opacity", "1")) * 0xff)
+        argb = (alpha, int(fill[1:3], 16), int(fill[3:5], 16), int(fill[5:7], 16))
+        for row in range(y, y + h):
+            for col in range(x, x + w):
+                cells[row * size + col] = argb
+    return bytes(b for cell in cells for b in cell)
+
+
+class ExtensionDocTest(unittest.TestCase):
+    """The tray document that Tokenoia's GNOME Shell extension shows (GetTray, TrayChanged)."""
+
+    def test_the_svg_draws_the_16_px_pixmap(self):
+        # The same bars as the tray item's, cell for cell: geometry, colours, track, rounding and clamping.
+        for bars in ([(34.0, "normal"), (22.0, "warn")], [(82.0, "critical"), (0.0, "normal")],
+                     [(150.0, "warn"), (-5.0, "critical")], [(100.0, "critical")], [(50.0, "normal")],
+                     [(3.5, "normal"), (96.5, "unknown")], []):
+            with self.subTest(bars=bars):
+                self.assertEqual(rasterize(bars_svg(bars)), pixmap(16, bars))
+
+    def test_the_svg_is_drawn_at_four_times_its_layout(self):
+        root = ET.fromstring(bars_svg([(34.0, "normal"), (22.0, "normal")]))
+        self.assertEqual((root.get("width"), root.get("height"), root.get("viewBox")), ("64", "64", "0 0 16 16"))
+        rects = list(root.iter("{http://www.w3.org/2000/svg}rect"))
+        self.assertEqual(len(rects), 4)   # a track and a fill per bar
+        for rect in rects:   # whole numbers only: each edge falls on a pixel at 16 px and at every whole scale
+            self.assertTrue(all(rect.get(k).isdigit() for k in ("x", "y", "width", "height")))
+
+    def test_the_doc_matches_the_tray_item(self):
+        view = _view(_doc(claude=_claude(_win(*CLAUDE_5H)), codex=_section([_win(*CODEX_5H)]),
+                          offers=[_offer(title="Free_reset", provider="codex")]))
+        waiting = refresh_row(timedelta(minutes=2))
+        doc = tray_doc(view, waiting)
+        content = tray_content(view, False, "auto", waiting)
+        self.assertEqual(json.loads(json.dumps(doc)), doc)   # JSON as it is
+        self.assertEqual(set(doc), {"label", "icon", "rows", "refresh"})
+        self.assertEqual(doc["label"], content.label)
+        self.assertEqual(doc["label"], "C 82% · X 22%")
+        self.assertEqual(doc["rows"], list(content.rows))   # as written: the extension's menu shows text as it is
+        self.assertTrue(any("Free_reset" in row for row in doc["rows"]))
+        self.assertEqual(doc["refresh"], {"label": "Refresh in 2 min", "enabled": False})
+        self.assertEqual(content.pixmaps[0][:2], (16, 16))
+        self.assertEqual(rasterize(doc["icon"]), content.pixmaps[0][2])   # the tray item's 16 px icon
+        self.assertEqual(tray_doc(view)["refresh"], {"label": "Refresh", "enabled": True})
+
+    def test_a_problem_shows_in_the_doc_as_in_the_tray(self):
+        err = _section([], ok=False, message="Signed out. Run tokenoia login claude.")
+        view = _view(_doc(claude=err, codex=_section([_win(*CODEX_5H)])))
+        doc = tray_doc(view)
+        self.assertEqual(doc["label"], "C – · X 22%")
+        self.assertEqual(doc["rows"], list(tray_content(view, False, "auto").rows))
+        self.assertEqual(rasterize(doc["icon"]), pixmap(16, [(0.0, "normal"), (22.0, "normal")]))
+
+    def test_the_empty_doc(self):
+        self.assertEqual(empty_tray_doc(), {"label": "", "icon": "", "rows": [],
+                                            "refresh": {"label": "Refresh", "enabled": True}})
+        self.assertIsNot(empty_tray_doc(), empty_tray_doc())
+
+    def test_the_tray_item_steps_aside_for_the_extension(self):
+        attention = _view(_codex(_win("codex:300", "5h", 100, "2026-11-29T13:05:00Z", 300)))
+        quiet = _view(_codex(_win(*CODEX_5H)))
+        # With "auto", the extension's label takes the tray item's place, attention or not; "always" keeps both.
+        for view in (attention, quiet):
+            self.assertEqual(status(view, False, "auto", True), "Passive")
+            self.assertEqual(status(view, True, "auto", True), "Passive")
+        self.assertEqual(status(attention, False, "always", True), "NeedsAttention")
+        self.assertEqual(status(quiet, False, "always", True), "Active")
+        self.assertEqual(status(quiet, False, "auto", False), "Active")
+        self.assertEqual(tray_content(attention, False, "auto", extension=True).status, "Passive")
+        self.assertEqual(tray_content(attention, False, "auto").status, "NeedsAttention")
 
 
 if __name__ == "__main__":

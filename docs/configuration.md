@@ -23,7 +23,7 @@ These keys go at the top of the file, above the first table line, such as `[tray
 
 | Key | Default | What it does |
 |---|---|---|
-| `show` | `"auto"` | `"always"`, or `"never"` for no tray item. With `"auto"`, the item hides while a KDE panel widget is in use |
+| `show` | `"auto"` | `"always"`, or `"never"` for no tray item. With `"auto"`, the item hides while a KDE panel widget is in use, and while Tokenoia's GNOME Shell extension shows the label |
 
 ### `[claude]`
 

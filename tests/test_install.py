@@ -1,4 +1,5 @@
-"""make install-user and make uninstall-user, run with HOME set to a temporary folder and a stand-in for systemctl."""
+"""make install-user and make uninstall-user, run with HOME set to a temporary folder and stand-ins for systemctl,
+kpackagetool6 and GNOME's tools."""
 import os
 import re
 import stat
@@ -23,9 +24,22 @@ WIDGET_RECORDER = """#!/bin/sh
 echo "$*" >> "$HOME/kpackagetool.log"
 [ "$3" != -u ]
 """
+# A gnome-extensions stand-in that logs its arguments.
+EXTENSIONS_RECORDER = """#!/bin/sh
+echo "$*" >> "$HOME/gnome-extensions.log"
+"""
+# A gsettings stand-in: "get org.gnome.shell KEY" prints what the test wrote in $HOME/gsettings-KEY, or nothing.
+GSETTINGS = """#!/bin/sh
+[ "$1 $2" = "get org.gnome.shell" ] && cat "$HOME/gsettings-$3" 2>/dev/null
+exit 0
+"""
+UUID = "tokenoia@ilivius.github.io"
+EXTENSION = REPO / "gnome-extension" / UUID
 
 
-class InstallTest(unittest.TestCase):
+class MakeTestCase(unittest.TestCase):
+    """make, run with HOME set to a temporary folder, as the install tests run it."""
+
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         # Without the variables of the make that runs the tests, the nested make runs as if started by hand.
@@ -36,16 +50,29 @@ class InstallTest(unittest.TestCase):
         self.unit = self.home / ".config" / "systemd" / "user" / "tokenoia.service"
         self.desktop = self.home / ".local" / "share" / "applications" / "io.github.tokenoia.desktop"
 
-    def make(self, target, systemctl="true", kpackagetool="true", tree=REPO, status=0):
-        # Always a stand-in for kpackagetool6 too: the real one may be installed on the machine that runs the tests. The
-        # umask is a desktop user's on Ubuntu, under which a file the shell writes is group-writable: the modes the
-        # Makefile sets show. make's status is 2 when a recipe fails.
+    def make(self, target, systemctl="true", kpackagetool="true", tree=REPO, status=0, gnome_shell=None,
+             gnome_extensions="true", gsettings="false"):
+        # Always stand-ins for kpackagetool6 and GNOME's tools too: the real ones may be installed on the machine that
+        # runs the tests, and a real gnome-extensions would turn the extension off in that machine's own GNOME, whatever
+        # HOME says. Without gnome_shell, GNOME Shell is absent. The umask is a desktop user's on Ubuntu, under which a
+        # file the shell writes is group-writable: the modes the Makefile sets show. make's status is 2 when a recipe
+        # fails.
+        gnome_shell = gnome_shell or self.home / "absent"
         result = subprocess.run(["make", "--no-print-directory", "-C", str(tree), target, f"SYSTEMCTL={systemctl}",
-                                 f"KPACKAGETOOL={kpackagetool}"], env=self.env, capture_output=True, text=True,
-                                umask=0o002)
+                                 f"KPACKAGETOOL={kpackagetool}", f"GNOME_SHELL={gnome_shell}",
+                                 f"GNOME_EXTENSIONS={gnome_extensions}", f"GSETTINGS={gsettings}"],
+                                env=self.env, capture_output=True, text=True, umask=0o002)
         self.assertEqual(result.returncode, status, result.stderr)
         return result
 
+    def stand_in(self, name, script):
+        path = self.home / name
+        path.write_text(script)
+        path.chmod(0o755)
+        return path
+
+
+class InstallTest(MakeTestCase):
     def test_install_and_uninstall(self):
         stale = self.lib / "tokenoia" / "stale.py"   # left by an earlier install
         stale.parent.mkdir(parents=True)
@@ -128,9 +155,13 @@ class InstallTest(unittest.TestCase):
         home = self.home / "a home"
         home.mkdir()
         self.env["HOME"] = str(home)
-        self.make("install-user")
+        self.make("install-user", gnome_shell="true")
         desktop = home / ".local" / "share" / "applications" / "io.github.tokenoia.desktop"
         self.assertEqual(gio_command_line(desktop, NOTHING), f'"{home}/.local/bin/tokenoia" dashboard')
+        extension = home / ".local" / "share" / "gnome-shell" / "extensions" / UUID
+        self.assertTrue((extension / "extension.js").exists())
+        self.make("uninstall-user", gnome_shell="true")
+        self.assertFalse(extension.exists())
 
     def test_a_home_with_a_percent_keeps_the_bare_name(self):
         # A % can't be written in Exec: the install goes on with the bare name, which needs ~/.local/bin on PATH, and
@@ -176,7 +207,9 @@ class InstallTest(unittest.TestCase):
     def test_uninstall_without_kpackagetool_is_quiet(self):
         self.make("install-user", kpackagetool=self.home / "absent")
         result = subprocess.run(["make", "--no-print-directory", "-C", str(REPO), "uninstall-user", "SYSTEMCTL=true",
-                                 f"KPACKAGETOOL={self.home / 'absent'}"], env=self.env, capture_output=True, text=True)
+                                 f"KPACKAGETOOL={self.home / 'absent'}", f"GNOME_SHELL={self.home / 'absent'}",
+                                 "GNOME_EXTENSIONS=true", "GSETTINGS=false"],
+                                env=self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("Error", result.stderr)
         self.assertNotIn("absent", result.stdout + result.stderr)
@@ -198,6 +231,75 @@ class InstallTest(unittest.TestCase):
         self.assertIn(f"{bin_dir} isn't on your PATH yet", self.make("install-user").stdout)
         self.env["PATH"] = f"{bin_dir}:/usr/bin:/bin"
         self.assertNotIn("PATH", self.make("install-user").stdout)
+
+
+class GnomeExtensionInstallTest(MakeTestCase):
+    """The GNOME Shell extension in make install-user and make uninstall-user, with stand-ins for gnome-shell,
+    gnome-extensions and gsettings: the real ones would read and change the GNOME of the machine that runs the
+    tests."""
+
+    def setUp(self):
+        super().setUp()
+        self.extension = self.home / ".local" / "share" / "gnome-shell" / "extensions" / UUID
+        self.gsettings = self.stand_in("gsettings", GSETTINGS)
+        self.recorder = self.stand_in("gnome-extensions", EXTENSIONS_RECORDER)
+        self.log = self.home / "gnome-extensions.log"
+
+    def install(self, **settings):
+        """make install-user where GNOME Shell's settings hold settings (key: printed value). Return its output."""
+        for key, value in settings.items():
+            (self.home / f"gsettings-{key.replace('_', '-')}").write_text(value + "\n")
+        return self.make("install-user", gnome_shell="true", gnome_extensions=self.recorder,
+                         gsettings=self.gsettings).stdout
+
+    def test_install_and_removal(self):
+        stale = self.extension / "stale.js"   # left by an earlier install
+        stale.parent.mkdir(parents=True)
+        stale.write_text("")
+        out = self.install(enabled_extensions="['ubuntu-appindicators@ubuntu.com']", disable_user_extensions="false")
+        self.assertFalse(stale.exists())   # replaced, not merged into
+        self.assertEqual(stat.S_IMODE(self.extension.stat().st_mode), 0o755)
+        self.assertEqual(sorted(p.name for p in self.extension.iterdir()), ["extension.js", "metadata.json"])
+        for name in ("extension.js", "metadata.json"):
+            self.assertEqual((self.extension / name).read_bytes(), (EXTENSION / name).read_bytes())
+            self.assertEqual(stat.S_IMODE((self.extension / name).stat().st_mode), 0o644)
+        # GNOME Shell finds a new extension only at login, and until then gnome-extensions enable says it doesn't exist.
+        self.assertIn("\nGNOME Shell extension installed. GNOME Shell finds it at your next login: log out and back in, "
+                      f"then turn it on with gnome-extensions enable {UUID}\n", out)
+        self.assertNotIn("disable-user-extensions", out)
+        self.assertFalse(self.log.exists())   # the install never turns it on, nor off
+        self.make("uninstall-user", gnome_shell="true", gnome_extensions=self.recorder, gsettings=self.gsettings)
+        self.assertEqual(self.log.read_text().splitlines(), [f"disable {UUID}"])
+        self.assertFalse(self.extension.exists())
+
+    def test_an_update_of_an_extension_that_is_on(self):
+        out = self.install(enabled_extensions=f"['ubuntu-dock@ubuntu.com', '{UUID}']")
+        self.assertIn("\nGNOME Shell extension updated: the new version runs from your next login.\n", out)
+        self.assertNotIn("gnome-extensions enable", out)
+
+    def test_user_extensions_switched_off(self):
+        # As on a machine where GNOME Shell runs only the system's extensions: turning this one on isn't enough.
+        out = self.install(enabled_extensions="@as []", disable_user_extensions="true")
+        self.assertIn("gnome-extensions enable", out)
+        self.assertIn("\nGNOME Shell runs no extension you install yourself until you allow it: gsettings set "
+                      "org.gnome.shell disable-user-extensions false\n", out)
+
+    def test_no_settings_to_read(self):
+        out = self.install()   # gsettings prints nothing
+        self.assertIn("gnome-extensions enable", out)
+        self.assertNotIn("disable-user-extensions", out)
+
+    def test_skipped_without_gnome_shell(self):
+        out = self.make("install-user", gnome_extensions=self.recorder, gsettings=self.gsettings).stdout
+        self.assertIn(f"\nGNOME Shell extension skipped: {self.home / 'absent'} not found\n", out)
+        self.assertFalse(self.extension.exists())
+        self.make("uninstall-user", gnome_extensions=self.recorder, gsettings=self.gsettings)
+        self.assertFalse(self.log.exists())   # nothing installed, so nothing to turn off
+
+    def test_uninstall_without_gnome_extensions(self):
+        self.install()
+        self.make("uninstall-user", gnome_shell="true", gnome_extensions=self.home / "absent")
+        self.assertFalse(self.extension.exists())
 
 
 class UnitTest(unittest.TestCase):

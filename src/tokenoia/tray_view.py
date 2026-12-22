@@ -2,14 +2,15 @@
 
 The label, the tooltip, the menu rows, the status and the bar pixmaps all come from the one view the widgets use, so
 the tray and the panel widget never disagree about a number or a colour. Spec: docs/superpowers/specs/
-2026-11-29-tokenoia-phase2-glance-design.md 7.2.
+2026-11-29-tokenoia-phase2-glance-design.md 7.2. Tokenoia's GNOME Shell extension shows the same label, bars and menu
+from the tray document (tray_doc), which the service serves with GetTray and TrayChanged.
 """
 
 import html
 import math
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import timedelta
 
 from tokenoia.view import round_half_up
@@ -71,7 +72,14 @@ def label(view: dict) -> str:
     return " · ".join(parts)
 
 
-def status(view: dict, widget_active: bool, show: str) -> str:
+def status(view: dict, widget_active: bool, show: str, extension: bool = False) -> str:
+    """The item's status. "Passive" hides it: from the top bar on GNOME, among the tray's extra items on KDE.
+
+    With show "auto" it steps aside for Tokenoia's GNOME Shell extension, which shows the same label in the same top
+    bar, attention or not; and for a KDE panel widget, unless something needs attention.
+    """
+    if extension and show == "auto":
+        return "Passive"
     if view["attention"]:
         return "NeedsAttention"
     return "Passive" if widget_active and show == "auto" else "Active"
@@ -102,18 +110,59 @@ def _bar_geometry(size: int, count: int) -> list[tuple[int, int]]:
     return [(left, width), (left + width + gap, width)]
 
 
+def _bar_extent(size: int) -> tuple[int, int]:
+    """(top, height) of the bars, the same for each."""
+    return max(1, round(size / 22)), round(0.9 * size)
+
+
+def _filled(height: int, used: float) -> int:
+    """How many of a bar's height rows its fill takes, from the bottom."""
+    return round_half_up(height * min(max(used, 0.0), 100.0) / 100)
+
+
 def pixmap(size: int, bars: Sequence[tuple[float, str]]) -> bytes:
     """ARGB32 (bytes A, R, G, B), one bar per (used, level), filled from the bottom."""
-    top = max(1, round(size / 22))
-    height = round(0.9 * size)
+    top, height = _bar_extent(size)
     cells = [_CLEAR] * (size * size)
     for (left, width), (used, lvl) in zip(_bar_geometry(size, len(bars)), bars):
-        filled = round_half_up(height * min(max(used, 0.0), 100.0) / 100)
+        filled = _filled(height, used)
         for y in range(top, top + height):
             colour = FILLS.get(lvl, FILLS["normal"]) if y >= top + height - filled else TRACK
             for x in range(left, left + width):
                 cells[y * size + x] = colour
     return bytes(b for cell in cells for b in cell)
+
+
+SVG_LAYOUT = 16   # the pixmap layout the extension's bars follow
+SVG_SCALE = 4     # the SVG's size, in layouts
+
+
+def bars_svg(bars: Sequence[tuple[float, str]]) -> str:
+    """The bars of pixmap as an SVG, for Tokenoia's GNOME Shell extension: the 16 px layout, with the same colours and
+    rounding, so its icon and the tray item's never differ.
+
+    GNOME Shell draws an icon made of bytes at the size the file gives, then scales the picture to the icon's size. So
+    the file gives SVG_SCALE times the layout's size: the bars stay sharp at a HiDPI screen's scale, and at 16 px each
+    edge still falls on a whole pixel.
+    """
+    top, height = _bar_extent(SVG_LAYOUT)
+    rects = []
+    for (left, width), (used, lvl) in zip(_bar_geometry(SVG_LAYOUT, len(bars)), bars):
+        filled = _filled(height, used)
+        if filled < height:
+            rects.append(_svg_rect(left, top, width, height - filled, TRACK))
+        if filled:
+            rects.append(_svg_rect(left, top + height - filled, width, filled, FILLS.get(lvl, FILLS["normal"])))
+    side = SVG_SCALE * SVG_LAYOUT
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{side}" height="{side}" '
+            f'viewBox="0 0 {SVG_LAYOUT} {SVG_LAYOUT}">{"".join(rects)}</svg>')
+
+
+def _svg_rect(x: int, y: int, width: int, height: int, argb: tuple[int, int, int, int]) -> str:
+    alpha, red, green, blue = argb
+    opacity = "" if alpha == 0xff else f' fill-opacity="{alpha / 0xff:.3f}"'
+    return (f'<rect x="{x}" y="{y}" width="{width}" height="{height}" '
+            f'fill="#{red:02x}{green:02x}{blue:02x}"{opacity}/>')
 
 
 def _bars(view: dict) -> list[tuple[float, str]]:
@@ -147,15 +196,30 @@ def _first_sentence(text: str) -> str:
     return text
 
 
-def tray_content(view: dict, widget_active: bool, show: str, refresh: RefreshRow = RefreshRow()) -> TrayContent:
+def tray_content(view: dict, widget_active: bool, show: str, refresh: RefreshRow = RefreshRow(), *,
+                 extension: bool = False) -> TrayContent:
     """What the tray item shows for view. refresh is the Refresh row, which the service makes from the time a manual
-    read must still wait (refresh_row): the view doesn't hold that time."""
+    read must still wait (refresh_row): the view doesn't hold that time. extension is whether Tokenoia's GNOME Shell
+    extension runs (status)."""
     bars = _bars(view)
     return TrayContent(
         label=label(view),
         tooltip_title="Tokenoia",
         tooltip_html="<br>".join(html.escape(line) for line in view["summary"]),
         rows=_menu_rows(view),
-        status=status(view, widget_active, show),
+        status=status(view, widget_active, show, extension),
         pixmaps=tuple((s, s, pixmap(s, bars)) for s in SIZES),
         refresh=refresh)
+
+
+def tray_doc(view: dict, refresh: RefreshRow = RefreshRow()) -> dict:
+    """What Tokenoia's GNOME Shell extension shows, as JSON for GetTray and TrayChanged: the tray item's label, its
+    bars as an SVG (bars_svg), its menu rows and its Refresh row. They come from the same view as the tray item's, so
+    the two never disagree. The extension adds "Open dashboard" and "Settings…" itself."""
+    return {"label": label(view), "icon": bars_svg(_bars(view)), "rows": list(_menu_rows(view)),
+            "refresh": asdict(refresh)}
+
+
+def empty_tray_doc() -> dict:
+    """The tray document before the service has a view: no label and no bars, so the extension shows its plain icon."""
+    return {"label": "", "icon": "", "rows": [], "refresh": asdict(RefreshRow())}

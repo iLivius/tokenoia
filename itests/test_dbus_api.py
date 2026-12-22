@@ -24,6 +24,9 @@ SINCE_EPOCH = 1795860000   # HISTORY_AT
 DOC = {"version": 1, "generated_at": "2026-11-28T10:00:00Z", "role": "primary",
        "providers": {"claude": None, "codex": None}, "offers": [], "warnings": []}
 RESET = {"outcome": "reset", "message": "Reset done. Your Codex limits are back."}
+TRAY = {"label": "C 34% · X 47%", "icon": "<svg/>", "rows": ["Claude 5h 34 %", "Free_reset: 3 h left"],
+        "refresh": {"label": "Refresh in 2 min", "enabled": False}}
+SETTINGS_URI = "file:///home/someone/.config/tokenoia/config.toml"
 INVALID_ARGS = "org.freedesktop.DBus.Error.InvalidArgs"
 FAILED = "org.freedesktop.DBus.Error.Failed"
 
@@ -54,6 +57,7 @@ class StubHandlers:
         self.confirm_entered = asyncio.Event()
         self.confirm_forever = False
         self.snapshot_error: BaseException | None = None
+        self.settings_error: BaseException | None = None
 
     def get_snapshot(self):
         self.calls.append(("get_snapshot",))
@@ -92,6 +96,19 @@ class StubHandlers:
     def set_widget_active(self, sender, instance, active):
         self.calls.append(("set_widget_active", sender, instance, active))
 
+    def get_tray(self):
+        self.calls.append(("get_tray",))
+        return TRAY
+
+    def refresh_all(self):
+        self.calls.append(("refresh_all",))
+
+    def prepare_settings(self):
+        self.calls.append(("prepare_settings",))
+        if self.settings_error is not None:
+            raise self.settings_error
+        return SETTINGS_URI
+
 
 class DBusApiTest(unittest.TestCase):
     def setUp(self):
@@ -123,9 +140,10 @@ class DBusApiTest(unittest.TestCase):
                       for m in interface.methods}
         self.assertEqual(signatures, {"GetSnapshot": ("", "s"), "GetHistory": ("ssx", "s"), "Refresh": ("s", "bi"),
                                       "RequestRedeem": ("s", "s"), "ConfirmRedeem": ("s", "s"),
-                                      "MarkOfferUsed": ("s", "b"), "SetWidgetActive": ("sb", "")})
+                                      "MarkOfferUsed": ("s", "b"), "SetWidgetActive": ("sb", ""),
+                                      "GetTray": ("", "s"), "RefreshAll": ("", ""), "PrepareSettings": ("", "s")})
         self.assertEqual({s.name: "".join(a.signature for a in s.args) for s in interface.signals},
-                         {"SnapshotChanged": "s", "EventRaised": "s"})
+                         {"SnapshotChanged": "s", "EventRaised": "s", "TrayChanged": "s"})
 
     def test_get_snapshot(self):
         async def body():
@@ -171,10 +189,41 @@ class DBusApiTest(unittest.TestCase):
             self.assertEqual(self.handlers.calls, [("set_widget_active", self.client.get_unique_name(), "7", True)])
         on_glib_loop(body())
 
+    def test_get_tray(self):
+        async def body():
+            (text,) = await self.call("GetTray", reply_type="(s)")
+            self.assertEqual(json.loads(text), TRAY)
+            self.assertEqual(self.handlers.calls, [("get_tray",)])
+        on_glib_loop(body())
+
+    def test_refresh_all(self):
+        async def body():
+            self.assertEqual(await self.call("RefreshAll", reply_type="()"), ())
+            self.assertEqual(self.handlers.calls, [("refresh_all",)])
+        on_glib_loop(body())
+
+    def test_prepare_settings(self):
+        async def body():
+            self.assertEqual(await self.call("PrepareSettings", reply_type="(s)"), (SETTINGS_URI,))
+        on_glib_loop(body())
+
+    def test_prepare_settings_failure_is_failed_and_logged_by_type(self):
+        # The path is under the user's home: neither the reply nor the log names it.
+        self.handlers.settings_error = PermissionError(13, "Permission denied", "/home/someone/.config/tokenoia")
+
+        async def body():
+            with self.assertLogs("tokenoia.dbus_api", "WARNING") as logs:
+                name, message = await self.call_error("PrepareSettings")
+            self.assertEqual(name, FAILED)
+            self.assertNotIn("someone", message)
+            self.assertEqual(logs.output, ["WARNING:tokenoia.dbus_api:PrepareSettings failed (PermissionError)"])
+        on_glib_loop(body())
+
     def test_signals(self):
         async def body():
             loop = asyncio.get_running_loop()
-            received = {"SnapshotChanged": loop.create_future(), "EventRaised": loop.create_future()}
+            received = {"SnapshotChanged": loop.create_future(), "EventRaised": loop.create_future(),
+                        "TrayChanged": loop.create_future()}
 
             def on_signal(connection, sender, path, interface, signal, parameters):
                 received[signal].set_result(parameters.unpack())
@@ -188,9 +237,12 @@ class DBusApiTest(unittest.TestCase):
                 event = {"kind": "reset", "provider": "codex", "window_key": "codex:10080"}
                 self.api.emit_snapshot_changed(DOC)
                 self.api.emit_event(event)
+                self.api.emit_tray_changed(TRAY)
                 (doc_text,) = await asyncio.wait_for(received["SnapshotChanged"], 5)
                 (event_text,) = await asyncio.wait_for(received["EventRaised"], 5)
+                (tray_text,) = await asyncio.wait_for(received["TrayChanged"], 5)
                 self.assertEqual((json.loads(doc_text), json.loads(event_text)), (DOC, event))
+                self.assertEqual(json.loads(tray_text), TRAY)   # the "·" and the "_" as they are
             finally:
                 self.client.signal_unsubscribe(subscription)
         on_glib_loop(body())

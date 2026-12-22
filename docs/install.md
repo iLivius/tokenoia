@@ -1,6 +1,6 @@
 # Install
 
-This page covers what Tokenoia needs, how to install, check, update and remove it, and what to do when the service doesn't start.
+This page covers what Tokenoia needs, how to install, check, update and remove it, how to turn on its GNOME Shell extension, and what to do when the service doesn't start.
 
 ## Prerequisites
 
@@ -28,7 +28,25 @@ systemctl --user enable --now tokenoia.service     # start the service now, and 
 ~/.local/bin/tokenoia status                       # a minute later: the limits (again if there's no data yet)
 ```
 
-`make install-user` copies the package to `~/.local/lib/tokenoia` and puts the `tokenoia` command in `~/.local/bin`. Ubuntu puts that folder on your PATH from the next login once it exists, so until then the commands above name it in full, and `make install-user` says so when it isn't on PATH yet. The unit goes to `~/.config/systemd/user` and the desktop entry to `~/.local/share/applications`, so "Tokenoia" shows in the app grid (on KDE, in the application launcher) and opens the dashboard. When `kpackagetool6` exists (KDE Plasma 6), it also installs the Plasma widget; without it, the step is skipped with one line of output.
+`make install-user` copies the package to `~/.local/lib/tokenoia` and puts the `tokenoia` command in `~/.local/bin`. Ubuntu puts that folder on your PATH from the next login once it exists, so until then the commands above name it in full, and `make install-user` says so when it isn't on PATH yet. The unit goes to `~/.config/systemd/user` and the desktop entry to `~/.local/share/applications`, so "Tokenoia" shows in the app grid (on KDE, in the application launcher) and opens the dashboard. When `kpackagetool6` exists (KDE Plasma 6), it also installs the Plasma widget; without it, the step is skipped with one line of output. When `gnome-shell` exists, it installs Tokenoia's GNOME Shell extension in `~/.local/share/gnome-shell/extensions`, and says how to turn it on; without it, that step is skipped the same way.
+
+## The GNOME Shell extension
+
+On GNOME, the extension makes a click on Tokenoia's label in the top bar open the dashboard (see [At a glance](glance.md#on-gnome)). `make install-user` installs it but doesn't turn it on. GNOME Shell finds a new extension only at login, so log out and back in once after the first install. Then turn it on, and it starts at once:
+
+```sh
+gnome-extensions enable tokenoia@ilivius.github.io
+```
+
+Before that login, `gnome-extensions enable` answers that the extension does not exist.
+
+GNOME Shell can be set to run only the extensions that come with the system, such as Ubuntu's own, and none that you install yourself. `make install-user` says so when it is. To allow yours, run this; it takes effect at once:
+
+```sh
+gsettings set org.gnome.shell disable-user-extensions false
+```
+
+The extension is made for GNOME Shell 50, the version in Ubuntu 26.04. GNOME Shell doesn't run an extension made for another version, so a newer GNOME Shell needs a newer Tokenoia. To turn the extension off, run `gnome-extensions disable tokenoia@ilivius.github.io`: the tray item's label comes back at once.
 
 ## Check that it works
 
@@ -36,13 +54,13 @@ systemctl --user enable --now tokenoia.service     # start the service now, and 
 
 ## Update
 
-In your clone, run `git pull` and `make install-user` again, then `systemctl --user restart tokenoia.service`. Close an open dashboard and open it again: until then it runs the old version. The Plasma widget reloads at your next login: log out and back in.
+In your clone, run `git pull` and `make install-user` again, then `systemctl --user restart tokenoia.service`. Close an open dashboard and open it again: until then it runs the old version. The Plasma widget and the GNOME Shell extension reload at your next login: log out and back in.
 
 ## Uninstall
 
 To stop the service without uninstalling, run `systemctl --user disable --now tokenoia.service`: it stops now and no longer starts at login. `systemctl --user enable --now tokenoia.service` starts it again.
 
-`make uninstall-user` stops and disables the service and removes what `make install-user` installed. Your data in `~/.local/state/tokenoia` and your settings in `~/.config/tokenoia` stay. So does the dashboard's cache in `~/.cache/tokenoia`, which Qt makes the first time the dashboard opens. To remove them too, run `rm -rf ~/.local/state/tokenoia ~/.config/tokenoia ~/.cache/tokenoia` after uninstalling. The service's `state.json`, in `$XDG_RUNTIME_DIR/tokenoia`, goes at your next logout.
+`make uninstall-user` stops and disables the service and removes what `make install-user` installed. It turns the GNOME Shell extension off before it removes it, so its label goes at once. Your data in `~/.local/state/tokenoia` and your settings in `~/.config/tokenoia` stay. So does the dashboard's cache in `~/.cache/tokenoia`, which Qt makes the first time the dashboard opens. To remove them too, run `rm -rf ~/.local/state/tokenoia ~/.config/tokenoia ~/.cache/tokenoia` after uninstalling. The service's `state.json`, in `$XDG_RUNTIME_DIR/tokenoia`, goes at your next logout.
 
 ## If the service doesn't start
 

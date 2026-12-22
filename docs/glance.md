@@ -50,7 +50,9 @@ The item sits in the tray. A click opens its menu, and a middle click opens the 
 
 The label sits in the top bar, like `C 34% · X 22%`: each provider's letter and the fullest of its windows in the menu. Here 34 % of Claude's fullest window is used, and 22 % of Codex's. A `–` in place of a number means there is no fresh number for that provider: Tokenoia is waiting for its first reading, or can't read it now. A provider you switch off isn't shown.
 
-The label comes from Ubuntu's AppIndicators extension, which decides what a click does: a single click opens the menu, as it does for every app, and a double click or a middle click opens the [dashboard](#the-dashboard), as "Open dashboard" does. Without the extension, Tokenoia sends one "No tray found" notification, and you open the dashboard from the app grid instead. The GNOME tray hasn't been tried on a real GNOME desktop yet.
+With Tokenoia's own GNOME Shell extension turned on (see [Install](install.md#the-gnome-shell-extension)), a click on the label opens the [dashboard](#the-dashboard), or brings it to the front, and a right click opens the menu. A touch opens the menu too, and so do Space and Return when the top bar has the keyboard focus. Meanwhile the tray item steps aside, so the top bar shows one label.
+
+Without it, the label comes from Ubuntu's AppIndicators extension, which decides what a click does: a single click opens the menu, as it does for every app, and a double click or a middle click opens the dashboard, as "Open dashboard" does. Without either extension, Tokenoia sends one "No tray found" notification, and you open the dashboard from the app grid instead. The GNOME tray hasn't been tried on a real GNOME desktop yet.
 
 ### Settings…
 

@@ -1,0 +1,8 @@
+{
+    "uuid": "tokenoia@ilivius.github.io",
+    "name": "Tokenoia",
+    "description": "Tokenoia's label in the top bar: a click opens the dashboard, a right click the menu. It needs Tokenoia's service, which shows the numbers.",
+    "shell-version": ["50"],
+    "url": "https://github.com/iLivius/tokenoia",
+    "version-name": "0.1.0"
+}

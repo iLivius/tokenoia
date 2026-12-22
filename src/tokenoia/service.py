@@ -24,7 +24,7 @@ from gi.repository import Gio, GLib
 from tokenoia import APP_ID, __version__, full_version
 from tokenoia.claude_copies import ClaudeCopies
 from tokenoia.config import Config, ConfigError, load_config
-from tokenoia.dbus_api import DBusApi
+from tokenoia.dbus_api import SHELL_EXTENSION_NAME, DBusApi
 from tokenoia.gate import DeliveryGate, log_key
 from tokenoia.identity import machine_id
 from tokenoia.launcher import DashboardOpener
@@ -40,13 +40,13 @@ from tokenoia.providers.codex_provider import CodexProvider
 from tokenoia.providers.codex_redeem import Redeemer
 from tokenoia.scheduler import Backoff, cadence_for, cadence_notes, codex_is_active, manual_refresh_gap
 from tokenoia.sentinel import Sentinel, event_notification
-from tokenoia.settings_file import open_settings
+from tokenoia.settings_file import ensure_settings, open_settings
 from tokenoia.shared import HEARTBEAT_EVERY, SharedSync, is_shared_name
 from tokenoia.state_doc import build_state, write_state_json
 from tokenoia.store import SNOOZE, Store
 from tokenoia.timeutil import Clock, SystemClock, parse_iso, to_iso
 from tokenoia.tray import TrayItem
-from tokenoia.tray_view import refresh_row, tray_content
+from tokenoia.tray_view import empty_tray_doc, refresh_row, tray_content, tray_doc
 from tokenoia.widgets import WidgetPresence
 
 log = logging.getLogger(__name__)
@@ -91,6 +91,11 @@ class Service:
     end of every tick and, as a primary, beats every HEARTBEAT_EVERY. After each such pull, a primary's gate holds
     notifications for STARTUP_HOLD. Quiet hours and the times in the copy follow tz, or the system's zone when tz is
     None.
+
+    Tokenoia's GNOME Shell extension shows the tray document (tray_view.tray_doc), which every tray refresh brings up
+    to date and sends with TrayChanged when it changed, whatever tray_show is. With extension_watched, run_service
+    watches the extension's bus name and reports it (set_extension_present), and the tray item waits for the first
+    report. settings_path is the settings file that PrepareSettings makes.
     """
 
     def __init__(self, config: Config, store: Store, notifier: Notifier, clock: Clock,
@@ -101,7 +106,8 @@ class Service:
                  machine_id: str = "", desktop: str = "",
                  presence_watch: Callable[[str, Callable[[], None]], int] | None = None,
                  presence_unwatch: Callable[[int], None] | None = None,
-                 open_dashboard: Callable[[str | None], None] | None = None) -> None:
+                 open_dashboard: Callable[[str | None], None] | None = None,
+                 settings_path: Path | None = None, extension_watched: bool = False) -> None:
         self._config = config
         self._store = store
         self._clock = clock
@@ -118,6 +124,12 @@ class Service:
         self._open_dashboard = open_dashboard
         self.tray: TrayItem | None = None   # assigned after construction by run_service, unless tray_show is "never"
         self._tray_timer: asyncio.TimerHandle | None = None   # the tray refresh due when the Refresh row's wait ends
+        self._tray_doc = empty_tray_doc()   # the GNOME Shell extension's, as TrayChanged sent it last
+        self._settings_path = settings_path
+        # Whether the GNOME Shell extension runs: None until run_service's watch first answers, and the tray item waits
+        # for that answer, so it never shows for a moment at login beside the extension's label.
+        self._extension: bool | None = None if extension_watched else False
+        self._extension_seen = False   # the extension has run at some time in this run
         self._published: str | None = None   # the _between_reads of the last document published; None before one
         self._started_at: datetime | None = None
         # Without watch functions, a widget's claim lasts until it says false or lets it lapse.
@@ -256,6 +268,35 @@ class Service:
         """Record that a panel widget shows the numbers, renewing its claim, or stopped, so the tray item steps aside
         (WidgetPresence)."""
         self._presence.set_active(sender, instance, active, self._monotonic())
+
+    def get_tray(self) -> dict:
+        return self._tray_doc
+
+    def refresh_all(self) -> None:
+        """The Refresh of the tray item and of the GNOME Shell extension: read every provider that is switched on, as
+        the widget's refresh does. Then refresh both, so the Refresh row shows at once what the click changed, whether
+        it was accepted or refused."""
+        for p in Provider:
+            if self._config.enabled(p):
+                self.refresh(p)
+        self._refresh_tray(self._clock.now())
+
+    def prepare_settings(self) -> str:
+        """The GNOME Shell extension's "Settings…": make the settings file from its template if it is missing, and
+        return its file URI. The extension opens it, so the editor starts from GNOME Shell, which gives it the focus."""
+        if self._settings_path is None:
+            raise NotImplementedError("this service has no settings file")
+        return ensure_settings(self._settings_path)
+
+    def set_extension_present(self, present: bool) -> None:
+        """Record whether the GNOME Shell extension runs, as run_service's watch of its bus name reports it. While it
+        does, the tray item steps aside with tray_show "auto" (tray_view.status); once it has, "No tray found" isn't
+        sent in this run. The first report also lets the tray item show at all, with extension_watched."""
+        if present == self._extension:
+            return
+        self._extension = present
+        self._extension_seen = self._extension_seen or present
+        self._refresh_tray(self._clock.now())
 
     async def request_redeem(self, credit_id: str) -> dict:
         redeemer = self._redeem_on()
@@ -664,13 +705,14 @@ class Service:
         """Return the notifications about this machine alone, which the gate's deliver_local sends with shared=False:
         no other machine gates them, and their keys stay here. One is about older Claude Code copies, when there are
         some; another says that no tray is there to show the tray item, on GNOME after NO_TRAY_GRACE. It counts only
-        while no tray has been there in this run: GNOME Shell switches the tray's extension off while the screen is
-        locked, so a tray that goes later is no sign of a missing extension."""
+        while neither a tray nor Tokenoia's GNOME Shell extension has been there in this run: GNOME Shell switches
+        extensions off while the screen is locked, so one that goes later is no sign of a missing extension."""
         found = []
         if (n := self._copies.old_copy_notification()) is not None:
             found.append(n)
         if (self.tray is not None and self._started_at is not None and not self.tray.host_seen()
-                and now - self._started_at >= NO_TRAY_GRACE and "GNOME" in self._desktop.split(":")):
+                and not self._extension_seen and now - self._started_at >= NO_TRAY_GRACE
+                and "GNOME" in self._desktop.split(":")):
             found.append(NO_TRAY)
         return found
 
@@ -751,16 +793,23 @@ class Service:
             self._refresh_tray(now, doc)
 
     def _refresh_tray(self, now: datetime, doc: dict | None = None) -> None:
-        """Show the view of the state document (built here unless the caller has it) in the tray item, with the
-        Refresh row for the wait at now, and refresh the item again when that wait ends (_refresh_tray_after)."""
-        if self.tray is None:
-            return
+        """Show the view of the state document (built here unless the caller has it) in the GNOME Shell extension's
+        tray document, sent with TrayChanged when it changed, and in the tray item, once the first report about the
+        extension is in (set_extension_present). Both get the Refresh row for the wait at now, and are refreshed
+        again when that wait ends (_refresh_tray_after)."""
         try:   # the tray is a view: its failure never reaches a read, the start, a tick or a D-Bus handler
             view = (doc or self._state_doc(now))["view"]
-            if view is None:   # build_state logged why; the item keeps what it showed
+            if view is None:   # build_state logged why; the item and the extension keep what they showed
                 return
             wait = self._tray_refresh_wait(now)
-            self.tray.update(tray_content(view, self._presence.active, self._config.tray_show, refresh_row(wait)))
+            refresh = refresh_row(wait)
+            if (tray := tray_doc(view, refresh)) != self._tray_doc:
+                self._tray_doc = tray
+                if self.api is not None:
+                    self.api.emit_tray_changed(tray)
+            if self.tray is not None and self._extension is not None:
+                self.tray.update(tray_content(view, self._presence.active, self._config.tray_show, refresh,
+                                              extension=self._extension))
             self._refresh_tray_after(wait)
         except Exception as e:
             log.warning("The tray item can't be updated (%s)", type(e).__name__)
@@ -779,14 +828,6 @@ class Service:
 
     def _tray_wait_over(self) -> None:
         self._tray_timer = None
-        self._refresh_tray(self._clock.now())
-
-    def _refresh_all(self) -> None:
-        """The tray's Refresh: read every provider that is switched on, as the widget's refresh does. Then refresh the
-        tray item, so the Refresh row shows at once what the click changed, whether it was accepted or refused."""
-        for p in Provider:
-            if self._config.enabled(p):
-                self.refresh(p)
         self._refresh_tray(self._clock.now())
 
     def _state_doc(self, now: datetime) -> dict:
@@ -1034,6 +1075,7 @@ async def _main(env: Mapping[str, str]) -> int:
         return 0
     store = Store(db_path(env))
     watch: _SharedWatch | None = None
+    extension_watch: int | None = None
     try:
         clock = SystemClock()
         machine = machine_id(fallback=state_dir(env) / "machine-id")
@@ -1061,10 +1103,16 @@ async def _main(env: Mapping[str, str]) -> int:
                           state_json=state_json_path(env), machine_id=machine,
                           desktop=env.get("XDG_CURRENT_DESKTOP", ""), presence_watch=presence_watch,
                           presence_unwatch=presence_unwatch,
-                          open_dashboard=lambda token: opener.open(token, explicit=False))
+                          open_dashboard=lambda token: opener.open(token, explicit=False),
+                          settings_path=config_path(env), extension_watched=True)
         service.api = DBusApi(connection, service)
+        # Tokenoia's GNOME Shell extension owns its name while it runs. Gio answers from the main context, once the
+        # loop runs, whether the name has an owner or not: the tray item waits for that first answer.
+        extension_watch = Gio.bus_watch_name_on_connection(
+            connection, SHELL_EXTENSION_NAME, Gio.BusNameWatcherFlags.NONE,
+            lambda *_: service.set_extension_present(True), lambda *_: service.set_extension_present(False))
         if config.tray_show != "never":
-            service.tray = TrayItem(connection, service._refresh_all,
+            service.tray = TrayItem(connection, service.refresh_all,
                                     lambda token: open_settings(config_path(env), token),
                                     on_dashboard=lambda token: opener.open(token, explicit=True))
         if shared is not None:
@@ -1086,6 +1134,8 @@ async def _main(env: Mapping[str, str]) -> int:
             if service is not None:   # done already after a signal; not after a start() that raised
                 await service.close()
         finally:
+            if extension_watch is not None:
+                Gio.bus_unwatch_name(extension_watch)
             if service is not None and service.tray is not None:
                 service.tray.close()
             if watch is not None:

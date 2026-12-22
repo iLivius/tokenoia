@@ -407,6 +407,15 @@ class DocsPagesTest(unittest.TestCase):
         self.assertIn("`sudo apt install gnome-shell-extension-prefs`", section)
         self.assertTrue(NO_TRAY.body.endswith(f": {command}"), NO_TRAY.body)
 
+    def test_the_extension_is_turned_on_after_a_login(self) -> None:
+        # GNOME Shell finds a new extension only at login: until then, gnome-extensions enable answers that the
+        # extension does not exist. So the install page says to log in again before turning it on, as make
+        # install-user does (tests/test_install.py).
+        section = self.page("install.md").split("\n## The GNOME Shell extension\n", 1)[1].split("\n## ", 1)[0]
+        self.assertLess(section.index("log out and back in"),
+                        section.index("gnome-extensions enable tokenoia@ilivius.github.io"))
+        self.assertIn("does not exist", section)
+
     def test_notifications_are_listed(self) -> None:
         # One line per kind the sentinel and the reminders send (sentinel.py, reminders.py).
         text = self.page("glance.md")
