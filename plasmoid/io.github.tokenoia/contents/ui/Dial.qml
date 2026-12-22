@@ -194,17 +194,28 @@ Item {
         border.width: 1.5
     }
 
-    // The digits: "82%" (just "82" on the mini dial). "100%" is drawn smaller, clear of the ticks at 0 and 100.
+    // The digits: "82%" (just "82" on the mini dial). "100%" is drawn smaller, clear of the ticks at 0 and 100, and in
+    // a wide font, such as DejaVu Sans, every number shrinks as far as it must to clear them.
     Text {
+        id: digits
         objectName: "digits"
+        // The metrics below read this, not font.family: that one notifies with the size too, which they set.
+        property string family: Qt.application.font.family
         readonly property bool wide: root.digitsText.length > 2
-        readonly property real fs: root.mini ? 11 : Math.round(root.size * (root.needle || wide ? 0.17 : 0.22))
-        readonly property real pfs: Math.round(root.size * (wide ? 0.08 : root.needle ? 0.09 : 0.11))
+        readonly property real usualFs: Math.round(root.size * (root.needle || wide ? 0.17 : 0.22))
+        readonly property real usualPfs: Math.round(root.size * (wide ? 0.08 : root.needle ? 0.09 : 0.11))
+        // Between the inner ends of those ticks. They lie just under the digits, so 2 px more still clear them.
+        readonly property real room: 2 * (root.r - root.sw / 2 - 2 - root.size * 0.07) * Math.cos(Math.PI / 6) + 2
+        readonly property real usualWidth: numberSize.advanceWidth + percentSize.advanceWidth
+        readonly property real fit: root.ticks && usualWidth > room ? room / usualWidth : 1
+        readonly property real fs: root.mini ? 11 : Math.floor(usualFs * fit)
+        readonly property real pfs: Math.floor(usualPfs * fit)
         readonly property real base: root.mini ? root.c + 4 : root.needle ? root.c + root.r * 0.52 : root.c + root.size * 0.07
         x: 0; width: root.size
         y: base - fs * 0.78
         horizontalAlignment: Text.AlignHCenter
         textFormat: Text.RichText
+        font.family: family
         font.pixelSize: fs
         font.weight: Font.Medium
         color: root.loud ? Palette.text(root.level, root.pal) : root.pal.tx
@@ -212,6 +223,21 @@ Item {
         styleColor: root.textStyleColor
         text: root.mini ? root.digitsText
               : root.digitsText + "<span style='font-size:" + pfs + "px;color:" + root.pal.mu + "'>%</span>"
+    }
+    // The number and its "%" at their usual size.
+    TextMetrics {
+        id: numberSize
+        font.family: digits.family
+        font.pixelSize: digits.usualFs
+        font.weight: Font.Medium
+        text: root.digitsText
+    }
+    TextMetrics {
+        id: percentSize
+        font.family: digits.family
+        font.pixelSize: digits.usualPfs
+        font.weight: Font.Medium
+        text: "%"
     }
 
     // The label under the digits: 11 px on the widget's 104 px dials, and in step with larger ones. On a dial with a

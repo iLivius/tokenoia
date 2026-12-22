@@ -72,15 +72,27 @@ TestCase {
         }
     }
 
-    // "100%" fits between the ticks at 0 and 100, whose inner ends lie at 30 degrees below the centre's level.
-    function test_a_full_dials_digits_clear_the_ticks() {
-        for (var size of [104, 132]) {
-            var d = make({size: size, face: true, ticks: true, used: 100})
-            var digits = under(d, function (i) { return /^100</.test(i.text || "") })
-            verify(digits !== null)
-            var inner = d.r - d.sw / 2 - 2 - size * 0.07
-            var gap = 2 * inner * Math.cos(Math.PI / 6)
-            verify(digits.implicitWidth <= gap + 2, size + " px: " + digits.implicitWidth + " in " + gap)
+    // The digits fit between the ticks at 0 and 100, whose inner ends lie at 30 degrees below the centre's level, in a
+    // wide font too: DejaVu Sans is the default where no other font is installed, as in CI. They keep their usual size
+    // where that fits, and shrink no more than they must.
+    function test_the_digits_clear_the_ticks_in_any_font() {
+        var installed = Qt.fontFamilies()
+        for (var family of ["the default", "DejaVu Sans", "DejaVu Sans Mono", "Noto Sans", "Lato"]) {
+            if (family !== "the default" && installed.indexOf(family) < 0)
+                continue
+            for (var size of [104, 132]) {
+                for (var used of [7, 82, 100]) {
+                    var d = make({size: size, face: true, ticks: true, used: used})
+                    var digits = under(d, function (i) { return i.objectName === "digits" })
+                    if (family !== "the default")
+                        digits.family = family
+                    var tick = under(d, function (i) { return i.major === true })
+                    var gap = 2 * (tick.rad - tick.len) * Math.cos(Math.PI / 6)
+                    var what = used + "% in " + family + " at " + size + " px: " + digits.implicitWidth + " in " + gap
+                    verify(digits.implicitWidth <= gap + 2, what)
+                    verify(digits.fs === digits.usualFs || digits.implicitWidth > gap - 4, what + ", too small")
+                }
+            }
         }
     }
 
