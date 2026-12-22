@@ -683,3 +683,6 @@ The user often runs Tokenoia on both machines at once, with the same accounts. E
 - The README and the install page start with the clone, CI also runs on pull requests, forks' included, and the docs site is published to GitHub Pages from main (7.10).
 - The docs site comes in light and dark, in the widget's Light and Dark colours. It follows the reader's system setting until they use the toggle in the header. A badge at the top of the README and the repository's About box link the site.
 - Secret scanning with push protection, Dependabot (alerts, security fixes, and a monthly pull request for the workflows' actions) and CodeQL code scanning are on. Private vulnerability reporting stays off (7.10).
+
+**From the user, docs, 2026-12-22**
+- Every page of the docs site links the repository in the header's top right, as the author's other documentation sites do. Unlike theirs, the link shows no version, stars or forks: Material fetches those from GitHub's API in the reader's browser, and the site's pages load nothing from other sites.
