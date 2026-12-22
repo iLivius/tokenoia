@@ -333,8 +333,8 @@ class CliStatusTest(unittest.TestCase):
 
     def test_refresh_says_what_a_wait_wont_fix(self):
         # Codex isn't installed: waiting for the next refresh changes nothing, so the problem is what's printed.
-        message = ("No Codex found; if you don't use it, set enabled = false under [codex]. If you do, point binary "
-                   "under [codex] in config.toml at your copy.")
+        message = ("No Codex found; if you don't use it, set enabled = false (no #) under [codex]. If you do, point "
+                   "binary (no #) under [codex] in config.toml at your copy.")
         doc = doc_with()
         doc["providers"]["codex"]["health"] = {"ok": False, "code": "no-binary", "message": message, "retry_at": None}
         answers = {"Refresh": (False, 40), "GetSnapshot": json.dumps(doc)}

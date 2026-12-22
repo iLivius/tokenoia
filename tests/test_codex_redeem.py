@@ -519,8 +519,8 @@ class RedeemTest(unittest.IsolatedAsyncioTestCase):
         self.binary = None
         restart = asyncio.create_task(self.provider.maybe_restart())
         self.assertEqual(await confirm, ("not-eligible", "No Codex found; if you don't use it, set enabled = false "
-                                          "under [codex]. If you do, point binary under [codex] in config.toml at "
-                                          "your copy."))
+                                          "(no #) under [codex]. If you do, point binary (no #) under [codex] in "
+                                          "config.toml at your copy."))
         await restart
         self.assertEqual((self.state(s.attempt_id), self.consumes()), ("requested", []))   # it expires
 

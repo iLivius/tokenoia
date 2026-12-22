@@ -101,9 +101,9 @@ class TrayViewTest(unittest.TestCase):
     def test_a_problem_row_is_its_first_sentence(self):
         # A menu row doesn't wrap, so the menu shows a provider's problem up to its first sentence; the tooltip keeps
         # the whole message. A full stop inside parentheses, in a quoted error, isn't the end of the sentence.
-        no_binary = ("No Codex found; if you don't use it, set enabled = false under [codex]. If you do, point "
-                     "binary under [codex] in config.toml at your copy.")
-        cases = ((no_binary, "Codex: No Codex found; if you don't use it, set enabled = false under [codex]."),
+        no_binary = ("No Codex found; if you don't use it, set enabled = false (no #) under [codex]. If you do, point "
+                     "binary (no #) under [codex] in config.toml at your copy.")
+        cases = ((no_binary, "Codex: No Codex found; if you don't use it, set enabled = false (no #) under [codex]."),
                  ("Codex usage is unavailable (bad gateway. try later). Tokenoia will keep retrying; run tokenoia "
                   "status for details.", "Codex: Codex usage is unavailable (bad gateway. try later)."),
                  ("Update Codex to 0.71.0 or newer.", "Codex: Update Codex to 0.71.0 or newer."),
@@ -124,11 +124,11 @@ class TrayViewTest(unittest.TestCase):
 
     def test_the_codex_row_says_how_to_switch_codex_off(self):
         # Codex not found is what a Claude-only user sees for as long as Codex stays on, and GNOME shows no tooltip: the
-        # row itself, short enough for a menu, says how to switch Codex off.
+        # row itself, short enough for a menu, says how to switch Codex off, and that the line's "#" must go.
         view = _view(_doc(claude=_claude(_win(*CLAUDE_5H)), codex=_section([], ok=False, message=NO_CODEX.message)))
         row = next(r for r in tray_content(view, False, "auto").rows if r.startswith("Codex: "))
-        self.assertIn("set enabled = false under [codex]", row)
-        self.assertLessEqual(len(row), 80)
+        self.assertIn("set enabled = false (no #) under [codex]", row)
+        self.assertLessEqual(len(row), 85)
         self.assertEqual(NO_CODEX.code, "no-binary")
 
     def test_menu_label_keeps_underscores(self):
