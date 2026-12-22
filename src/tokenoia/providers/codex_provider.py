@@ -22,9 +22,11 @@ _SIGN_IN_AGAIN = Health(False, "sign-in-codex", "Sign in to Codex again (HTTP 40
 _UPDATE = Health(False, "update-codex", "Update Codex: this version doesn't report usage limits.")
 _NO_ANSWER = Health(False, "unavailable",
                     "Codex didn't answer. Tokenoia will keep retrying; run tokenoia status for details.")
-# Its first sentence is all the tray's menu shows (tray_view._menu_rows), so it says what most people need to do.
-_NO_BINARY = Health(False, "no-binary", "No Codex found; if you don't use it, set enabled = false under [codex]. "
-                                        "If you do, point binary under [codex] in config.toml at your copy.")
+# Its first sentence is all the tray's menu shows (tray_view._menu_rows), so it says what most people need to do. Both
+# lines are commented out in the file that "Settings…" makes, and a new value behind a "#" does nothing: hence "(no #)".
+_NO_BINARY = Health(False, "no-binary", "No Codex found; if you don't use it, set enabled = false (no #) under "
+                                        "[codex]. If you do, point binary (no #) under [codex] in config.toml at "
+                                        "your copy.")
 _CLOSED = Health(False, "unavailable", "Tokenoia is shutting down, so it no longer reads Codex.")
 
 
