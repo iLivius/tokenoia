@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from contextlib import closing
@@ -92,6 +93,14 @@ class StoreSnapshotsTest(unittest.TestCase):
                          [(S2.taken_at, 48.0), (S3.taken_at, 50.0)])
         self.assertEqual(self.store.history(Provider.CODEX, "codex:other", T0 - timedelta(days=1)), [])
 
+    def test_latest_is_the_last_added(self):
+        # After the clock went back, the newest read has the earlier time: it is still the latest.
+        self.store.add_snapshot(S2)
+        self.store.add_snapshot(S1)
+        self.assertEqual(self.store.latest_snapshot(Provider.CODEX), S1)
+        self.store.add_snapshot(BAD)
+        self.assertEqual(self.store.latest_snapshot(Provider.CODEX, healthy_only=True), S1)
+
     def test_meta(self):
         self.assertIsNone(self.store.get_meta("last_read_started:claude"))
         self.store.set_meta("last_read_started:claude", "2026-11-28T10:00:00Z")
@@ -119,6 +128,28 @@ class StoreSnapshotsTest(unittest.TestCase):
         self.assertEqual(claude.taken_at, now - timedelta(days=100))
         self.assertEqual(self.store.history(Provider.CLAUDE, "claude:10080", now - timedelta(days=365)), [])
 
+    def test_prune_work_grows_with_the_hour_not_the_history(self):
+        # Each old row is compared with the rows of its own hour only. Compared with every older row, as before, the
+        # work grew with the square of the history: with three months of it, the prune held the write lock for
+        # seconds, and a command that ran meanwhile failed with "database is locked".
+        def steps(days):
+            store = Store(Path(self._tmp.name) / f"steps-{days}.db")
+            start = T0 - timedelta(days=days + 7)
+            for i in range(days * 24 * 4):   # one read every 15 minutes
+                store.add_snapshot(_snap(Provider.CODEX, start + timedelta(minutes=15 * i), float(i % 100)))
+            count = [0]
+
+            def tick():
+                count[0] += 1
+                return 0
+            store._db.set_progress_handler(tick, 100)
+            store.prune(T0)
+            store._db.set_progress_handler(None, 0)
+            store.close()
+            return count[0]
+        small, large = steps(4), steps(16)
+        self.assertLess(large, 6 * small, (small, large))   # four times the history: about four times the work
+
     def test_prune_keeps_latest_snapshot_of_each_provider_per_hour_bucket(self):
         # Two snapshots in one old hour: the later one stays, and a newer-than-7-days one is untouched.
         old = T0 - timedelta(days=20)
@@ -140,6 +171,29 @@ class StoreFolderTest(unittest.TestCase):
         folder = self.tmp / "state" / "tokenoia"
         Store(folder / "tokenoia.db").close()
         self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+
+    def umask(self, mask):
+        old = os.umask(mask)
+        self.addCleanup(os.umask, old)
+
+    def test_the_files_are_private(self):
+        # Only the owner may read them, whatever the umask and the folder: they hold the usage history and offers.
+        self.umask(0o022)
+        db = self.tmp / "tokenoia.db"
+        store = Store(db)
+        self.addCleanup(store.close)
+        store.add_snapshot(S1)   # the -wal and -shm files exist while a connection is open
+        for path in (db, Path(f"{db}-wal"), Path(f"{db}-shm")):
+            with self.subTest(path=path.name):
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_an_earlier_install_s_files_are_made_private(self):
+        self.umask(0o022)
+        db = self.tmp / "tokenoia.db"
+        Store(db).close()
+        db.chmod(0o644)
+        Store(db).close()
+        self.assertEqual(db.stat().st_mode & 0o777, 0o600)
 
     def test_existing_folder_keeps_its_mode(self):
         folder = self.tmp / "tokenoia"

@@ -167,6 +167,32 @@ class ServiceRemindersTest(unittest.TestCase):
         self.assertEqual(self.svc.tick(), [])
         self.assertEqual(self.store.due_snoozes(self.clock.now()), [])
 
+    def test_default_action_opens_the_dashboard(self):
+        opened = []
+        svc = Service(Config(), self.store, self.notifier, self.clock, BERLIN, open_dashboard=opened.append)
+        [n] = svc.tick()
+        svc.on_action(n.key, "default", "tok")
+        svc.on_action(n.key, "default", None)   # the server sent no token
+        self.assertEqual(opened, ["tok", None])
+        self.assertEqual(self.store.due_snoozes(self.clock.now() + timedelta(hours=2)), [])   # and snoozed nothing
+
+    def test_a_failing_dashboard_is_logged_by_type(self):
+        def fail(token):
+            raise RuntimeError(f"the dashboard failed with {token}")
+
+        svc = Service(Config(), self.store, self.notifier, self.clock, BERLIN, open_dashboard=fail)
+        with self.assertLogs("tokenoia.service", "WARNING") as logs:
+            svc.on_action("offer:a1b2c3d4:72h", "default", "secret-token")   # not raised
+        self.assertEqual(logs.output, ["WARNING:tokenoia.service:Opening the dashboard failed (RuntimeError)"])
+
+    def test_snooze_doesnt_open_the_dashboard(self):
+        opened = []
+        svc = Service(Config(), self.store, self.notifier, self.clock, BERLIN, open_dashboard=opened.append)
+        [n] = svc.tick()
+        svc.on_action(n.key, "snooze-1h", "tok")
+        self.assertEqual(opened, [])
+        self.assertEqual(self.store.due_snoozes(self.clock.now() + timedelta(minutes=61)), [n.key])
+
 
 class ServiceCommandTest(unittest.TestCase):
     def test_service_command_runs_the_service_with_its_env(self):
@@ -200,14 +226,44 @@ class TickLoopTest(unittest.IsolatedAsyncioTestCase):
 
 
 class MainTest(unittest.IsolatedAsyncioTestCase):
-    async def test_service_closed_when_its_start_fails(self):
-        # No bus and no provider: the bus calls are stand-ins, and the config switches both providers off.
+    def make_env(self, settings=""):
+        """A temporary HOME, and config.toml there with both providers switched off, plus settings."""
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         config = tmp / "config" / "tokenoia" / "config.toml"
         config.parent.mkdir(parents=True)
-        config.write_text("[claude]\nenabled = false\n[codex]\nenabled = false\n")
-        env = {"HOME": str(tmp), "XDG_CONFIG_HOME": str(tmp / "config"), "XDG_STATE_HOME": str(tmp / "state"),
-               "XDG_RUNTIME_DIR": str(tmp / "runtime"), "PATH": ""}
+        config.write_text(settings + "[claude]\nenabled = false\n[codex]\nenabled = false\n")
+        return {"HOME": str(tmp), "XDG_CONFIG_HOME": str(tmp / "config"), "XDG_STATE_HOME": str(tmp / "state"),
+                "XDG_RUNTIME_DIR": str(tmp / "runtime"), "PATH": ""}
+
+    async def test_the_tray_and_notifications_open_the_dashboard(self):
+        # No bus: the bus calls, the notifier, the opener and the tray are stand-ins. The start stops _main early.
+        for settings, with_tray in (("", True), ('[tray]\nshow = "never"\n', False)):
+            with self.subTest(with_tray=with_tray):
+                env = self.make_env(settings)
+                with (mock.patch.object(service_module.Gio, "bus_get_sync") as bus_get,
+                      mock.patch.object(service_module, "_own_name", mock.AsyncMock(return_value=True)),
+                      mock.patch.object(service_module, "DBusNotifier") as notifier,
+                      mock.patch.object(service_module, "DBusApi"),
+                      mock.patch.object(service_module, "DashboardOpener") as opener,
+                      mock.patch.object(service_module, "TrayItem") as tray_item,
+                      mock.patch.object(Service, "start", side_effect=RuntimeError("stop here")),
+                      mock.patch.object(Service, "close", new_callable=mock.AsyncMock)):
+                    with self.assertRaisesRegex(RuntimeError, "stop here"):
+                        await service_module._main(env)
+                opener.assert_called_once_with(bus_get.return_value, env, notifier.return_value)
+                [(_, on_action), _] = notifier.call_args
+                on_action("offer:a1b2c3d4:72h", "default", "note-token")   # a click on a notification
+                calls = [mock.call("note-token", explicit=False)]
+                if with_tray:
+                    tray_item.call_args.kwargs["on_dashboard"]("tray-token")
+                    calls.append(mock.call("tray-token", explicit=True))
+                else:
+                    tray_item.assert_not_called()
+                self.assertEqual(opener.return_value.open.call_args_list, calls)
+
+    async def test_service_closed_when_its_start_fails(self):
+        # No bus and no provider: the bus calls are stand-ins, and the config switches both providers off.
+        env = self.make_env()
         with (mock.patch.object(service_module.Gio, "bus_get_sync"),
               mock.patch.object(service_module, "_own_name", mock.AsyncMock(return_value=True)),
               mock.patch.object(service_module, "DBusNotifier"), mock.patch.object(service_module, "DBusApi"),

@@ -1,23 +1,28 @@
 .pragma library
 
-// The widget's colours, as "#RRGGBB" or "#AARRGGBB" strings (QML puts alpha first, unlike CSS).
+// The widget's colours, as "#RRGGBB" or "#AARRGGBB" strings (QML puts alpha first, unlike CSS). The last line of each
+// palette is the dashboard window's (mockups/dashboard.html): win, its background; card and cardBd, a card's fill and
+// border; cockpitCard, a card's fill in the Cockpit look.
 
 var PALETTES = {
     light: {
         bg: "#ffffff", bg2: "#f2f3f5", tx: "#1c1f24", mu: "#5d6570", tr: "#e1e4e8", bd: "#d6dae0",
         ok: "#1f6feb", wa: "#b45f00", waf: "#f0a020", cr: "#cf2e2e", crf: "#e5484d",
-        pace: "#1c1f24", face: "#fafaf7", bez: "#c9ced6", tick: "#4a5059", hot: "#fff1dc", inset: "#f1f2f4"
+        pace: "#1c1f24", face: "#fafaf7", bez: "#c9ced6", tick: "#4a5059", hot: "#fff1dc", inset: "#f1f2f4",
+        win: "#eff0f1", card: "#ffffff", cardBd: "#d3d7dc", cockpitCard: "#ffffff"
     },
     dark: {
         bg: "#16181d", bg2: "#262a31", tx: "#eef0f3", mu: "#9ba4b0", tr: "#2d323a", bd: "#30353e",
         ok: "#4cc2ff", wa: "#ffb224", waf: "#ffb224", cr: "#ff5d52", crf: "#ff5d52",
-        pace: "#ffffff", face: "#0b0d11", bez: "#2f343c", tick: "#bfc6cf", hot: "#3a2c12", inset: "#101216"
+        pace: "#ffffff", face: "#0b0d11", bez: "#2f343c", tick: "#bfc6cf", hot: "#3a2c12", inset: "#101216",
+        win: "#16181d", card: "#1e2127", cardBd: "#2c3139", cockpitCard: "#101216"
     },
-    // bg is a placeholder: resolve() sets it from the transparency.
+    // bg and win are placeholders: resolve() sets them from the transparency.
     glass: {
         bg: "#ff0e1016", bg2: "#1affffff", tx: "#ffffff", mu: "#c7ffffff", tr: "#3dffffff", bd: "#33ffffff",
         ok: "#7fd6ff", wa: "#ffc75a", waf: "#ffc75a", cr: "#ff8178", crf: "#ff8178",
-        pace: "#ffffff", face: "#40000000", bez: "#4dffffff", tick: "#d9ffffff", hot: "#33ffc75a", inset: "#38000000"
+        pace: "#ffffff", face: "#40000000", bez: "#4dffffff", tick: "#d9ffffff", hot: "#33ffc75a", inset: "#38000000",
+        win: "#ff0e1016", card: "#12ffffff", cardBd: "#24ffffff", cockpitCard: "#12ffffff"
     }
 }
 
@@ -45,7 +50,7 @@ function resolve(theme, systemIsDark, transparency) {
     for (var k in src)
         pal[k] = src[k]
     if (name === "transparent")
-        pal.bg = _withOpacity("0e1016", _opacity(transparency))
+        pal.bg = pal.win = _withOpacity("0e1016", _opacity(transparency))
     return pal
 }
 

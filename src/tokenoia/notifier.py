@@ -38,16 +38,18 @@ class NotifyArgs:
     expire_timeout: int
 
 
-def notify_args(n: Notification) -> NotifyArgs:
+def notify_args(n: Notification, desktop_entry: bool = True) -> NotifyArgs:
     """Return the Notify arguments that show n.
 
     Servers read the body as markup, so it becomes one line of plain text: line breaks turn into spaces, runs of
     spaces collapse, and &, < and > are escaped. The actions are the default one, followed by n's buttons. More than
-    two buttons raise ValueError.
+    two buttons raise ValueError. The hints are the urgency and, unless desktop_entry is False, the app's desktop
+    entry.
     """
     if len(n.actions) > _MAX_BUTTONS:
         raise ValueError(f"a notification has at most {_MAX_BUTTONS} buttons, not {len(n.actions)}")
     body = re.sub(" {2,}", " ", n.body.replace("\r", " ").replace("\n", " "))
+    hints = {"desktop-entry": ("s", APP_ID)} if desktop_entry else {}
     return NotifyArgs(
         app_name="Tokenoia",
         replaces_id=0,
@@ -55,7 +57,7 @@ def notify_args(n: Notification) -> NotifyArgs:
         summary=n.title,
         body=html.escape(body, quote=False),
         actions=["default", "Open Tokenoia", *itertools.chain.from_iterable(n.actions)],
-        hints={"desktop-entry": ("s", APP_ID), "urgency": ("y", int(n.urgency))},
+        hints={**hints, "urgency": ("y", int(n.urgency))},
         expire_timeout=-1,
     )
 
@@ -101,13 +103,16 @@ class DBusNotifier:
         connection.signal_subscribe(_BUS, _BUS, "NameOwnerChanged", _BUS_PATH, _NAME, Gio.DBusSignalFlags.NONE,
                                     self._on_owner_changed)
 
-    def send(self, n: Notification) -> int | None:
+    def send(self, n: Notification, *, desktop_entry: bool = True) -> int | None:
         """Show n and return the server's id for it, or None when the call failed. Blocks for at most 5 s.
 
         When nobody owns the server's name, as while a crashed plasmashell restarts, it fails at once and asks the bus
         to start a server, without waiting for it, so that one is up by the next send.
+
+        desktop_entry=False leaves out the desktop-entry hint, for a process about to leave the bus: GNOME drops an
+        app's notifications as soon as their sender leaves (gnome-shell's notificationDaemon.js).
         """
-        a = notify_args(n)
+        a = notify_args(n, desktop_entry)
         hints = {name: GLib.Variant(type_, value) for name, (type_, value) in a.hints.items()}
         parameters = GLib.Variant("(susssasa{sv}i)", (a.app_name, a.replaces_id, a.app_icon, a.summary, a.body,
                                                       a.actions, hints, a.expire_timeout))

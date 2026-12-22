@@ -3,8 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tokenoia.config import _KEYS, load_config
-from tokenoia.settings_file import HEADER, open_settings
+from tokenoia.config import _KEYS, Config, load_config
+from tokenoia.settings_file import HEADER, TEMPLATE, open_settings
 
 
 class OpenSettingsTest(unittest.TestCase):
@@ -30,14 +30,33 @@ class OpenSettingsTest(unittest.TestCase):
                 continue
             self.assertRegex(text, rf"(?m)^# {key} = ", f"{table}.{key}")
         self.assertNotIn("redeem_enabled", text)
-        for table in ("claude", "codex", "tray"):
-            self.assertIn(f"# [{table}]", text)
+        for table in ("claude", "codex", "tray"):   # live, so a key uncommented under one lands in its table
+            self.assertRegex(text, rf"(?m)^\[{table}\]$")
         self.assertEqual(self.launched, [(self.path.as_uri(), "kwin-7")])
+
+    def test_the_template_as_made_gives_the_defaults(self):
+        open_settings(self.path, None, self.launch)
+        self.assertEqual(load_config(self.path), Config())
+
+    def test_the_docs_show_the_template(self):
+        page = (Path(__file__).resolve().parents[1] / "docs" / "configuration.md").read_text()
+        block = page.split("## The whole file", 1)[1].split("```toml\n", 1)[1].split("```", 1)[0]
+        self.assertEqual(block.strip("\n"), TEMPLATE[len(HEADER):].strip("\n"))
+
+    def test_one_uncommented_line_changes_only_its_own_table(self):
+        open_settings(self.path, None, self.launch)
+        lines = self.path.read_text().splitlines()
+        codex = lines.index("[codex]")
+        at = next(i for i in range(codex, len(lines)) if lines[i].startswith("# enabled = "))
+        lines[at] = "enabled = false"
+        self.path.write_text("\n".join(lines))
+        config = load_config(self.path)
+        self.assertEqual(config, Config(codex_enabled=False))
 
     def test_the_template_is_valid_with_every_line_uncommented(self):
         open_settings(self.path, None, self.launch)
         self.path.write_text("\n".join(line[2:] if line.startswith("# ") and not line.startswith("# Tokenoia")
-                                       and (" = " in line or line.startswith("# [")) else line
+                                       and " = " in line else line
                                        for line in self.path.read_text().splitlines()))
         config = load_config(self.path)
         self.assertEqual(config.thresholds, (80, 95))

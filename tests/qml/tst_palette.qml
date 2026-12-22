@@ -41,4 +41,27 @@ TestCase {
         compare(Palette.opaque(Palette.resolve("transparent", false, 90).bg), "#0e1016")
         compare(Palette.opaque("#ffffff"), "#ffffff")
     }
+
+    // The dashboard window's keys, from its mockup: the window, a card's fill and border, and a Cockpit card's fill.
+    function test_dashboard_keys() {
+        var want = {
+            light: {win: "#eff0f1", card: "#ffffff", cardBd: "#d3d7dc", cockpitCard: "#ffffff"},
+            dark: {win: "#16181d", card: "#1e2127", cardBd: "#2c3139", cockpitCard: "#101216"},
+            transparent: {win: "#990e1016", card: "#12ffffff", cardBd: "#24ffffff", cockpitCard: "#12ffffff"}
+        }
+        for (var theme in want)
+            for (var key in want[theme])
+                compare(Palette.resolve(theme, false, 40)[key], want[theme][key], theme + "." + key)
+        compare(Palette.resolve("system", true, 40).win, "#16181d")
+        compare(Palette.resolve("system", false, 40).win, "#eff0f1")
+    }
+
+    // In the Transparent theme the window's background is bg: both follow the transparency.
+    function test_transparent_win_is_bg() {
+        var pal = Palette.resolve("transparent", false, 40)
+        compare(pal.win, "#990e1016")
+        compare(pal.win, pal.bg)
+        compare(Palette.resolve("transparent", false, 90).win, "#1a0e1016")
+        compare(Palette.resolve("transparent", false, 0).win, "#ff0e1016")
+    }
 }

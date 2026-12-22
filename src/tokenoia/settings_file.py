@@ -1,7 +1,8 @@
 """The tray's "Settings…": open config.toml in the default editor, making it from a commented template first.
 
 Until Phase 3's settings window exists, this is how a user changes a setting. The template lists every key with its
-default, commented out, so a line only takes effect once the user uncomments it.
+default, commented out, so a line only takes effect once the user uncomments it. The table headers stay live: a key
+uncommented under "[codex]" belongs to that table, and an empty table changes nothing.
 """
 import logging
 import os
@@ -14,7 +15,8 @@ log = logging.getLogger(__name__)
 
 HEADER = "# Tokenoia settings. Uncomment a line to change it, then restart Tokenoia: systemctl --user restart tokenoia"
 
-# Matches the README's Configuration block. redeem_enabled is left out on purpose: it stays off until Phase 3.
+# The same text as "The whole file" in docs/configuration.md. redeem_enabled is left out on purpose: it stays off
+# until Phase 3.
 TEMPLATE = HEADER + """
 
 # mute_notifications = false    # true records notifications as sent without showing them
@@ -23,17 +25,17 @@ TEMPLATE = HEADER + """
 # role = "primary"              # or "secondary" (two machines)
 # shared_folder = ""            # a folder you already sync (two machines)
 
-# [tray]
+[tray]
 # show = "auto"                 # "always", or "never" for no tray item
 
-# [claude]
+[claude]
 # enabled = true                # false switches Claude off
 # interval_minutes = 10         # at least 5
 # helper_mode = "long-lived"    # or "on-demand": a Claude Code session per read, at most every 15 min
 # binary = ""                   # a Claude Code copy to use instead of the one found
 # config_dir = ""               # CLAUDE_CONFIG_DIR, when you use one
 
-# [codex]
+[codex]
 # enabled = true                # false switches Codex off
 # binary = ""                   # a Codex copy to use instead of the one found
 # home = ""                     # CODEX_HOME, when you use one

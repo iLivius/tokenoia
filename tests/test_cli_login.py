@@ -11,10 +11,14 @@ from tokenoia.cli import main
 from tokenoia.paths import config_path
 from tokenoia.providers.binaries import FoundBinary
 
-# A fake claude. It writes its argv, RUST_LOG and CLAUDE_CONFIG_DIR, one per line, to $FAKE_RECORD and nothing to the
-# terminal it inherits, then exits with $FAKE_EXIT. $FAKE_ACTION makes it send SIGINT to its parent, as a Ctrl+C in the
-# terminal would, or to itself.
+# A fake claude. For auth status it adds its argv to $FAKE_RECORD.status, prints $FAKE_STATUS and exits with
+# $FAKE_STATUS_EXIT (1 by default: not signed in). Otherwise it writes its argv, RUST_LOG and CLAUDE_CONFIG_DIR, one
+# per line, to $FAKE_RECORD and nothing to the terminal it inherits, then exits with $FAKE_EXIT. $FAKE_ACTION makes it
+# send SIGINT to its parent, as a Ctrl+C in the terminal would, or to itself.
 FAKE = """#!/bin/sh
+if [ "$1 $2" = "auth status" ]; then
+  echo "$@" >> "$FAKE_RECORD.status"; printf '%s' "${FAKE_STATUS-}"; exit "${FAKE_STATUS_EXIT:-1}"
+fi
 { printf '%s\\n' "$0" "$@"; printf 'RUST_LOG=%s\\n' "${RUST_LOG-unset}"
   printf 'CLAUDE_CONFIG_DIR=%s\\n' "${CLAUDE_CONFIG_DIR-unset}"; } > "$FAKE_RECORD"
 case "$FAKE_ACTION" in
@@ -74,6 +78,38 @@ class LoginTest(unittest.TestCase):
                          [str(self.claude), "auth", "login", "RUST_LOG=unset", "CLAUDE_CONFIG_DIR=unset"])
         find.assert_not_called()
         self.assertEqual(self.bus_calls, [])   # a failed sign-in asks the service for nothing
+
+    def test_already_signed_in(self):
+        self.configure(f'[claude]\nbinary = "{self.claude}"\n')
+        self.bus_answer = (True, 0)
+        code, out, err = self.login(FAKE_STATUS='{"loggedIn": true, "authMethod": "claude.ai"}', FAKE_STATUS_EXIT="0")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, "Claude Code is already signed in. To sign in again, for example with another account, "
+                              "run: tokenoia login claude --force\nRefreshing Claude…\n")
+        self.assertFalse(self.record.exists())   # no auth login
+        self.assertEqual(Path(f"{self.record}.status").read_text(), "auth status\n")
+
+    def test_force_signs_in_again(self):
+        self.configure(f'[claude]\nbinary = "{self.claude}"\n')
+        out, err = io.StringIO(), io.StringIO()
+        code = main(["login", "claude", "--force"], env={**self.env, "FAKE_STATUS": '{"loggedIn": true}',
+                                                         "FAKE_STATUS_EXIT": "0"}, out=out, err=err,
+                    bus_call=self.bus_call)
+        self.assertEqual((code, out.getvalue()), (0, f"Running {self.claude} auth login\n"
+                                                     "Tokenoia picks the sign-in up at its next Claude read.\n"))
+        self.assertFalse(Path(f"{self.record}.status").exists())   # not even asked
+
+    def test_any_doubt_signs_in(self):
+        # Signed out, an answer that isn't the JSON expected, or a copy too old to know auth status: the sign-in runs.
+        self.configure(f'[claude]\nbinary = "{self.claude}"\n')
+        for status, exit_code in (('{"loggedIn": false}', "1"), ('{"loggedIn": false}', "0"), ("Logged in", "0"),
+                                  ('["loggedIn"]', "0"), ("", "2")):
+            with self.subTest(status=status, exit_code=exit_code):
+                self.record.unlink(missing_ok=True)
+                code, out, _ = self.login(FAKE_STATUS=status, FAKE_STATUS_EXIT=exit_code)
+                self.assertEqual(code, 0)
+                self.assertTrue(out.startswith(f"Running {self.claude} auth login\n"), out)
+                self.assertTrue(self.record.exists())
 
     def test_config_dir_reaches_the_child(self):
         work = self.dir / "claude-work"

@@ -1,0 +1,1 @@
+../../../../../plasmoid/io.github.tokenoia/contents/ui/Bar.qml

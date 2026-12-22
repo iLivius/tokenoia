@@ -65,10 +65,34 @@ class CiWorkflowTest(unittest.TestCase):
         # Renaming the job renames its check, and main's branch protection waits for one named test.
         self.assertEqual(list(_jobs(CI.read_text())), ["test"])
 
+    def test_lint_fails_on_warnings(self):
+        # A SyntaxWarning (an invalid escape such as "\d" in a plain string) compiles; -W error makes it fail. -f
+        # compiles every file again, even one with a fresh cache.
+        self.assertIn("run: python3 -W error -m compileall -q -f src tests itests tools\n", CI.read_text())
+
+    def test_a_stuck_run_ends(self):
+        # GitHub's own limit is six hours; a run takes about ten minutes.
+        self.assertRegex(_jobs(CI.read_text())["test"], r"(?m)^    timeout-minutes: 30[ \t]*$")
+
     def test_its_token_only_reads(self):
         # The repository's default token is read-only already. Saying so here keeps it that way if the default
         # changes: CI runs other people's pull requests, and needs to read the code, nothing more.
         self.assertEqual(_top_level(CI.read_text(), "permissions").split(), ["contents:", "read"])
+
+    def test_the_qt_tests_fail_rather_than_skip(self):
+        # Without PySide6 or one of its Qt Quick modules, the dashboard's Qt tests skip, unless TOKENOIA_REQUIRE_QT is
+        # 1: then they fail, so a packaging break can't pass CI unseen. The job's env sets it for every step, and the
+        # steps that run make test and make test-integration don't set it again.
+        job = _jobs(CI.read_text())["test"]
+        env = re.search(r"(?ms)^    env:[ \t]*\n(.*?)(?=^    \S|\Z)", job)
+        self.assertIsNotNone(env, "the test job has no env")
+        self.assertRegex(env.group(1), r'(?m)^      TOKENOIA_REQUIRE_QT:[ \t]*"1"[ \t]*$')
+        steps = re.split(r"(?m)^      - ", job)[1:]
+        for command in ("make test", "make test-integration"):
+            with self.subTest(command=command):
+                runs = [step for step in steps if re.search(rf"(?m)^[ \t]*run: {command}[ \t]*$", step)]
+                self.assertEqual(len(runs), 1, f"no single step runs {command}")
+                self.assertNotIn("TOKENOIA_REQUIRE_QT", runs[0])
 
 
 class DocsWorkflowTest(unittest.TestCase):
@@ -97,9 +121,6 @@ class DocsWorkflowTest(unittest.TestCase):
         self.assertIn("uses: actions/deploy-pages@v", jobs["deploy"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class DependabotTest(unittest.TestCase):
     def test_watches_what_the_repository_depends_on(self):
@@ -117,3 +138,7 @@ class DependabotTest(unittest.TestCase):
         updates = _top_level(DEPENDABOT.read_text(), "updates")
         self.assertRegex(updates, r'(?m)^      interval:[ \t]*"?monthly"?[ \t]*$')
         self.assertRegex(updates, r'(?m)^        patterns:[ \t]*\[[ \t]*"\*"[ \t]*\][ \t]*$')
+
+
+if __name__ == "__main__":
+    unittest.main()

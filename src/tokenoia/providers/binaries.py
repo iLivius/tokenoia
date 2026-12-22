@@ -6,6 +6,7 @@ extension folders) are skipped, because updating can't clear them (design 7.3).
 import contextlib
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -24,7 +25,9 @@ TERM_TIMEOUT = 5.0
 # The editors whose extension folders are searched, in this order: (folder under HOME, source label).
 _EDITORS = ((".vscode", "vscode"), (".vscode-insiders", "vscode-insiders"), (".vscode-oss", "vscodium"),
             (".cursor", "cursor"))
-_PLATFORM = "-linux-x64"
+# platform.machine() -> (the editors' name for the target, in an extension folder's -linux-<target> suffix, and Codex's
+# name for it, in the extension's bin/linux-<machine> folder). Another machine has no editor copies Tokenoia knows.
+_TARGETS = {"x86_64": ("x64", "x86_64"), "aarch64": ("arm64", "aarch64")}
 _SCRUBBED = frozenset({"RUST_LOG", "RUST_BACKTRACE", "DEBUG", "ANTHROPIC_LOG"})
 _VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 
@@ -47,9 +50,18 @@ def parse_version(text: str) -> tuple[int, ...] | None:
     return tuple(int(part) for part in match.groups()) if match else None
 
 
-def child_env(env: Mapping[str, str]) -> dict[str, str]:
-    """Return a copy of env for a child process, without the variables that turn on the CLIs' debug output."""
-    return {name: value for name, value in env.items() if name not in _SCRUBBED}
+def child_env(env: Mapping[str, str], binary: Path | None = None) -> dict[str, str]:
+    """Return a copy of env for a child process, without the variables that turn on the CLIs' debug output.
+
+    With binary, its folder goes first on PATH when PATH doesn't hold it: npm's copy under nvm starts with
+    `#!/usr/bin/env node`, and its node sits beside it, on no PATH the service has.
+    """
+    child = {name: value for name, value in env.items() if name not in _SCRUBBED}
+    if binary is not None:
+        folder, path = str(binary.parent), child.get("PATH", "")
+        if folder not in path.split(os.pathsep):
+            child["PATH"] = folder + os.pathsep + path if path else folder
+    return child
 
 
 def run_version(path: Path) -> str | None:
@@ -61,7 +73,7 @@ def run_version(path: Path) -> str | None:
     """
     try:
         proc = subprocess.Popen([str(path), "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, env=child_env(os.environ))
+                                stderr=subprocess.DEVNULL, env=child_env(os.environ, path))
     except OSError:
         return None
     try:
@@ -96,7 +108,7 @@ def cached_run_version(path: Path) -> str | None:
 
 
 def npm_prefixes(home: Path, env: Mapping[str, str]) -> list[Path]:
-    """Return the npm prefixes to search for Claude Code, in order.
+    """Return the npm prefixes to search for Claude Code and Codex, in order.
 
     They are $NPM_CONFIG_PREFIX when it is set and not empty, ~/.npm-global, ~/.local, /usr/local, /usr, then each
     Node version that nvm installed.
@@ -159,30 +171,41 @@ def older_claude_copies(found: list[FoundBinary], floor: tuple[int, ...] = CLAUD
     return [b for b in found if b.version is not None and b.version < floor]
 
 
-def find_codex_binary(home: Path, path_env: str) -> FoundBinary | None:
-    """Return codex on path_env, otherwise the highest-versioned editor extension copy, or None when there is none.
+def find_codex_binary(home: Path, path_env: str, prefixes: Sequence[Path] | None = None) -> FoundBinary | None:
+    """Return codex on path_env, otherwise the highest-versioned copy of the editor extensions' and of npm's under
+    prefixes (None means npm_prefixes(home, os.environ)), or None when there is none.
 
-    A PATH copy's version is None: Codex has no version floor, so it isn't run. Of equal extension versions, the
-    editor searched first wins.
+    A PATH copy's version is None: Codex has no version floor, so it isn't run. Of equal versions, an extension copy
+    wins over npm's, and the editor searched first over the others; an npm copy without a version counts as oldest.
     """
     if on_path := shutil.which("codex", path=path_env):
         return FoundBinary(Path(on_path).absolute(), None, "path")
-    return max(_extension_copies(home, "openai.chatgpt-", "bin/linux-x86_64/codex"), key=lambda b: b.version,
-               default=None)
+    target = _TARGETS.get(platform.machine())
+    copies = _extension_copies(home, "openai.chatgpt-", f"bin/linux-{target[1]}/codex") if target else []
+    for prefix in npm_prefixes(home, os.environ) if prefixes is None else prefixes:
+        package = prefix / "lib" / "node_modules" / "@openai" / "codex"
+        entry = prefix / "bin" / "codex"
+        if _is_executable(entry) and entry.resolve().is_relative_to(package.resolve()):
+            copies.append(FoundBinary(entry, _package_version(package / "package.json"), "npm"))
+    return max(copies, key=lambda b: (b.version is not None, b.version or ()), default=None)
 
 
 def _extension_copies(home: Path, prefix: str, binary: str) -> list[FoundBinary]:
     """Return the newest copy of binary in each editor's extensions folder, in editor order.
 
-    A copy lives in a <prefix><version>-linux-x64 folder, whose name gives its version. It counts only when it is
-    executable and the editor's .obsolete file doesn't list its folder (as uninstalled or superseded).
+    A copy lives in a <prefix><version>-linux-<target> folder, whose name gives its version; target is this machine's
+    (_TARGETS). It counts only when it is executable and the editor's .obsolete file doesn't list its folder (as
+    uninstalled or superseded).
     """
+    if (target := _TARGETS.get(platform.machine())) is None:
+        return []
+    suffix = f"-linux-{target[0]}"
     copies = []
     for folder, label in _EDITORS:
         extensions = home / folder / "extensions"
         obsolete = _obsolete(extensions / ".obsolete")
-        names = [n for n in _names(extensions) if n.startswith(prefix) and n.endswith(_PLATFORM) and n not in obsolete]
-        newest = _newest(((parse_version(n[len(prefix):-len(_PLATFORM)]), extensions / n / binary) for n in names),
+        names = [n for n in _names(extensions) if n.startswith(prefix) and n.endswith(suffix) and n not in obsolete]
+        newest = _newest(((parse_version(n[len(prefix):-len(suffix)]), extensions / n / binary) for n in names),
                          label)
         if newest:
             copies.append(newest)

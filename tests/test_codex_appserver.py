@@ -272,7 +272,7 @@ class CodexAppServerTest(unittest.IsolatedAsyncioTestCase):
         p = self.provider("stubborn")   # ignores EOF, exits on SIGTERM
         self.assertTrue((await p.read(False)).health.ok)
         self.clock.advance(timedelta(minutes=61))
-        with mock.patch(f"{APPSERVER}.STOP_TIMEOUT", 0.2):
+        with mock.patch(f"{APPSERVER}.STOP_TIMEOUT", 0.2), mock.patch(f"{APPSERVER}.SHUTDOWN_STOP_TIMEOUT", 0.2):
             self.assertEqual((await p.read(False)).health, UNAVAILABLE)   # the restart's stop() left it running
             self.assertEqual((await p.read(False)).health, UNAVAILABLE)
             self.assertEqual(self.starts(), 1)
@@ -288,7 +288,7 @@ class CodexAppServerTest(unittest.IsolatedAsyncioTestCase):
         read.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await read
-        with mock.patch(f"{APPSERVER}.STOP_TIMEOUT", 0.2):
+        with mock.patch(f"{APPSERVER}.SHUTDOWN_STOP_TIMEOUT", 0.2):
             await p.close()
         self.assertIn("SIGTERM", self.log_text().splitlines())
 

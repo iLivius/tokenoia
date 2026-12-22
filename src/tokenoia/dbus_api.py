@@ -71,6 +71,10 @@ ERROR_UNKNOWN_ATTEMPT = "io.github.tokenoia.Error.UnknownAttempt"
 ERROR_NOT_SUPPORTED = "io.github.tokenoia.Error.NotSupported"
 _INVALID_ARGS = "org.freedesktop.DBus.Error.InvalidArgs"
 _FAILED = "org.freedesktop.DBus.Error.Failed"
+# What a call gets while nobody serves this API: BUS_NAME has no owner, or its owner doesn't export the object (yet:
+# the service owns the name before it exports DBusApi). Clients call with NO_AUTO_START and read these as "not running".
+NO_SERVICE_ERRORS = frozenset(f"org.freedesktop.DBus.Error.{name}" for name in (
+    "ServiceUnknown", "NameHasNoOwner", "UnknownMethod", "UnknownObject", "UnknownInterface"))
 
 _UNKNOWN_ATTEMPT_MESSAGE = "The redeem attempt is unknown or has expired."
 _NOT_SUPPORTED_MESSAGE = "Redeeming reset credits is turned off."

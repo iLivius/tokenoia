@@ -1,6 +1,6 @@
 # At a glance
 
-Tokenoia shows both providers' limits in the panel, on the desktop and in the tray. This page covers the KDE widget, its looks and themes, the tray on KDE and GNOME, and the notifications.
+Tokenoia shows both providers' limits in the panel, on the desktop, in the tray and in its dashboard. This page covers the KDE widget, its looks and themes, the tray on KDE and GNOME, the dashboard, and the notifications.
 
 ## The widget (KDE Plasma 6)
 
@@ -40,21 +40,56 @@ A mark on each window shows how much of the window has passed. Past this mark, y
 
 ## The tray
 
-The service also has a tray item, with the same numbers. Its menu lists a row for each window the panel shows, a line for your Codex reset credits and one per offer you haven't used, then "Refresh" and "Settings…".
+The service also has a tray item, with the same numbers. Its menu starts with "Open dashboard", then lists a row for each window the panel shows, a line for your Codex reset credits and one per offer you haven't used, and ends with "Refresh" and "Settings…". When Tokenoia can't read Claude or Codex again yet, "Refresh" is greyed out and says how long to wait, like "Refresh in 2 min".
 
 ### On KDE
 
-The item sits in the tray, and a click opens its menu. It hides among the tray's extra items while a panel widget is in use.
+The item sits in the tray. A click opens its menu, and a middle click opens the [dashboard](#the-dashboard). It hides among the tray's extra items while a panel widget is in use.
 
 ### On GNOME
 
-The label sits in the top bar, like `C 34% · X 22%`: each provider's letter and its fullest window. A single click opens the menu. This needs Ubuntu's AppIndicators extension; without it, Tokenoia sends one "No tray found" notification. The GNOME tray hasn't been tried on a real GNOME desktop yet.
+The label sits in the top bar, like `C 34% · X 22%`: each provider's letter and the fullest of its windows in the menu. Here 34 % of Claude's fullest window is used, and 22 % of Codex's. A `–` in place of a number means there is no fresh number for that provider: Tokenoia is waiting for its first reading, or can't read it now. A provider you switch off isn't shown.
+
+The label comes from Ubuntu's AppIndicators extension, which decides what a click does: a single click opens the menu, as it does for every app, and a double click or a middle click opens the [dashboard](#the-dashboard), as "Open dashboard" does. Without the extension, Tokenoia sends one "No tray found" notification, and you open the dashboard from the app grid instead. The GNOME tray hasn't been tried on a real GNOME desktop yet.
 
 ### Settings…
 
 "Settings…" opens `~/.config/tokenoia/config.toml` in your default editor. Tokenoia makes the file from a commented template the first time. Restart Tokenoia to apply a change: `systemctl --user restart tokenoia`.
 
 To choose when the tray item shows, set `show` under `[tray]` (see [Configuration](configuration.md)).
+
+## The dashboard
+
+The dashboard is a window with the same numbers and more room. It needs PySide6 (see [Install](install.md#prerequisites)). It is new, and hasn't been tried on a real GNOME or KDE desktop yet.
+
+Open it with "Open dashboard" in the tray's menu, "Tokenoia" in the app grid or launcher, a click on a notification, or `tokenoia dashboard`. A middle click on the tray item opens it too, and on GNOME a double click on the label. Only one runs at a time: opening it again shows the one that is open. Closing it ends it, and the service runs on.
+
+### What it shows
+
+- **A headline:** the one thing to know now, such as a limit you've reached or one you'll reach at this pace, with a line of detail under it.
+- **A card per provider,** one under the other as in the widget's popup, or side by side in a wide window. Each main window, and any other once it passes the first threshold, gets a large dial, or a large bar in the Bars look, with the reset time and the countdown under it. The other windows, such as a single model's, get a thin bar each. The card ends with Claude's extra usage, or your Codex reset credits, then a warning for each window on a large dial that you'll run out of before its reset at this pace. In the Bars look a large bar has that warning under it instead, or "Lasts until the reset".
+- **Your reset credits and offers,** with when each expires.
+
+At the bottom, the dashboard says how old the data is. Opening it doesn't make Tokenoia read Claude or Codex: it shows what the service has, and each change as it comes. "Refresh" asks for a fresh read; when Tokenoia limits reads, the dashboard says when the next one can happen.
+
+### While the service is stopped
+
+The dashboard shows the data the service saved last, greyed, with its age, under "Tokenoia isn't running. Start it with: systemctl --user start tokenoia". Once the service starts again, it says "Tokenoia is starting…" until the service answers, then shows live data.
+
+### Look, theme and transparency
+
+The ⋮ button and a right click open the same menu: Look (Cockpit or Bars), Theme (System, Light, Dark or Transparent), "Transparency…", "Refresh", and "Configure Tokenoia…", which opens `config.toml` as the tray's "Settings…" does.
+
+"Transparency…" opens a slider from 0 to 90 %, and moving it switches to the Transparent theme. From 70 % up, the text gets a soft shadow. Nothing is blurred behind the dashboard, and its title bar stays opaque.
+
+The look, the theme and the transparency apply at once, unlike the settings in `config.toml`. The dashboard keeps them in `~/.config/tokenoia/dashboard.json`; the widget keeps its own.
+
+### Keys
+
+- **Esc** closes an open menu or the slider, else the dashboard. **Ctrl+W** and **Ctrl+Q** close the dashboard.
+- **F5** and **Ctrl+R** refresh.
+- **Shift+F10** and the **Menu** key open the ⋮ menu.
+- **Tab** moves between the buttons; **Space**, **Return** or **Enter** presses the one in focus.
 
 ## Notifications
 
@@ -64,7 +99,12 @@ The service sends a desktop notification:
 - when a weekly limit resets, or a limit you had reached comes back;
 - when a limit is reset early;
 - when Codex grants a new reset credit, and once, the first time Tokenoia reads them, with the count of your unused Codex reset credits;
-- 72 h, 24 h and 1 h before an offer you added or a Codex reset credit expires;
-- when Tokenoia can't read Claude or Codex: right away when you need to act, such as signing in again, otherwise only if the problem lasts.
+- 72 h, 24 h and 1 h before an offer you added or a Codex reset credit expires, the first two with a "Snooze 1 h" button that brings the reminder back an hour later;
+- when Tokenoia can't read Claude or Codex: right away when you need to act, such as signing in again, otherwise only if the problem lasts;
+- when GNOME has no tray to show the tray item, a minute or more after the service starts: "No tray found", once (see [Troubleshooting](troubleshooting.md#no-label-in-the-top-bar-on-gnome));
+- when Tokenoia finds Claude Code copies older than 2.1.329, which can sign you out when several run at once: "Older Claude Code copies found";
+- when an invalid `config.toml` stops the service at its start: "Tokenoia couldn't start", with what is wrong.
 
-During [quiet hours](configuration.md#quiet-hours) they wait for the morning, and with a shared folder only one of [two machines](two-machines.md) sends them.
+During [quiet hours](configuration.md#quiet-hours) they wait for the morning, all but the 1 h reminders and "Tokenoia couldn't start". With a shared folder, only one of [two machines](two-machines.md) sends them; the last three are about the machine itself, so each sends its own.
+
+A click on a notification opens the [dashboard](#the-dashboard) while the service runs.

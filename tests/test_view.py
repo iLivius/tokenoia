@@ -1,6 +1,7 @@
 import unittest
 from datetime import UTC, datetime, timedelta
 
+from tokenoia.providers import claude_parse, codex_provider
 from tokenoia.timeutil import to_iso
 from tokenoia.view import (
     ATTENTION_EXPIRY_WITHIN,
@@ -204,6 +205,16 @@ class ViewTest(unittest.TestCase):
         self.assertEqual(m["row_text"], "Codex weekly 9% · no reset time reported")
         self.assertIsNone(m["resets_text"])
 
+    def test_a_window_past_its_reset_has_ended(self):
+        # Until the next read, which for Claude can be 10 minutes away: in the words of `tokenoia status` and the cards.
+        for resets_at, text in (("2026-11-29T10:24:01Z", "resets 10:24"),
+                                ("2026-11-29T10:24:00Z", "window ended 10:24"),
+                                ("2026-11-28T13:05:00Z", "window ended Sat 28 Nov 13:05")):
+            with self.subTest(resets_at=resets_at):
+                view = _view(_codex(_win("codex:300", "5h", 22, resets_at, 300)))
+                self.assertEqual(_meters(view)[0]["row_text"], f"Codex 5h 22% · {text}")
+                self.assertEqual(view["summary"], [f"Codex 5h 22% · {text}"])   # the tray's row
+
     def test_row_text_rounds_halves_up(self):
         # As the tray label and the widget's Math.round do, so every surface shows the same digits.
         self.assertEqual([round_half_up(x) for x in (82.5, 0.5, 81.5, 82.4, 0.0, 104.5)], [83, 1, 82, 82, 0, 105])
@@ -275,8 +286,254 @@ class ViewTest(unittest.TestCase):
 
     def test_view_keys_and_thresholds(self):
         view = _view(_doc(claude=_section([])))
-        self.assertEqual(set(view), {"thresholds", "attention", "badge", "providers", "items", "summary"})
+        self.assertEqual(set(view), {"thresholds", "attention", "badge", "providers", "items", "summary", "headline"})
         self.assertEqual(view["thresholds"], [80, 95])
+
+
+def _codex_5h(used, resets_at="2026-11-29T13:05:00Z", minutes=300):
+    # Resetting at 13:05 by default: started at 08:05, so 139 min of its 300 have passed at NOW (10:24).
+    return _win("codex:300", "5h", used, resets_at, minutes)
+
+
+class LastsTest(unittest.TestCase):
+    """lasts: at the average rate so far, a glance meter reaches its reset before its limit."""
+
+    def lasts(self, *windows, i=0):
+        return _meters(_view(_codex(*windows)))[i]["lasts"]
+
+    def test_pace_holds(self):
+        self.assertTrue(self.lasts(_codex_5h(30)))       # 100 % around 15:48, after the reset
+        self.assertTrue(self.lasts(_codex_5h(0)))        # nothing used once enough of the window has passed
+        m = _meters(_view(_codex(_codex_5h(30))))[0]
+        self.assertEqual((m["forecast_at"], m["forecast_text"]), (None, None))
+
+    def test_even_pace_exactly_lasts(self):
+        # 180 of 300 min have passed and 60 % is used, so 100 % comes at the reset itself, not before it.
+        self.assertTrue(self.lasts(_codex_5h(60, "2026-11-29T12:24:00Z")))
+        self.assertFalse(self.lasts(_codex_5h(61, "2026-11-29T12:24:00Z")))
+
+    def test_false_with_a_forecast_or_too_early_to_tell(self):
+        self.assertFalse(self.lasts(_codex_5h(82)))                            # test_forecast_before_reset's
+        self.assertFalse(self.lasts(_codex_5h(20, "2026-11-29T15:14:00Z")))    # 10 min in: under the minimum
+        self.assertFalse(self.lasts(_codex_5h(0, "2026-11-29T15:14:00Z")))
+
+    def test_false_at_the_limit_or_without_both_times(self):
+        self.assertFalse(self.lasts(_codex_5h(100)))
+        self.assertFalse(self.lasts(_codex_5h(104)))
+        self.assertFalse(self.lasts(_codex_5h(40, "2026-11-29T10:00:00Z")))   # the reset time has passed
+        self.assertFalse(self.lasts(_codex_5h(30, None)))                     # no reset time
+        self.assertFalse(self.lasts(_codex_5h(30, minutes=None)))             # no start, so no rate
+
+    def test_false_off_the_glance(self):
+        other = _win("gpt-x:300", "5h", 30, "2026-11-29T13:05:00Z", 300, label="GPT-X · 5-hour")
+        m = _meters(_view(_codex(_codex_5h(30), other)))
+        self.assertEqual([(x["glance"], x["lasts"]) for x in m], [(True, True), (False, False)])
+
+    def test_false_when_stale(self):
+        lg = {"taken_at": "2026-11-29T09:00:00Z", "data_as_of": "2026-11-29T09:00:00Z", "windows": [_codex_5h(30)]}
+        m = _meters(_view(_codex(ok=False, message="Codex is unreachable", last_good=lg)))[0]
+        self.assertEqual((m["stale"], m["lasts"]), (True, False))
+
+
+def _headline(doc):
+    return _view(doc)["headline"]
+
+
+def _said(text, detail="", level="normal"):
+    return {"text": text, "detail": detail, "level": level}
+
+
+_SIGNED_OUT = "Signed out of Claude Code. Run: tokenoia login claude"
+
+
+def _signed_out(last_good=None):
+    return _section([], ok=False, message=_SIGNED_OUT, plan="max", last_good=last_good)
+
+
+class HeadlineTest(unittest.TestCase):
+    """view["headline"]: the first rule that matches, in order."""
+
+    def test_shape(self):
+        self.assertEqual(set(_headline(_codex(_codex_5h(30)))), {"text", "detail", "level"})
+
+    def test_1_limit_reached_resets_first(self):
+        doc = _doc(claude=_section([_win("five_hour", "5h", 100, None, 300),
+                                    _win("weekly_all", "weekly", 100, "2026-12-03T18:00:00Z", 10080)]),
+                   codex=_section([_codex_5h(104)]))
+        self.assertEqual(_headline(doc), _said("Codex 5h limit reached", "It resets 13:05.", "critical"))
+        del doc["providers"]["codex"]
+        self.assertEqual(_headline(doc), _said("Claude weekly limit reached", "It resets Thu 18:00.", "critical"))
+        doc["providers"]["claude"]["windows"].pop()   # no reset time comes last, but it is the only one left
+        self.assertEqual(_headline(doc), _said("Claude 5h limit reached", "No reset time reported.", "critical"))
+
+    def test_2_earliest_forecast(self):
+        claude = _section([_win("five_hour", "5h", 60, "2026-11-29T13:05:00Z", 300)])   # 100 % around 11:56
+        doc = _doc(claude=claude, codex=_section([_codex_5h(82)]))                      # 100 % around 10:54
+        self.assertEqual(_headline(doc), _said("Codex 5h reaches its limit around 10:54 at this pace",
+                                               "Before its 13:05 reset.", "warn"))
+        # A normal meter's forecast reads as warn; a critical meter's keeps its level.
+        self.assertEqual(_headline(_doc(claude=claude)), _said("Claude 5h reaches its limit around 11:56 at this pace",
+                                                               "Before its 13:05 reset.", "warn"))
+        self.assertEqual(_headline(_codex(_codex_5h(96))), _said("Codex 5h reaches its limit around 10:29 at this pace",
+                                                                 "Before its 13:05 reset.", "critical"))
+
+    def test_3_critical_the_fullest(self):
+        # Neither has a forecast: one has no start, the other no reset time.
+        doc = _doc(claude=_section([_win("five_hour", "5h", 96, "2026-11-29T13:05:00Z", None)]),
+                   codex=_section([_codex_5h(97.5, None)]))
+        self.assertEqual(_headline(doc), _said("Codex 5h at 98%", "No reset time reported.", "critical"))
+        del doc["providers"]["codex"]
+        self.assertEqual(_headline(doc), _said("Claude 5h at 96%", "It resets 13:05.", "critical"))
+
+    def test_4_provider_in_error(self):
+        lg = {"taken_at": "2026-11-29T09:00:00Z", "data_as_of": "2026-11-29T09:00:00Z",
+              "windows": [_win("weekly_all", "weekly", 48, "2026-12-03T18:00:00Z", 10080)]}
+        self.assertEqual(_headline(_doc(claude=_signed_out(lg))),
+                         _said("Signed out of Claude Code", "Showing the reading from 09:00.", "warn"))
+        lg["data_as_of"] = "2026-11-28T09:00:00Z"
+        self.assertEqual(_headline(_doc(claude=_signed_out(lg)))["detail"],
+                         "Showing the reading from Sat 28 Nov 09:00.")
+        self.assertEqual(_headline(_doc(claude=_signed_out(), codex=_section([_codex_5h(30)]))),
+                         _said("Signed out of Claude Code", "", "warn"))
+
+    def test_4_what_is_wrong_and_no_more(self):
+        # The provider's card shows its whole message just below, so the headline leaves out the remedy and the cause in
+        # brackets. It names the provider once, in front only when the text doesn't.
+        cases = [
+            ("codex", codex_provider._NO_BINARY.message, "No Codex found"),
+            ("codex", codex_provider._usage_unavailable("error sending request. 2 tries").message,
+             "Codex usage is unavailable"),
+            ("codex", codex_provider._NO_ANSWER.message, "Codex didn't answer"),
+            ("codex", codex_provider._SIGN_IN_AGAIN.message, "Sign in to Codex again"),
+            ("codex", codex_provider._UPDATE.message, "Update Codex: this version doesn't report usage limits"),
+            ("claude", "Update Claude Code to 2.1.329 or newer.", "Update Claude Code to 2.1.329 or newer"),
+            ("claude", claude_parse.NO_SIGN_IN_LIMITS.message, "Claude: Plan limits aren't available for this sign-in"),
+        ]
+        for provider, message, text in cases:
+            with self.subTest(message=message):
+                view = _view(_doc(**{provider: _section([], ok=False, message=message)}))
+                self.assertEqual(view["headline"]["text"], text)
+                self.assertEqual(view["providers"][0]["message"], message)
+
+    def test_5_item_expiring_within_24h(self):
+        credit = _credit("c", None, to_iso(NOW + timedelta(hours=23)))
+        doc = _codex(_codex_5h(30), credits=[credit], credits_available=1)
+        self.assertEqual(_headline(doc), _said("Codex reset credit expires in 23 h", "", "warn"))
+        doc["offers"] = [_offer(expires_at=to_iso(NOW + timedelta(hours=48)))]   # the badge's own text for two
+        self.assertEqual(_headline(doc)["text"], "2 credits and offers expire within 3 days; the next in 23 h")
+        later = _codex(_codex_5h(30), credits=[_credit("c", None, to_iso(NOW + timedelta(hours=30)))],
+                       credits_available=1)
+        self.assertIsNotNone(_view(later)["badge"])   # within 72 h, but not within 24 h
+        self.assertEqual(_headline(later)["text"], "Everything lasts until its reset")
+
+    def test_6_waiting(self):
+        doc = {"providers": {"claude": None, "codex": None}, "offers": []}
+        self.assertEqual(_headline(doc), _said("Waiting for the first reading"))
+        # Only while every provider waits. With one of them read, the other's windows aren't known to last.
+        doc["providers"]["codex"] = _section([_codex_5h(30)])
+        self.assertEqual(_headline(doc), _said("Nothing needs attention"))
+
+    def test_7_everything_lasts(self):
+        doc = _doc(claude=_section([_win("five_hour", "5h", 30, "2026-11-29T13:05:00Z", 300)]),
+                   codex=_section([_codex_5h(0), _win("codex:10080", "weekly", 9, "2026-12-05T19:00:00Z", 10080),
+                                   _win("gpt-x:300", "5h", 20, "2026-11-29T13:05:00Z", 300, label="GPT-X · 5-hour")]))
+        self.assertEqual(_headline(doc), _said("Everything lasts until its reset",
+                                               "At this pace no window reaches its limit."))
+
+    def test_7_everything_is_every_window(self):
+        # A per-model window off the glance carries no forecast. Still, unless it is unused or known to last until its
+        # reset at this pace, not everything lasts.
+        def doc(used, resets_at):
+            return _doc(codex=_section([_win("codex:10080", "weekly", 9, "2026-12-05T19:00:00Z", 10080),
+                                        _win("gpt-x:300", "5h", used, resets_at, 300, label="GPT-X · 5-hour")]))
+        lasts, other = "Everything lasts until its reset", "Nothing needs attention"
+        for used, resets_at, text in ((40, "2026-11-29T13:05:00Z", lasts),     # after 139 of its 300 minutes
+                                      (50, "2026-11-29T13:05:00Z", other),     # full around 12:43
+                                      (5, "2026-11-29T15:14:00Z", other),      # after 10 minutes: too early to tell
+                                      (0, "2026-11-29T15:24:00Z", lasts),      # an idle Codex window, at every read
+                                      (5, None, other),
+                                      (79, "2026-11-29T10:24:00Z", lasts)):    # ended
+            with self.subTest(used=used, resets_at=resets_at):
+                view = _view(doc(used, resets_at))
+                gpt_x = _meters(view)[1]
+                self.assertEqual((gpt_x["glance"], gpt_x["forecast_text"], gpt_x["lasts"]), (False, None, False))
+                self.assertEqual(view["headline"]["text"], text)
+        # Without thresholds even a full one stays off the glance.
+        self.assertEqual(build_view(doc(100, "2026-11-29T13:05:00Z"), (), NOW, UTC)["headline"]["text"], other)
+
+    def test_8_otherwise(self):
+        self.assertEqual(_headline(_codex(_codex_5h(20, "2026-11-29T15:14:00Z"))),   # too early to tell
+                         _said("Nothing needs attention"))
+        self.assertEqual(_headline(_codex(_codex_5h(30, None))), _said("Nothing needs attention"))   # no reset time
+        self.assertEqual(_headline(_codex()), _said("Nothing needs attention"))                       # no meters
+        self.assertEqual(_headline({"providers": {}, "offers": []}), _said("Nothing needs attention"))
+
+    def test_precedence(self):
+        forecast, critical = _section([_codex_5h(82)]), _section([_codex_5h(96, minutes=None)])
+        soon = [_offer(expires_at=to_iso(NOW + timedelta(hours=5)))]
+        cases = [
+            ("1 before 2", _doc(claude=_section([_win("five_hour", "5h", 100, "2026-11-29T13:05:00Z", 300)]),
+                                codex=forecast), "Claude 5h limit reached"),
+            ("2 before 3", _doc(claude=_section([_win("five_hour", "5h", 99, None, 300)]), codex=forecast),
+             "Codex 5h reaches its limit around 10:54 at this pace"),
+            ("3 before 4", _doc(claude=_signed_out(), codex=critical), "Codex 5h at 96%"),
+            ("4 before 5", _doc(claude=_signed_out(), offers=soon), "Signed out of Claude Code"),
+            ("5 before 6", {"providers": {"claude": None, "codex": None}, "offers": soon},
+             "Claude: Free full reset expires in 5 h"),
+        ]
+        for name, doc, text in cases:
+            with self.subTest(name):
+                self.assertEqual(_headline(doc)["text"], text)
+
+    def test_stale_or_ended_meters_never_read_as_a_limit(self):
+        # A stale 100 % reading (rules 1 and 3 would take it if it counted) leaves the error to speak.
+        lg = {"taken_at": "2026-11-29T09:00:00Z", "data_as_of": "2026-11-29T09:00:00Z",
+              "windows": [_win("five_hour", "5h", 100, "2026-11-29T13:05:00Z", 300)]}
+        self.assertEqual(_headline(_doc(claude=_signed_out(lg)))["text"], "Signed out of Claude Code")
+        # So does a window whose reset has passed, full or critical: the next one has begun unread.
+        weekly = _win("codex:10080", "weekly", 9, "2026-12-05T19:00:00Z", 10080)
+        for used in (100, 97):
+            with self.subTest(used=used):
+                ended = _codex_5h(used, "2026-11-29T10:00:00Z")
+                self.assertEqual(_headline(_codex(ended, weekly))["text"], "Everything lasts until its reset")
+                self.assertEqual(_headline(_codex(ended))["text"], "Nothing needs attention")
+
+
+class CodexCreditsTextTest(unittest.TestCase):
+    """The Codex card's extra_text, when it has no extra-usage line: its reset credits."""
+
+    DEC_1 = "2026-12-01T19:30:00Z"   # 2 d 9 h 6 min after NOW
+
+    def extra(self, doc):
+        return {p["id"]: p["extra_text"] for p in _view(doc)["providers"]}
+
+    def codex_text(self, credits, credits_available, **kw):
+        return self.extra(_codex(_codex_5h(30), credits=credits, credits_available=credits_available, **kw))["codex"]
+
+    def test_count_and_the_next_expiry(self):
+        credits = [_credit("b", None, "2026-12-20T20:30:00Z"), _credit("a", None, self.DEC_1)]
+        self.assertEqual(self.codex_text(credits, 2), "2 reset credits · the next expires in 2 d 9 h")
+        self.assertEqual(self.codex_text([_credit("a", None, None)], 1), "1 reset credit")
+
+    def test_the_count_is_the_summarys(self):
+        # The service's own count when known; else the credits listed, without the used or expired ones.
+        self.assertEqual(self.codex_text([_credit("a", None, self.DEC_1)], 3),
+                         "3 reset credits · the next expires in 2 d 9 h")
+        listed = [_credit("a", None, self.DEC_1), _credit("b", None, None),
+                  _credit("u", None, self.DEC_1, status="used"), _credit("x", None, "2026-11-29T10:00:00Z")]
+        self.assertEqual(self.codex_text(listed, None), "2 reset credits · the next expires in 2 d 9 h")
+
+    def test_none_without_credits(self):
+        self.assertIsNone(self.codex_text(None, None))
+        self.assertIsNone(self.codex_text([_credit("a", None, self.DEC_1)], 0))
+        self.assertIsNone(self.codex_text([_credit("x", None, "2026-11-29T10:00:00Z")], None))
+        self.assertIsNone(self.extra({"providers": {"codex": None}, "offers": []})["codex"])   # waiting
+
+    def test_only_codex_and_only_without_an_extra_usage_line(self):
+        credits = [_credit("a", None, self.DEC_1)]
+        self.assertEqual(self.codex_text(credits, 1, extra={"extra_usage": {"enabled": True}}), "Extra usage: on")
+        doc = _doc(claude=_section([]), codex=_section([], credits=credits, credits_available=1))
+        self.assertEqual(self.extra(doc), {"claude": None, "codex": "1 reset credit · the next expires in 2 d 9 h"})
 
 
 if __name__ == "__main__":

@@ -6,19 +6,33 @@ the tray and the panel widget never disagree about a number or a colour. Spec: d
 """
 
 import html
+import math
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import timedelta
 
 from tokenoia.view import round_half_up
 
 SIZES = (16, 22, 32, 44, 64)
 REFRESH_ID = 101  # the dbusmenu id of "Refresh"
 SETTINGS_ID = 102  # "Settings…", after Refresh
+OPEN_DASHBOARD_ID = 103  # "Open dashboard", first in the menu
+DASHBOARD_SEPARATOR_ID = 104  # the separator under it
 
 # ARGB bytes: the fill by level, on a half-transparent grey track that reads on light and dark panels.
 TRACK = (0x80, 0x80, 0x80, 0x80)
 FILLS = {"normal": (0xff, 0x3d, 0xae, 0xe9), "warn": (0xff, 0xf0, 0xa0, 0x20), "critical": (0xff, 0xe5, 0x48, 0x4d)}
 _CLEAR = (0, 0, 0, 0)
+# The "_" that GNOME Shell's AppIndicator extension takes for the mnemonic marker: the first before another character.
+_GNOME_MARKER = re.compile(r"_(?=[^_])")
+
+
+@dataclass(frozen=True)
+class RefreshRow:
+    """The menu's "Refresh" row: its label, and whether a click can start a read now."""
+    label: str = "Refresh"
+    enabled: bool = True
 
 
 @dataclass(frozen=True)
@@ -29,6 +43,18 @@ class TrayContent:
     rows: tuple[str, ...]
     status: str
     pixmaps: tuple[tuple[int, int, bytes], ...]
+    refresh: RefreshRow = RefreshRow()
+
+
+def refresh_row(wait: timedelta) -> RefreshRow:
+    """The Refresh row when a click can start no read before wait has passed: the soonest of the providers' waits.
+
+    While there is a wait the row reads "Refresh in N min" and is greyed out, so a click never does nothing unseen. N
+    is rounded up, so at least 1, and the row never promises a read sooner than the service takes one.
+    """
+    if wait <= timedelta(0):
+        return RefreshRow()
+    return RefreshRow(f"Refresh in {math.ceil(wait / timedelta(minutes=1))} min", enabled=False)
 
 
 def _fullest(provider: dict) -> dict | None:
@@ -51,8 +77,17 @@ def status(view: dict, widget_active: bool, show: str) -> str:
     return "Passive" if widget_active and show == "auto" else "Active"
 
 
-def menu_label(text: str) -> str:
-    """dbusmenu reads a single "_" as a mnemonic marker, so double it to show it literally."""
+def menu_label(text: str, *, gnome: bool = False) -> str:
+    """The dbusmenu label that shows text exactly: on GNOME Shell's AppIndicator extension when gnome is set, else on
+    KDE's host and any other.
+
+    dbusmenu reads a single "_" as a mnemonic marker and "__" as a "_", as KDE's host does, so every "_" is doubled.
+    GNOME's extension instead runs label.replace(/_([^_])/, '$1') (dbusMenu.js): it removes only the first "_" that
+    comes before a character other than "_", and shows the rest as it is. So for it only that "_" is doubled, and the
+    extension removes the added one; a text with no such "_" goes as it is.
+    """
+    if gnome:
+        return _GNOME_MARKER.sub("__", text, count=1)
     return text.replace("_", "__")
 
 
@@ -89,12 +124,38 @@ def _bars(view: dict) -> list[tuple[float, str]]:
     return bars
 
 
-def tray_content(view: dict, widget_active: bool, show: str) -> TrayContent:
+def _menu_rows(view: dict) -> tuple[str, ...]:
+    """The menu's rows: the view's summary, each provider's problem cut to its first sentence. A menu row doesn't
+    wrap, so a long one widens the whole menu. The whole message is in the dashboard and `tokenoia status`, and in the
+    tooltip on KDE only: GNOME's AppIndicators extension shows no tooltip. So a message that needs the reader to act
+    says how in its first sentence, as Codex's "No Codex found" does; a mere hint can follow."""
+    short = {f"{p['name']}: {p['message']}": f"{p['name']}: {_first_sentence(p['message'])}"
+             for p in view["providers"] if p["state"] != "ok" and p["message"]}
+    return tuple(short.get(line, line) for line in view["summary"])
+
+
+def _first_sentence(text: str) -> str:
+    """text up to its first full stop followed by a space, outside parentheses: an error quoted there can hold one."""
+    depth = 0
+    for i, char in enumerate(text):
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(depth - 1, 0)
+        elif char == "." and depth == 0 and text[i + 1:i + 2] == " ":
+            return text[:i + 1]
+    return text
+
+
+def tray_content(view: dict, widget_active: bool, show: str, refresh: RefreshRow = RefreshRow()) -> TrayContent:
+    """What the tray item shows for view. refresh is the Refresh row, which the service makes from the time a manual
+    read must still wait (refresh_row): the view doesn't hold that time."""
     bars = _bars(view)
     return TrayContent(
         label=label(view),
         tooltip_title="Tokenoia",
         tooltip_html="<br>".join(html.escape(line) for line in view["summary"]),
-        rows=tuple(view["summary"]),
+        rows=_menu_rows(view),
         status=status(view, widget_active, show),
-        pixmaps=tuple((s, s, pixmap(s, bars)) for s in SIZES))
+        pixmaps=tuple((s, s, pixmap(s, bars)) for s in SIZES),
+        refresh=refresh)

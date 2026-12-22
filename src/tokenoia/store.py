@@ -8,10 +8,11 @@ first open of a new database too: the one step there that SQLite won't wait in, 
 Times are stored as to_iso text (UTC, whole seconds), which sorts in time order.
 """
 import json
+import os
 import sqlite3
 import time
 from collections.abc import Iterable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -128,11 +129,24 @@ _ATTEMPT_COLUMNS = "attempt_id, credit_id, idempotency_key, state, outcome, crea
 _EVENT_COLUMNS = "kind, provider, window_key, at, detail, key, notify"
 
 
+def _make_private(path: Path) -> None:
+    """Create path with mode 0600 when missing; an existing one, and its -wal and -shm files, made by an earlier
+    install with the umask's mode, get 0600 too."""
+    os.close(os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600))
+    for file in (path, Path(f"{path}-wal"), Path(f"{path}-shm")):
+        with suppress(FileNotFoundError):
+            if file.stat().st_mode & 0o077:
+                file.chmod(0o600)
+
+
 class Store:
     def __init__(self, path: Path) -> None:
         """Open the database at path, creating it, and its folder with mode 0700 (an existing folder keeps its mode),
-        when missing."""
+        when missing. The database is the owner's alone (mode 0600), and so are the -wal and -shm files, which SQLite
+        creates with the database's mode."""
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if str(path) != ":memory:":   # SQLite's name for a database in memory: no file to make private
+            _make_private(path)
         self._db = sqlite3.connect(path, autocommit=True)
         try:
             # The timeout comes first, so the steps below wait for locks the other process holds (all but one
@@ -357,10 +371,11 @@ class Store:
                     [(s.provider.value, w.key, taken_at, w.used_percent) for w in s.windows])
 
     def latest_snapshot(self, provider: Provider, healthy_only: bool = False) -> ProviderSnapshot | None:
-        """Return the newest snapshot (the later insert wins a tie), or the newest healthy one, or None."""
+        """Return the last snapshot added, or the last healthy one, or None. Added, not taken: after the clock went
+        back, the newest read carries an earlier time than the reads before it."""
         row = self._db.execute(
             "SELECT data FROM snapshots WHERE provider = ? AND (healthy = 1 OR NOT ?) "
-            "ORDER BY taken_at DESC, id DESC LIMIT 1", (provider.value, healthy_only)).fetchone()
+            "ORDER BY id DESC LIMIT 1", (provider.value, healthy_only)).fetchone()
         return snapshot_from_dict(json.loads(row[0])) if row else None
 
     def history(self, provider: Provider, window_key: str, since: datetime) -> list[tuple[datetime, float]]:
@@ -398,10 +413,12 @@ class Store:
         cut90, cut7 = to_iso(now - timedelta(days=90)), to_iso(now - timedelta(days=7))
         with self._transaction():
             self._db.execute("DELETE FROM samples WHERE taken_at < ?", (cut90,))
+            # A later row of the same hour: its taken_at lies between this row's and the hour's end ("…T10:99"
+            # sorts after every "…T10:mm:ssZ"), so the index reads only that hour, not all the older history.
             self._db.execute(
                 "DELETE FROM samples WHERE taken_at < ? AND EXISTS (SELECT 1 FROM samples n WHERE "
-                "n.provider = samples.provider AND n.window_key = samples.window_key AND n.taken_at < ? "
-                "AND substr(n.taken_at, 1, 13) = substr(samples.taken_at, 1, 13) "
+                "n.provider = samples.provider AND n.window_key = samples.window_key "
+                "AND n.taken_at >= samples.taken_at AND n.taken_at < min(?, substr(samples.taken_at, 1, 13) || ':99') "
                 "AND (n.taken_at, n.id) > (samples.taken_at, samples.id))", (cut7, cut7))
             # latest holds each provider's newest snapshot, which no rule may delete.
             latest = ("id NOT IN (SELECT (SELECT l.id FROM snapshots l WHERE l.provider = p.provider "
@@ -409,8 +426,8 @@ class Store:
             self._db.execute(f"DELETE FROM snapshots WHERE taken_at < ? AND {latest}", (cut90,))
             self._db.execute(
                 f"DELETE FROM snapshots WHERE taken_at < ? AND {latest} AND EXISTS (SELECT 1 FROM snapshots n WHERE "
-                "n.provider = snapshots.provider AND n.taken_at < ? "
-                "AND substr(n.taken_at, 1, 13) = substr(snapshots.taken_at, 1, 13) "
+                "n.provider = snapshots.provider AND n.taken_at >= snapshots.taken_at "
+                "AND n.taken_at < min(?, substr(snapshots.taken_at, 1, 13) || ':99') "
                 "AND (n.taken_at, n.id) > (snapshots.taken_at, snapshots.id))", (cut7, cut7))
 
     def _use_wal(self) -> None:

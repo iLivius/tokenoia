@@ -40,8 +40,9 @@ class ConfigTest(unittest.TestCase):
         c = load_config(self.write("[codex]\nenabled = false\n"))
         self.assertEqual((c.claude_enabled, c.codex_enabled), (True, False))
 
-    def test_interval_clamped(self):
-        self.assertEqual(load_config(self.write("[claude]\ninterval_minutes = 2\n")).claude_interval_minutes, 5)
+    def test_interval_kept_as_written(self):
+        # The floors are the scheduler's, which logs them (scheduler.cadence_notes).
+        self.assertEqual(load_config(self.write("[claude]\ninterval_minutes = 2\n")).claude_interval_minutes, 2)
 
     def test_bad_role(self):
         with self.assertRaisesRegex(ConfigError, 'role must be "primary" or "secondary"'):

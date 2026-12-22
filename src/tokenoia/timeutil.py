@@ -49,8 +49,9 @@ def to_iso(dt: datetime) -> str:
     return _as_utc(dt).replace(tzinfo=None).isoformat(timespec="seconds") + "Z"
 
 
-def format_local(dt: datetime, tz: tzinfo | None = None) -> str:
-    """Format like "Thu 10 Dec 23:00" in tz, or in the system's local zone when tz is None.
+def format_local(dt: datetime, tz: tzinfo | None = None, *, year: bool = False) -> str:
+    """Format like "Thu 10 Dec 23:00" in tz, or in the system's local zone when tz is None; with year, like
+    "Thu 10 Dec 2026 23:00".
 
     The system zone is looked up again on every call, so a long-running process follows a zone change.
     """
@@ -59,7 +60,8 @@ def format_local(dt: datetime, tz: tzinfo | None = None) -> str:
         # re-reads TZ or /etc/localtime. When neither changed, tzset() costs a stat() of /etc/localtime.
         time.tzset()
     t = _as_utc(dt).astimezone(tz)
-    return f"{_DAYS[t.weekday()]} {t.day:02d} {_MONTHS[t.month - 1]} {t.hour:02d}:{t.minute:02d}"
+    day = f"{_DAYS[t.weekday()]} {t.day:02d} {_MONTHS[t.month - 1]}" + (f" {t.year}" if year else "")
+    return f"{day} {t.hour:02d}:{t.minute:02d}"
 
 
 def format_short_local(dt: datetime, now: datetime, tz: tzinfo | None = None) -> str:

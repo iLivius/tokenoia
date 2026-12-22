@@ -121,9 +121,14 @@ class StoreOffersTest(unittest.TestCase):
             self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (len(MIGRATIONS),))
 
     def test_refuses_database_without_wal(self):
-        # Without WAL, a reader and a writer block each other, so a Store does not run on such a database.
+        # Without WAL, a reader and a writer block each other, so a Store does not run on such a database. ":memory:"
+        # names no file: none is made in the current folder.
+        cwd = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(cwd)
         with self.assertRaises(sqlite3.OperationalError):
             Store(Path(":memory:"))   # an in-memory database can't use WAL
+        self.assertEqual(list(cwd.iterdir()), [])
 
     def test_concurrent_writers_do_not_lock(self):   # Review Focus 3
         errors, start = [], threading.Barrier(2)

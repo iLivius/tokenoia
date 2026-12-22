@@ -1,7 +1,8 @@
 """The state document: what the service knows now, as JSON-ready data.
 
-The service writes it to state.json, which the CLI reads while the service is down, and serves it over D-Bus
-(GetSnapshot and SnapshotChanged). It never contains an account, not even its hash.
+The service serves it over D-Bus (GetSnapshot and SnapshotChanged) and writes it to state.json. While the service is
+down, `tokenoia status` and the dashboard build it from the store instead, and read state.json only when the store has
+nothing to give (saved_state). It never contains an account, not even its hash.
 """
 import json
 import logging

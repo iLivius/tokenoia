@@ -133,6 +133,7 @@ class SentinelTest(unittest.TestCase):
         [e] = self.s.observe(prev, cur, prev_ok=prev)
         self.assertEqual((e.kind, e.key, e.notify),
                          ("scheduled-reset", "scheduled-reset:codex:codex:10080:2026-12-03T12:00:00Z", True))
+        self.assertEqual(e.detail["reset_at"], "2026-12-03T12:00:00Z")   # when it reset, not when it was read
 
     def test_two_weekly_resets_both_notify(self):
         steps = self.walk(weekly(90, R - timedelta(hours=1)), weekly(0, R + timedelta(minutes=5), R + WEEK),
@@ -172,17 +173,31 @@ class SentinelTest(unittest.TestCase):
         self.assertEqual(self.s.observe(a, b, prev_ok=a), [])
         [e] = self.s.observe(b, c, prev_ok=b)
         self.assertEqual((e.kind, e.key, e.detail["classification"]),
-                         ("early-reset", "early-reset:codex:2026-11-28T10:10:00Z", "global"))
+                         ("early-reset", "early-reset:codex:codex:10080:2026-12-03T12:00:00Z", "global"))
         n = event_notification(e, BERLIN)
         self.assertEqual((n.title, n.body), ("Codex weekly limit was reset early",
                                              "Usage went from 68 % to 1 % (no credit was used, so this looks like a "
                                              "reset by Codex)."))
 
+    def test_two_machines_agree_on_the_key(self):
+        # Two machines read the same early reset minutes apart. Its key is the reset that was due, which both read from
+        # the server, not either one's read time: the secondary taking over finds the primary's sent key and stays
+        # quiet.
+        keys = []
+        for offset in (timedelta(0), timedelta(minutes=3)):
+            s = Sentinel()
+            a = snap(CODEX, [("codex:10080", WEEKLY, 68, R)], T0 + offset)
+            b = snap(CODEX, [("codex:10080", WEEKLY, 0, R + WEEK)], T0 + offset + timedelta(minutes=10))
+            c = snap(CODEX, [("codex:10080", WEEKLY, 1, R + WEEK)], T0 + offset + timedelta(minutes=20))
+            s.observe(a, b, prev_ok=a)
+            keys += [e.key for e in s.observe(b, c, prev_ok=b)]
+        self.assertEqual(keys, ["early-reset:codex:codex:10080:2026-12-03T12:00:00Z"] * 2)
+
     def test_confirmation_waits_60_s(self):
         steps = self.walk(weekly(68, T0), weekly(0, after(10)), weekly(0, T0 + timedelta(minutes=10, seconds=59)),
                           weekly(0, after(11)))
         self.assertEqual([[e.key for e in step] for step in steps],
-                         [[], [], ["early-reset:codex:2026-11-28T10:10:00Z"]])
+                         [[], [], ["early-reset:codex:codex:10080:2026-12-03T12:00:00Z"]])
 
     def test_confirmation_needs_fresh_data(self):
         # A read whose data is older than the drop's shows the old values: it is skipped, not a rebound, and a later
@@ -190,7 +205,7 @@ class SentinelTest(unittest.TestCase):
         stale = replace(weekly(68, after(20)), data_as_of=T0)
         steps = self.walk(weekly(68, T0), weekly(0, after(10)), stale, weekly(0, after(30)))
         self.assertEqual([[(e.kind, e.key) for e in step] for step in steps],
-                         [[], [], [("early-reset", "early-reset:codex:2026-11-28T10:10:00Z")]])
+                         [[], [], [("early-reset", "early-reset:codex:codex:10080:2026-12-03T12:00:00Z")]])
         self.assertEqual(steps[2][0].detail["windows"],
                          [{"key": "codex:10080", "label": "Weekly", "from": 68, "to": 0}])
         # Undated data is skipped too, even when it shows the dropped values, and so is data as old as the drop's: the
@@ -363,7 +378,7 @@ class SentinelTest(unittest.TestCase):
     def test_error_between_reads_still_confirms(self):
         steps = self.walk(weekly(68, T0), bad("unavailable", after(10)), weekly(0, after(20)), weekly(1, after(30)))
         self.assertEqual([(e.kind, e.key) for e in steps[-1]],
-                         [("early-reset", "early-reset:codex:2026-11-28T10:20:00Z")])
+                         [("early-reset", "early-reset:codex:codex:10080:2026-12-03T12:00:00Z")])
 
     def test_account_change_ignored(self):
         for change in ({"account": "b"}, {"plan": "pro"}):
@@ -418,7 +433,8 @@ class SentinelTest(unittest.TestCase):
         band = timedelta(minutes=2)
         for drop_at, expected in ((R - timedelta(minutes=1), [scheduled, []]), (R - band, [scheduled, []]),
                                   (R - band - timedelta(seconds=1),
-                                   [[], [("early-reset", "early-reset:codex:2026-12-03T11:57:59Z", True)]])):
+                                   [[], [("early-reset", "early-reset:codex:codex:10080:2026-12-03T12:00:00Z",
+                                          True)]])):
             with self.subTest(drop_at=drop_at):
                 self.s = Sentinel()
                 steps = self.walk(weekly(90, R - timedelta(hours=1)), weekly(0, drop_at, R + WEEK),
@@ -430,12 +446,12 @@ class SentinelTest(unittest.TestCase):
         steps = self.walk(both(70, 47, T0), both(0, 47, after(10)), both(0, 0, after(10.5)), both(0, 0, after(20)),
                           both(0, 0, after(30)))
         self.assertEqual([[(e.key, e.detail["classification"]) for e in step] for step in steps],
-                         [[], [], [("early-reset:codex:2026-11-28T10:10:00Z", "partial")], []])
+                         [[], [], [("early-reset:codex:codex:300:2026-11-28T13:00:00Z", "partial")], []])
         # The weekly window drops in the read that confirms the 5-hour candidate: that read starts no new one either.
         self.s = Sentinel()
         steps = self.walk(both(70, 47, T0), both(0, 47, after(10)), both(0, 0, after(20)), both(0, 0, after(30)))
         self.assertEqual([[e.key for e in step] for step in steps],
-                         [[], ["early-reset:codex:2026-11-28T10:10:00Z"], []])
+                         [[], ["early-reset:codex:codex:300:2026-11-28T13:00:00Z"], []])
 
     def test_new_credit(self):
         prev, cur = ok(T0), ok(after(10))

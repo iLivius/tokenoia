@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from hashlib import sha256
@@ -23,6 +24,13 @@ class IdentityTest(unittest.TestCase):
         self.assertRegex(fb.read_text(), r"^[0-9a-f]{32}\n?$")
         self.assertEqual(first, sha256(b"tokenoia:" + fb.read_text().strip().encode()).hexdigest()[:16])
         self.assertEqual(machine_id(self.dir / "empty", fallback=fb), first)
+
+    def test_the_fallback_is_private(self):
+        old = os.umask(0o022)
+        self.addCleanup(os.umask, old)
+        fb = self.dir / "state" / "machine-id"
+        machine_id(self.dir / "absent", fallback=fb)
+        self.assertEqual(fb.stat().st_mode & 0o777, 0o600)
 
     def test_empty_fallback_is_replaced(self):
         # An empty fallback (an interrupted first write) must not hash to the one id every such machine would share.

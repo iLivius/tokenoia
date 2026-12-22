@@ -1,40 +1,45 @@
 """The tokenoia command.
 
-Exit codes: 0 for success; 1 for an unknown offer id, when the service is already running, when status and refresh
-can't get an answer, or when login finds no Claude Code or can't start it; 2 for invalid input (argparse's usage
-errors and an invalid config file included). login otherwise exits with the status of Claude Code's own sign-in.
+Exit codes: 0 for success, which for dashboard means the window closed or a running one took the request; 1 for an
+unknown offer id, when the service is already running, when status and refresh can't get an answer, when login finds
+no Claude Code or can't start it, or when the dashboard can't start (PySide6 or a Qt Quick module missing); 2 for
+invalid input (argparse's usage errors and an invalid config file included). login otherwise exits with the status of
+Claude Code's own sign-in.
 """
 import argparse
+import contextlib
 import json
 import os
 import signal
+import sqlite3
 import subprocess
 import sys
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import dataclass
-from datetime import datetime, tzinfo
+from datetime import datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import TextIO
 from uuid import uuid4
 
+from tokenoia import full_version
 from tokenoia.config import Config, ConfigError, load_config
 from tokenoia.identity import machine_id
 from tokenoia.model import Offer, Provider
-from tokenoia.paths import config_path, db_path, state_dir, state_json_path
+from tokenoia.paths import config_path, db_path, state_dir
 from tokenoia.providers.binaries import child_env, find_claude_binaries, newest_copy, pick_claude
-from tokenoia.state_doc import build_view_or_none
+from tokenoia.saved_state import load_saved_document
 from tokenoia.store import Store
 from tokenoia.timeutil import Clock, SystemClock, format_countdown, format_local, format_utc, parse_iso
 
-EXPIRY_ERROR = "The expiry must be a future date and time, e.g. 2026-12-10T22:00Z"
 TITLE_ERROR = "The title must not be empty"
 NOT_RUNNING_HINT = "Start it with: systemctl --user start tokenoia"
 NO_CLAUDE_HINT = ("Tokenoia found no Claude Code. Install Claude Code (the claude command) or the Claude Code "
                   "extension for VS Code, then run tokenoia login claude again.")
 BUS_TIMEOUT_MS = 10_000
-_NO_SERVICE_ERRORS = frozenset(f"org.freedesktop.DBus.Error.{name}" for name in (
-    "ServiceUnknown", "NameHasNoOwner", "UnknownMethod", "UnknownObject", "UnknownInterface"))
+STATUS_TIMEOUT = 10.0   # seconds for claude auth status to answer
+# The problems the next read doesn't solve by itself: a refresh that must wait says what they are instead.
+_WAIT_WONT_FIX = frozenset({"no-binary", "update-claude", "update-codex"})
 
 
 @dataclass(frozen=True)
@@ -58,14 +63,27 @@ def main(argv: list[str] | None = None, *, clock: Clock = SystemClock(), env: Ma
     # return its exit status (0 after --help, 2 for a usage error).
     with redirect_stdout(out), redirect_stderr(err):
         try:
-            args = _parser().parse_args(argv)
+            args = _parser(_expiry_example(clock.now())).parse_args(argv)
         except SystemExit as e:
             return int(e.code or 0)
-    return args.handler(args, _Context(clock, env, out, err, bus_call or _session_bus_call))
+    ctx = _Context(clock, env, out, err, bus_call or _session_bus_call)
+    if args.handler is _service:
+        return args.handler(args, ctx)
+    try:
+        return args.handler(args, ctx)
+    except sqlite3.OperationalError as e:
+        # Busy is mostly the service's write lock, held past the busy timeout. Anything else, such as a folder that
+        # can't be written or a full disk, lasts: waiting won't help. One raised by hand, as Store's, has no code.
+        if (getattr(e, "sqlite_errorcode", None) or 0) & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            print(f"tokenoia: the saved data is busy ({e}). Try again in a moment.", file=err)
+        else:
+            print(f"tokenoia: the saved data can't be used ({e})", file=err)
+        return 1
 
 
-def _parser() -> argparse.ArgumentParser:
+def _parser(example: str) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="tokenoia", description="Claude Code and Codex usage on the Linux desktop.")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {full_version()}")
     commands = parser.add_subparsers(dest="command", metavar="COMMAND", required=True)
 
     offers = commands.add_parser("offers", help="keep track of offers that expire, such as a free Claude reset")
@@ -73,7 +91,7 @@ def _parser() -> argparse.ArgumentParser:
     add = actions.add_parser("add", help="add an offer")
     add.add_argument("--provider", required=True, choices=[p.value for p in Provider])
     add.add_argument("--title", required=True)
-    add.add_argument("--expires", required=True, metavar="TIME", help="with Z or a UTC offset, e.g. 2026-12-10T22:00Z")
+    add.add_argument("--expires", required=True, metavar="TIME", help=f"with Z or a UTC offset, e.g. {example}")
     add.add_argument("--link", metavar="URL", help="where to redeem it")
     add.set_defaults(handler=_offers_add)
     listing = actions.add_parser("list", help="list the offers not used yet")
@@ -94,18 +112,21 @@ def _parser() -> argparse.ArgumentParser:
     refresh.set_defaults(handler=_refresh)
     login = commands.add_parser("login", help="sign in to Claude Code, through the copy Tokenoia uses")
     login.add_argument("provider", choices=[Provider.CLAUDE.value])
+    login.add_argument("--force", action="store_true", help="sign in again, even when Claude Code is signed in")
     login.set_defaults(handler=_login)
 
     service = commands.add_parser("service", help="run the service (the systemd user unit starts it)")
     service.set_defaults(handler=_service)
+    dashboard = commands.add_parser("dashboard", help="open the dashboard window (needs PySide6)")
+    dashboard.set_defaults(handler=_dashboard)
     return parser
 
 
 def _offers_add(args: argparse.Namespace, ctx: _Context) -> int:
     now = ctx.clock.now()
-    expires = _future_time(args.expires, now)
-    if expires is None:
-        print(EXPIRY_ERROR, file=ctx.err)
+    expires = _parse_expiry(args.expires, now)
+    if isinstance(expires, str):
+        print(expires, file=ctx.err)
         return 2
     title = " ".join(args.title.split())   # one line, as notifications need
     if not title:
@@ -122,6 +143,9 @@ def _offers_add(args: argparse.Namespace, ctx: _Context) -> int:
 def _offers_list(args: argparse.Namespace, ctx: _Context) -> int:
     with _open_store(ctx.env) as store:
         offers = store.list_offers(include_used=args.all)
+        used_ones = not offers and not args.all and bool(store.list_offers(include_used=True))
+    if not offers:
+        print("No offers (tokenoia offers list --all shows the used ones)" if used_ones else "No offers", file=ctx.out)
     for o in offers:
         used = " · used" if o.used else ""
         print(f"[{o.id}] {o.provider.display}: {o.title} · expires {format_local(o.expires_at)} "
@@ -182,6 +206,8 @@ def _provider_lines(name: str, section: dict, now: datetime, tz: tzinfo | None) 
     else:
         age = f"as of {format_countdown(now - parse_iso(section['data_as_of']))} ago"
     lines = [f"{name}{plan} · {age}"]
+    width = max((len(w["label"]) for w in section["windows"]), default=0)
+    width = max(12, width + 1)   # 12 fits the usual labels, with a space to spare; a longer one widens the column
     for w in section["windows"]:
         if w["resets_at"] is None:
             resets = "no reset time reported"
@@ -189,11 +215,13 @@ def _provider_lines(name: str, section: dict, now: datetime, tz: tzinfo | None) 
             at = parse_iso(w["resets_at"])
             resets = (f"resets {format_local(at, tz)}" if at > now
                       else "window ended; the next one starts with your next message")
-        lines.append(f"  {w['label']:<12} {round(min(w['used_percent'], 100)):>3} %   {resets}")
+        lines.append(f"  {w['label']:<{width}} {round(min(w['used_percent'], 100)):>3} %   {resets}")
     available = section.get("credits_available")
     if isinstance(available, (int, float)) and available > 0:
-        expiries = [parse_iso(c["expires_at"]) for c in section.get("credits") or []
-                    if c["status"] == "available" and c["expires_at"] is not None]
+        # Only the expiries still ahead, as the view lists them: a saved document can be weeks old.
+        expiries = [t for c in section.get("credits") or []
+                    if c["status"] == "available" and c["expires_at"] is not None
+                    and (t := parse_iso(c["expires_at"])) > now]
         line = f"  Reset credits: {available} available"
         if expiries:
             first = min(expiries)
@@ -204,41 +232,40 @@ def _provider_lines(name: str, section: dict, now: datetime, tz: tzinfo | None) 
 
 def _status(args: argparse.Namespace, ctx: _Context) -> int:
     try:
-        doc, live = _fetch_state(ctx)
+        now = ctx.clock.now()
+        doc, live, problem = _fetch_state(ctx, now)
         if doc is None:
             print(f"Tokenoia isn't running and has no saved data. {NOT_RUNNING_HINT}", file=ctx.err)
             return 1
+        if problem:   # an invalid config, which the saved document was built without
+            print(problem, file=ctx.err)
         if args.json:
-            if not live:
-                # The saved view's countdowns and levels are as old as the file; an invalid config keeps it.
-                config = _load_config(ctx)
-                if config is not None:
-                    doc = {**doc, "view": build_view_or_none(doc, config.thresholds, ctx.clock.now())}
-                doc = {**doc, "stale": True}
             print(json.dumps(doc, ensure_ascii=False), file=ctx.out)
             return 0
-        now = ctx.clock.now()
         text = format_status(doc, now)
-        if not live:
+        if not live:   # a saved document's generated_at dates the data it shows (build_saved), or state.json's write
             text = (f"(Tokenoia isn't running; showing data saved "
                     f"{format_countdown(now - parse_iso(doc['generated_at']))} ago)\n{text}")
-    except Exception as e:   # a bus or file problem, or a document of another shape: one line, no traceback
+    except Exception as e:   # a bus, database or file problem, or a document of another shape: one line, no traceback
         print(f"Tokenoia status failed: {_one_line(e)}", file=ctx.err)
         return 1
     ctx.out.write(text)
     return 0
 
 
-def _fetch_state(ctx: _Context) -> tuple[dict | None, bool]:
-    """Return the document and whether it came from the service; (None, False) when there is neither."""
+def _fetch_state(ctx: _Context, now: datetime) -> tuple[dict | None, bool, str | None]:
+    """Return the service's document, or while it is down the saved one (load_saved_document), None when there is
+    none; whether it came from the service; and None or the config's problem, which only a saved document has.
+
+    The saved document is built from the database, so it survives a reboot and shows the offers edited with the CLI
+    meanwhile, and its view is built for now: the text and --json forms show the same thing as the dashboard.
+    """
     try:
-        return json.loads(ctx.bus_call("GetSnapshot", ())), True
+        return json.loads(ctx.bus_call("GetSnapshot", ())), True, None
     except ConnectionError:
         pass
-    try:
-        return json.loads(state_json_path(ctx.env).read_text(encoding="utf-8")), False
-    except FileNotFoundError:
-        return None, False
+    doc, problem = load_saved_document(ctx.env, now)
+    return doc, False, problem
 
 
 def _refresh(args: argparse.Namespace, ctx: _Context) -> int:
@@ -267,11 +294,23 @@ def _ask_refresh(ctx: _Context, provider: Provider) -> str:
     accepted, retry_after = ctx.bus_call("Refresh", (provider.value,))
     if accepted:
         return f"Refreshing {provider.display}…"
+    if (health := _health(ctx, provider)) is not None and health.get("code") in _WAIT_WONT_FIX:
+        return f"{provider.display}: {health['message']}"
     return f"{provider.display} can't be refreshed yet; try again in {retry_after} s."
 
 
+def _health(ctx: _Context, provider: Provider) -> dict | None:
+    """The provider's health in the service's document, or None when it can't be had: it only picks a message."""
+    try:
+        section = json.loads(ctx.bus_call("GetSnapshot", ()))["providers"].get(provider.value)
+        return section["health"] if section else None
+    except Exception:   # the plain wait message is the fallback
+        return None
+
+
 def _login(args: argparse.Namespace, ctx: _Context) -> int:
-    """Run <claude> auth login attached to this terminal and return its exit status.
+    """Run <claude> auth login attached to this terminal and return its exit status. Without --force, first ask
+    <claude> auth status, and when it is signed in already, say so and skip the sign-in.
 
     The copy is the configured [claude] binary, else the one the service's helper would use, else the newest copy found:
     any copy can sign in. The child gets the configured CLAUDE_CONFIG_DIR, as the service's helper does, inherits
@@ -288,6 +327,11 @@ def _login(args: argparse.Namespace, ctx: _Context) -> int:
     env = ctx.env
     if config.claude_config_dir is not None:
         env = {**env, "CLAUDE_CONFIG_DIR": str(config.claude_config_dir)}
+    if not args.force and _signed_in(binary, env):
+        print("Claude Code is already signed in. To sign in again, for example with another account, run: "
+              "tokenoia login claude --force", file=ctx.out)
+        _after_sign_in(ctx, config)
+        return 0
     print(f"Running {binary} auth login", file=ctx.out)
     ctx.out.flush()   # before the child writes to the same terminal
     ctx.err.flush()
@@ -301,6 +345,31 @@ def _login(args: argparse.Namespace, ctx: _Context) -> int:
     if status == 0:
         _after_sign_in(ctx, config)
     return status if status >= 0 else 128 - status   # killed by signal N: 128 + N, as shells report it
+
+
+def _signed_in(binary: Path, env: Mapping[str, str]) -> bool:
+    """Whether <binary> auth status says it is signed in: it exits 0 within STATUS_TIMEOUT seconds and prints a JSON
+    object whose loggedIn is true. Anything else, such as a copy too old to know the command, counts as not signed in,
+    so the sign-in runs. A probe still running at the timeout gets SIGTERM and half as long again to exit; it is never
+    sent SIGKILL."""
+    try:
+        proc = subprocess.Popen([str(binary), "auth", "status"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, env=child_env(env, binary))
+    except OSError:
+        return False
+    try:
+        out, _ = proc.communicate(timeout=STATUS_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        proc.terminate()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=STATUS_TIMEOUT / 2)
+        proc.stdout.close()
+        return False
+    try:
+        answer = json.loads(out)
+    except ValueError:
+        return False
+    return proc.returncode == 0 and isinstance(answer, dict) and answer.get("loggedIn") is True
 
 
 def _after_sign_in(ctx: _Context, config: Config) -> None:
@@ -361,7 +430,7 @@ def _session_bus_call(method: str, args: tuple) -> object:
     """Call method of the service on the session bus without starting the service (see main)."""
     from gi.repository import Gio, GLib   # imported here, as loading GLib doubles the start time of other commands
 
-    from tokenoia.dbus_api import BUS_NAME, INTERFACE, INTROSPECTION_XML, OBJECT_PATH
+    from tokenoia.dbus_api import BUS_NAME, INTERFACE, INTROSPECTION_XML, NO_SERVICE_ERRORS, OBJECT_PATH
 
     [interface] = Gio.DBusNodeInfo.new_for_xml(INTROSPECTION_XML).interfaces
     signature = "(" + "".join(a.signature for a in interface.lookup_method(method).in_args) + ")"
@@ -373,7 +442,7 @@ def _session_bus_call(method: str, args: tuple) -> object:
         reply = bus.call_sync(BUS_NAME, OBJECT_PATH, INTERFACE, method, GLib.Variant(signature, args), None,
                               Gio.DBusCallFlags.NO_AUTO_START, BUS_TIMEOUT_MS, None)
     except GLib.Error as e:
-        if (Gio.DBusError.get_remote_error(e) in _NO_SERVICE_ERRORS
+        if (Gio.DBusError.get_remote_error(e) in NO_SERVICE_ERRORS
                 or e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.TIMED_OUT)):
             raise ConnectionError(e.message) from None
         raise
@@ -387,13 +456,32 @@ def _service(args: argparse.Namespace, ctx: _Context) -> int:
     return run_service(ctx.env)
 
 
-def _future_time(text: str, now: datetime) -> datetime | None:
-    """Parse text as an ISO 8601 time with Z or an offset; None unless it parses and lies after now."""
+def _dashboard(args: argparse.Namespace, ctx: _Context) -> int:
+    from tokenoia.dashboard.launch import run   # imported here, as loading GLib doubles other commands' start time
+
+    return run(ctx.env, ctx.err)
+
+
+def _expiry_example(now: datetime) -> str:
+    """An --expires value a week from now, at 22:00 UTC: an example that is never in the past."""
+    return f"{now + timedelta(days=7):%Y-%m-%d}T22:00Z"
+
+
+def _parse_expiry(text: str, now: datetime) -> datetime | str:
+    """Parse text as an ISO 8601 time with Z or an offset that lies after now, or return the error to print."""
+    example = _expiry_example(now)
     try:
+        t = datetime.fromisoformat(text)
+        if t.utcoffset() is None:   # its zone isn't guessed
+            return f"The expiry needs a time zone: Z for UTC, or an offset such as +01:00, e.g. {example}"
         t = parse_iso(text)
     except (ValueError, OverflowError):   # OverflowError: an offset that moves it outside years 1 to 9999
-        return None
-    return t if t > now else None
+        return f"The expiry must be a date and time, e.g. {example}"
+    if t <= now:
+        # With the year: around New Year a wrong year is the likely slip, and the day and month alone look ahead.
+        return (f"The expiry is in the past: {format_local(t, year=True)} ({format_utc(t)}). Give a future time, "
+                f"e.g. {example}")
+    return t
 
 
 def _open_store(env: Mapping[str, str]) -> closing:

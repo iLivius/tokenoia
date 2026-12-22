@@ -1,19 +1,35 @@
 """The documentation site: mkdocs.yml, the Cockpit colours in extra.css and the pages. Reads the files as text, so it
 runs without MkDocs; make docs-check builds the site when MkDocs is installed."""
+import io
 import os
 import re
 import struct
 import subprocess
+import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 from tokenoia import config as tokenoia_config
+from tokenoia.cli import format_status, main
+from tokenoia.dashboard import requirements
+from tokenoia.dbus_api import INTROSPECTION_XML
+from tokenoia.model import Offer, Provider
+from tokenoia.notification import Urgency
+from tokenoia.providers.binaries import find_claude_binaries
+from tokenoia.reminders import due_reminders
+from tokenoia.service import NO_TRAY, with_service_path
+from tokenoia.settings_file import TEMPLATE
+from tokenoia.shared import SENT_KEEP
+from tokenoia.view import build_view
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
 ASSETS = DOCS / "assets"
 README = ROOT / "README.md"
+SRC = ROOT / "src" / "tokenoia"
 MKDOCS_YML = ROOT / "mkdocs.yml"
 EXTRA_CSS = ASSETS / "extra.css"
 LOGO = ASSETS / "logo.svg"
@@ -35,15 +51,19 @@ NAV = [
     ("Troubleshooting", "troubleshooting.md"),
     ("Development", "development.md"),
 ]
-# The install, in the order the install page and the README's quick start give it.
+# The install, as the install page and the README's quick start give it. ~/.local/bin joins PATH only at the next
+# login, so the commands right after the install name the tokenoia command in full.
 INSTALL_COMMANDS = ["git clone https://github.com/iLivius/tokenoia.git", "cd tokenoia", "make install-user",
-                    "tokenoia login claude", "systemctl --user enable --now tokenoia.service", "tokenoia status"]
+                    "~/.local/bin/tokenoia login claude", "systemctl --user enable --now tokenoia.service",
+                    "~/.local/bin/tokenoia status"]
 # Where GitHub Pages publishes the site, from main (.github/workflows/docs.yml).
 SITE_URL = "https://ilivius.github.io/tokenoia/"
 # A Markdown link or image target: ](target) or ](target "title").
 _LINK = re.compile(r'\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
 # One nav entry per line: "  - Title: file.md".
 _NAV_LINE = re.compile(r"^[ \t]*-[ \t]+([^:\n]+):[ \t]+(\S+\.md)[ \t]*$", re.MULTILINE)
+# An apt install, inline or in a code block, up to its closing backtick or the end of its line.
+_APT_INSTALL = re.compile(r"sudo apt install [^`\n]*[^`\s]")
 
 
 # Material's colour schemes, and the widget palette each one wears.
@@ -99,6 +119,11 @@ def _code_block_with(text: str, needle: str) -> str:
         if needle in block:
             return block
     raise AssertionError(f"no code block with {needle!r}")
+
+
+def _commands(block: str) -> list[str]:
+    """The commands of a shell code block, one per line: each line up to its comment, without trailing spaces."""
+    return [command for line in block.splitlines() if (command := re.sub(r"(^|\s)#.*", "", line).rstrip())]
 
 
 def _relative_targets(text: str) -> list[str]:
@@ -265,20 +290,71 @@ class DocsPagesTest(unittest.TestCase):
                     self.assertIn(f"[{table}]", text)
         self.assertNotIn("redeem_enabled", text)
 
+    def test_top_level_keys_go_above_the_first_table(self) -> None:
+        # A key below a table line belongs to that table: role added at the end of the file Settings… makes lands in
+        # [codex], where Tokenoia ignores it. So the pages say where the top-level keys go.
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+        def role(text: str) -> str:
+            (folder / "config.toml").write_text(text, encoding="utf-8")
+            return tokenoia_config.load_config(folder / "config.toml").role
+
+        with self.assertLogs("tokenoia.config", "WARNING") as logs:
+            self.assertEqual(role(TEMPLATE + 'role = "secondary"\n'), "primary")
+        self.assertIn("ignoring unknown keys: codex.role", logs.output[0])
+        top, tables = TEMPLATE.split("\n[tray]\n", 1)
+        self.assertEqual(role(f'{top}\nrole = "secondary"\n\n[tray]\n{tables}'), "secondary")
+        claim = "above the first table line, such as `[tray]`"
+        self.assertIn(claim, self.page("configuration.md").split("\n### Top level\n", 1)[1].split("\n### ", 1)[0])
+        self.assertIn(claim, self.page("two-machines.md"))
+
     def test_every_command_is_documented(self) -> None:
         text = self.page("use.md")
-        for command in ("tokenoia status", "tokenoia status --json", "tokenoia refresh", "tokenoia login claude",
-                        "tokenoia offers add", "tokenoia offers list", "tokenoia offers used", "tokenoia offers remove"):
+        for command in ("tokenoia status", "tokenoia status --json", "tokenoia dashboard", "tokenoia refresh",
+                        "tokenoia login claude", "tokenoia offers add", "tokenoia offers list", "tokenoia offers used",
+                        "tokenoia offers remove"):
             self.assertIn(command, text)
+
+    def test_login_says_what_it_does_when_signed_in(self) -> None:
+        # Signed in already, tokenoia login claude doesn't sign in again, but asks the service to read Claude all the
+        # same, as after a sign-in that works (cli._login).
+        home = self.enterContext(tempfile.TemporaryDirectory())
+        calls = []
+        with (mock.patch("tokenoia.cli._claude_for_login", return_value=Path("/usr/bin/claude")),
+              mock.patch("tokenoia.cli._signed_in", return_value=True)):
+            code = main(["login", "claude"], env={"HOME": home, "XDG_CONFIG_HOME": home}, out=io.StringIO(),
+                        err=io.StringIO(), bus_call=lambda method, args: calls.append((method, args)) or (True, 0))
+        self.assertEqual((code, calls), (0, [("Refresh", ("claude",))]))
+        section = self.page("use.md").split("\n## Sign in to Claude Code\n", 1)[1].split("\n## ", 1)[0]
+        self.assertNotIn("stops there", section)
+        self.assertIn("or when Claude Code was signed in already, it asks the running service to read Claude", section)
 
     def test_install_page_commands(self) -> None:
         text = self.page("install.md")
-        block = _code_block_with(text, INSTALL_COMMANDS[0])
-        positions = [block.find(command) for command in INSTALL_COMMANDS]
-        self.assertNotIn(-1, positions)
-        self.assertEqual(positions, sorted(positions))
-        for command in ("systemctl --user reset-failed tokenoia", "journalctl --user -u tokenoia"):
+        self.assertEqual(_commands(_code_block_with(text, INSTALL_COMMANDS[0])), INSTALL_COMMANDS)
+        for command in ("systemctl --user reset-failed tokenoia", "journalctl --user -u tokenoia",
+                        "systemctl --user disable --now tokenoia.service"):
             self.assertIn(command, text)
+
+    def test_install_page_says_how_to_check(self) -> None:
+        # The line tokenoia status prints for a provider with no reading yet (cli.format_status), as the page quotes it.
+        waiting = format_status({"providers": {"claude": None}, "offers": [], "warnings": []},
+                                datetime(2026, 12, 1, tzinfo=UTC)).strip()
+        text = self.page("install.md")
+        self.assertIn("\n## Check that it works\n", text)
+        section = text.split("\n## Check that it works\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("systemctl --user status tokenoia", section)
+        self.assertIn(f"`{waiting}`", section)
+
+    def test_uninstall_names_the_dashboards_cache(self) -> None:
+        # The dashboard names its app "tokenoia", with no organization (dashboard/app.py), so Qt keeps its QML cache in
+        # ~/.cache/tokenoia. make uninstall-user leaves it, as it leaves the data and the settings.
+        source = (SRC / "dashboard" / "app.py").read_text(encoding="utf-8")
+        self.assertIn('QGuiApplication.setApplicationName("tokenoia")', source)
+        self.assertNotIn("setOrganizationName", source)
+        section = self.page("install.md").split("\n## Uninstall\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("the dashboard's cache in `~/.cache/tokenoia`", section)
+        self.assertIn("`rm -rf ~/.local/state/tokenoia ~/.config/tokenoia ~/.cache/tokenoia`", section)
 
     def test_install_page_gets_and_updates_the_code(self) -> None:
         text = self.page("install.md")
@@ -287,6 +363,55 @@ class DocsPagesTest(unittest.TestCase):
         self.assertIn("git", apt.group(1).split())
         update = text.split("\n## Update\n", 1)[1].split("\n## ", 1)[0]
         self.assertLess(update.index("git pull"), update.index("make install-user"))
+
+    def test_install_page_says_where_claude_code_is_found(self) -> None:
+        # find_claude_binaries lists the first claude on PATH alone, and looks in Claude Code's native install folder
+        # only when PATH has none. The service puts ~/.local/bin, where the native installer links its claude, first
+        # when the session's PATH lacks it, and the system folders last (service.with_service_path).
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for path in (home / ".local/share/claude/versions/2.1.400", home / "a/claude", home / "b/claude"):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("#!/bin/sh\nexit 1\n")
+            path.chmod(0o755)
+        on_path = find_claude_binaries(home, f"{home / 'a'}:{home / 'b'}", run_version=lambda binary: "2.1.350",
+                                       prefixes=[])
+        self.assertEqual([(b.path, b.source) for b in on_path], [(home / "a" / "claude", "path")])
+        self.assertEqual([b.source for b in find_claude_binaries(home, "", prefixes=[])], ["native"])
+        self.assertEqual(with_service_path({"HOME": "/home/jo", "PATH": "/opt/bin"})["PATH"],
+                         "/home/jo/.local/bin:/opt/bin:/usr/local/bin:/usr/bin:/bin")
+        text = self.page("install.md")
+        for claim in ("On PATH, it takes the first copy only.",
+                      "If `~/.local/bin` is missing from it, the service puts that folder first. It adds "
+                      "`/usr/local/bin`, `/usr/bin` and `/bin` at the end, when they are missing.",
+                      "If there's no `claude` on PATH, Tokenoia also looks in Claude Code's native install folder."):
+            self.assertIn(claim, text)
+
+    def test_dashboard_packages_match_the_code(self) -> None:
+        # The line the dashboard and the service give when PySide6 is missing (requirements.APT_LINE). The install
+        # page lists it, and every page that installs the dashboard's PySide6 gives that same line, whole.
+        self.assertIn(requirements.APT_LINE, _APT_INSTALL.findall(self.page("install.md")))
+        for path in (README, *sorted(DOCS.glob("*.md"))):
+            for line in _APT_INSTALL.findall(path.read_text(encoding="utf-8")):
+                if "python3-pyside6.qtquick" in line.split():
+                    with self.subTest(page=path.name):
+                        self.assertEqual(line, requirements.APT_LINE)
+
+    def test_dashboard_log_is_where_the_page_says(self) -> None:
+        # The service starts the dashboard in a scope of its own (launcher.py), so the journal files the dashboard's
+        # lines under that scope, which -u tokenoia leaves out. They keep the service's identifier, which -t finds.
+        text = self.page("troubleshooting.md")
+        section = text.split("\n## The dashboard doesn't open\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("journalctl --user -t tokenoia", section)
+
+    def test_no_tray_fix_names_the_command(self) -> None:
+        # Ubuntu doesn't install the Extensions app by default, so the page and the "No tray found" notification
+        # (service.NO_TRAY) give the command that turns AppIndicators on.
+        command = "gnome-extensions enable ubuntu-appindicators@ubuntu.com"
+        text = self.page("troubleshooting.md")
+        section = text.split("\n## No label in the top bar on GNOME\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn(f"`{command}`", section)
+        self.assertIn("`sudo apt install gnome-shell-extension-prefs`", section)
+        self.assertTrue(NO_TRAY.body.endswith(f": {command}"), NO_TRAY.body)
 
     def test_notifications_are_listed(self) -> None:
         # One line per kind the sentinel and the reminders send (sentinel.py, reminders.py).
@@ -297,6 +422,62 @@ class DocsPagesTest(unittest.TestCase):
                        "can't read Claude or Codex"):
             self.assertIn(phrase, text)
         self.assertIn("when a weekly limit resets or a limit is reset early", self.page("index.md"))
+        # The notices about the machine itself (service.py, claude_copies.py), the one a failed start sends
+        # (service.py) and the reminders' button (reminders.py), quoted as the code shows them: a text changed on one
+        # side alone fails here.
+        section = text.split("\n## Notifications\n", 1)[1].split("\n## ", 1)[0]
+        for shown, source in (("No tray found", "service.py"), ("Older Claude Code copies found", "claude_copies.py"),
+                              ("Tokenoia couldn't start", "service.py"), ("Snooze 1 h", "reminders.py")):
+            with self.subTest(shown=shown):
+                self.assertIn(f'"{shown}"', section)
+                self.assertIn(f'"{shown}"', (SRC / source).read_text(encoding="utf-8"))
+
+    def test_quiet_hours_name_what_goes_out_at_once(self) -> None:
+        # Quiet hours hold every notification below CRITICAL (gate.py), and "Tokenoia couldn't start" goes out past
+        # the gate (service.py). Of the reminders, only the one due within the hour is CRITICAL (reminders.py). So
+        # glance.md names that reminder and the failed start as the two that don't wait, and configuration.md the first.
+        now = datetime(2026, 12, 1, tzinfo=UTC)
+
+        def urgency(left: timedelta) -> Urgency:
+            offer = Offer("a1b2c3d4", Provider.CLAUDE, "A free reset", now + left, None, False, now, "machine")
+            [reminder] = due_reminders([], [offer], now, lambda key: False, UTC)
+            return reminder.notification.urgency
+
+        self.assertEqual([urgency(timedelta(hours=hours)) for hours in (71, 23, 0.5)],
+                         [Urgency.NORMAL, Urgency.NORMAL, Urgency.CRITICAL])
+        section = self.page("glance.md").split("\n## Notifications\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn('wait for the morning, all but the 1 h reminders and "Tokenoia couldn\'t start"', section)
+        self.assertIn("one due within the hour, the critical kind, goes out at once", self.page("configuration.md"))
+
+    def test_home_pages_say_what_the_numbers_and_reminders_are(self) -> None:
+        # Every number is the share of a limit used (view.py), never what is left. Tokenoia finds the Codex reset
+        # credits by itself, but a free reset or other offer gets reminders only once tokenoia offers add has added it.
+        self.assertIn("\n## Offers\n", self.page("use.md"))
+        for path, offers in ((README, "docs/use.md#offers"), (DOCS / "index.md", "use.md#offers")):
+            text = path.read_text(encoding="utf-8")
+            with self.subTest(page=path.name):
+                self.assertNotIn("usage is left", text)
+                self.assertIn(f"[`tokenoia offers add`]({offers})", text)
+
+    def test_dbus_api_is_listed(self) -> None:
+        # The D-Bus API item lists each method and signal of the service's interface (dbus_api.INTROSPECTION_XML) in a
+        # nested list, one per line, and no other name.
+        [interface] = ET.fromstring(INTROSPECTION_XML)
+        names = [element.get("name") for element in interface if element.tag in ("method", "signal")]
+        self.assertTrue(names)
+        text = self.page("development.md")
+        self.assertIn("\n- **The D-Bus API**", text)
+        item = text.split("\n- **The D-Bus API**", 1)[1].split("\n- ", 1)[0]
+        self.assertCountEqual(re.findall(r"(?m)^ {4}- `(\w+)`", item), names)
+
+    def test_privacy_page_says_how_long_the_shared_file_keeps_things(self) -> None:
+        # Each push drops the sent keys older than shared.SENT_KEEP, and nothing else. A removed offer stays as a
+        # tombstone with its title and link (store.remove_offer, export_sync_items), and a push writes what the
+        # database holds back into a file that was deleted.
+        shared = self.page("privacy.md").split("`tokenoia-shared.json`", 1)[1].split("\n## ", 1)[0]
+        self.assertIn(f"The keys of the notifications sent are kept for {SENT_KEEP.days} days, and the rest stays, "
+                      "removed offers included.", shared)
+        self.assertIn("If you delete the file, each machine writes it again from its database.", shared)
 
     def test_failed_reads_are_described(self) -> None:
         # A read that fails as unavailable is read again after the manual-refresh gap before it shows (service.py),
@@ -311,6 +492,59 @@ class DocsPagesTest(unittest.TestCase):
         self.assertNotIn("wrong key", text)
         self.assertIn("A wrong value stops the service", text)
         self.assertIn("is ignored", text)
+
+    def test_the_page_promises_only_the_warnings_the_view_has(self) -> None:
+        # Claude's Fable window at 75 % after 2 of its 7 days runs out before its reset; it is on a thin bar.
+        now = datetime(2026, 11, 29, 10, 0, tzinfo=UTC)
+        window = {"key": "weekly_scoped:fable", "kind": "model_weekly", "label": "Weekly · Fable",
+                  "used_percent": 75.0, "resets_at": "2026-12-04T10:00:00Z", "duration_minutes": 10080,
+                  "is_headline": False}
+        main = {**window, "key": "weekly_all", "kind": "weekly", "label": "Weekly", "used_percent": 20.0}
+        health = {"ok": True, "code": "ok", "message": "", "retry_at": None, "since": None}
+        section = {"health": health, "plan": "max", "source": "x", "taken_at": "2026-11-29T10:00:00Z",
+                   "data_as_of": "2026-11-29T10:00:00Z", "windows": [main, window], "credits_available": None,
+                   "credits": None, "extra": {}, "last_good": None}
+        view = build_view({"providers": {"claude": section}, "offers": []}, (80, 95), now, UTC)
+        fable = view["providers"][0]["meters"][1]
+        self.assertEqual((fable["glance"], fable["forecast_text"]), (False, None))
+        page = (DOCS / "glance.md").read_text(encoding="utf-8")
+        self.assertNotIn("a warning for each window you'll run out of", page)
+        self.assertIn("a warning for each window on a large dial that you'll run out of", page)
+
+    def test_switching_codex_off_fits_the_file_settings_makes(self) -> None:
+        # The file that the tray's "Settings…" and the dashboard's "Configure Tokenoia…" make has a live [codex] line
+        # (settings_file.TEMPLATE). The two lines that switch Codex off, added to it, declare that table twice: the file
+        # is no longer valid TOML, and the service stops. So the README and the configuration page give the two lines
+        # for a new file, name both entries, and say how to change that file instead.
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+        def load(text: str) -> tokenoia_config.Config:
+            (folder / "config.toml").write_text(text, encoding="utf-8")
+            return tokenoia_config.load_config(folder / "config.toml")
+
+        labels = ("Settings…", "Configure Tokenoia…")
+        self.assertIn(f'"label": _V("s", "{labels[0]}")', (SRC / "tray.py").read_text(encoding="utf-8"))
+        self.assertIn(f'text: "{labels[1]}"', (SRC / "dashboard" / "qml" / "DashMenu.qml").read_text(encoding="utf-8"))
+        lines = TEMPLATE.splitlines()
+        at = next(i for i in range(lines.index("[codex]"), len(lines)) if lines[i].startswith("# enabled = true"))
+        lines[at] = lines[at].removeprefix("# ").replace("true", "false", 1)   # the change the pages describe
+        self.assertFalse(load("\n".join(lines)).codex_enabled)
+        for path, start in ((README, "\nNo Codex?"), (DOCS / "configuration.md", "\n## Switching a provider off\n")):
+            section = path.read_text(encoding="utf-8").split(start, 1)[1].split("\n## ", 1)[0]
+            before, block = section.split("```toml\n", 1)
+            block = block.split("```", 1)[0]
+            with self.subTest(page=path.name):
+                self.assertFalse(load(block).codex_enabled)   # a new file
+                with self.assertRaises(tokenoia_config.ConfigError):
+                    load(TEMPLATE + block)
+                self.assertTrue(before.endswith("A new file needs only these two lines:\n\n"))
+                self.assertIn("remove the `#` from `# enabled = true` and change `true` to `false`", section)
+                # Both entries that make the file, by their labels in the menus: on GNOME without the AppIndicators
+                # extension there is no tray, and the dashboard's entry is the only one.
+                # And whose entry each is: the KDE widget has a "Configure Tokenoia…" too, which makes no such file.
+                for owned in ('the tray\'s "Settings…"', 'the dashboard\'s "Configure Tokenoia…"'):
+                    self.assertIn(owned, section)
+                self.assertIn("second `[codex]` line", section)
 
     def test_panel_shows_the_glance_windows(self) -> None:
         # The panel and the tray show the main windows, plus any other window past the first threshold (view.py).
@@ -345,11 +579,10 @@ class ReadmeTest(unittest.TestCase):
                 self.assertTrue((ROOT / target.split("#", 1)[0]).exists())
 
     def test_readme_quick_start_matches_install_page(self) -> None:
-        # The quick start is the install page's block, so the two can't drift apart.
-        block = _code_block_with(README.read_text(encoding="utf-8"), INSTALL_COMMANDS[0])
-        positions = [block.find(command) for command in INSTALL_COMMANDS]
-        self.assertNotIn(-1, positions)
-        self.assertEqual(positions, sorted(positions))
+        # The quick start is the install page's block, command for command, so the two can't drift apart.
+        install = (DOCS / "install.md").read_text(encoding="utf-8")
+        self.assertEqual(_commands(_code_block_with(README.read_text(encoding="utf-8"), INSTALL_COMMANDS[0])),
+                         _commands(_code_block_with(install, INSTALL_COMMANDS[0])))
 
     def test_readme_links_the_site(self) -> None:
         self.assertIn(f"]({SITE_URL})", README.read_text(encoding="utf-8"))

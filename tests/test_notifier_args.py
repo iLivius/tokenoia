@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 
 from tokenoia.notification import Notification, Urgency
 from tokenoia.notifier import RecordingNotifier, notify_args
@@ -14,6 +15,13 @@ class NotifyArgsTest(unittest.TestCase):
         self.assertEqual(a.actions, ["default", "Open Tokenoia", "snooze-1h", "Snooze 1 h"])
         self.assertEqual(a.hints, {"desktop-entry": ("s", "io.github.tokenoia"), "urgency": ("y", 2)})
         self.assertEqual((a.app_name, a.replaces_id, a.expire_timeout), ("Tokenoia", 0, -1))
+
+    def test_without_the_desktop_entry(self):
+        # For a process about to leave the bus: GNOME drops a known app's notifications when their sender leaves.
+        n = Notification("k", "T", "B", Urgency.CRITICAL, (("snooze-1h", "Snooze 1 h"),))
+        a = notify_args(n, desktop_entry=False)
+        self.assertEqual(a.hints, {"urgency": ("y", 2)})
+        self.assertEqual(replace(a, hints=notify_args(n).hints), notify_args(n))   # only that hint differs
 
     def test_more_than_two_buttons_rejected(self):
         with self.assertRaises(ValueError):

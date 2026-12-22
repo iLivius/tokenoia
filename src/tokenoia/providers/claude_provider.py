@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, tzinfo
 from pathlib import Path
 
 from tokenoia.model import Health, ProviderSnapshot
+from tokenoia.providers import claude_helper
 from tokenoia.providers.binaries import CLAUDE_FLOOR, FoundBinary
 from tokenoia.providers.claude_helper import (ISOLATION_FAILED, ClaudeHelper, HelperBusy, HelperFailed,
                                               read_capabilities, unhealthy_snapshot, write_capabilities)
@@ -85,9 +86,9 @@ class ClaudeProvider:
     async def close(self) -> None:
         """Stop every helper for service shutdown: stop(), then terminate() if its child still runs. Never SIGKILL.
 
-        It returns within STOP_TIMEOUT + TERM_TIMEOUT seconds once it has the lock: a child that ignores SIGTERM is left
-        running, with a warning. It is final: read() then answers unhealthy at once. It waits for a read in progress to
-        end; the service cancels its reads first.
+        It returns within SHUTDOWN_STOP_TIMEOUT + TERM_TIMEOUT seconds once it has the lock: a child that ignores
+        SIGTERM is left running, with a warning. It is final: read() then answers unhealthy at once. It waits for a read
+        in progress to end; the service cancels its reads first.
         """
         async with self._lock:
             self._closed = True
@@ -193,5 +194,5 @@ def _binary_health(found: FoundBinary | None) -> Health | None:
 
 
 async def _shut_down(helper: ClaudeHelper) -> None:
-    if not await helper.stop():
+    if not await helper.stop(timeout=claude_helper.SHUTDOWN_STOP_TIMEOUT):   # read now, so tests can shorten it
         await helper.terminate()

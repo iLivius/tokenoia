@@ -18,7 +18,6 @@ log = logging.getLogger(__name__)
 ROLES = ("primary", "secondary")
 HELPER_MODES = ("long-lived", "on-demand")
 TRAY_SHOWS = ("auto", "always", "never")   # auto: hide the tray item while a panel widget shows the numbers
-MIN_INTERVAL_MINUTES = 5
 
 
 class ConfigError(Exception):
@@ -105,7 +104,7 @@ def _bool(value: Any, name: str) -> bool:
 def _interval(value: Any, name: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int):   # TOML's true and false are ints to Python
         raise ConfigError(f"{name} must be an integer")
-    return max(value, MIN_INTERVAL_MINUTES)
+    return value   # as written: the scheduler applies the floors, and logs them (cadence_notes)
 
 
 def _path(value: Any, name: str) -> Path | None:

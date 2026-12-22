@@ -14,7 +14,8 @@ journalctl --user -u tokenoia --since "10 min ago"  # the last ten minutes
 ## The service doesn't start
 
 - **An invalid `config.toml`:** a notification and the journal name the file and the key, and systemd leaves the service stopped. Fix the file (see [Configuration](configuration.md)), then run `systemctl --user restart tokenoia`.
-- **Five failed starts within ten minutes:** systemd stops restarting the service. Find the cause in the journal, fix it, then run `systemctl --user reset-failed tokenoia` and `systemctl --user start tokenoia`.
+- **It keeps failing:** systemd restarts it 30 seconds after a failure. Each further failure in the same session waits longer, up to 10 minutes; restarting it yourself, or logging in again, starts over at 30 seconds. Find the cause in the journal, fix it, then run `systemctl --user restart tokenoia`.
+- **"Start request repeated too quickly":** systemd refuses a sixth start within ten seconds. Run `systemctl --user reset-failed tokenoia`, then start it again.
 
 ## `tokenoia` isn't found
 
@@ -28,15 +29,31 @@ The service is stopped. Start it with `systemctl --user start tokenoia`, and che
 
 Run `tokenoia login claude`. Older Claude Code copies that run at the same time can sign you out: Tokenoia warns about them, so update them, or remove the ones you don't use.
 
-## "No tray found" on GNOME
+## No label in the top bar on GNOME
 
-The top bar needs Ubuntu's AppIndicators extension. Check that it's on:
+The label needs Ubuntu's AppIndicators extension, `ubuntu-appindicators@ubuntu.com`. Check that it's on with:
 
 ```sh
-gnome-extensions list --enabled | grep -i appindicator
+gnome-extensions info ubuntu-appindicators@ubuntu.com
 ```
 
-You should see `ubuntu-appindicators@ubuntu.com`. If not, switch it on in the Extensions app, then log out and back in. If you don't want a tray item, set `show = "never"` under `[tray]`.
+It should say `Enabled: Yes`. If not, turn it on with `gnome-extensions enable ubuntu-appindicators@ubuntu.com`, then log out and back in. The Extensions app does the same, but Ubuntu doesn't install it by default: `sudo apt install gnome-shell-extension-prefs` adds it. Without the extension, Tokenoia sends a "No tray found" notification a minute after the service starts, only once on each machine. Either way, "Tokenoia" in the app grid opens the [dashboard](glance.md#the-dashboard).
+
+The label shows only while the service runs, and not when `show` under `[tray]` is `"never"`.
+
+## The dashboard doesn't open
+
+Run `tokenoia dashboard` in a terminal to see why. When the tray or a notification opens the dashboard, it runs in a systemd scope of its own, so the journal files its messages under that scope, not under the service: `journalctl --user -t tokenoia` shows them along with the service's.
+
+If it says it needs PySide6, or names a Qt Quick module that isn't installed, install the dashboard's packages, then open it again:
+
+```sh
+sudo apt install python3-pyside6.qtquick qml6-module-qtquick-shapes qml6-module-qtquick-layouts qml6-module-qtquick-window qml6-module-qtquick-controls qt6-wayland
+```
+
+From the tray or the app grid, a notification says the same, at most once a minute. A PySide6 installed with pip, in your home folder or a virtual environment, doesn't count: the `tokenoia` command runs the system Python in isolated mode, which doesn't see it.
+
+On GNOME, Qt draws the dashboard's title bar itself, and `qt6-wayland`, from the line above, gives it GNOME's look. If there is no title bar at all, check that `QT_WAYLAND_DISABLE_WINDOWDECORATION` isn't set, and run `tokenoia dashboard` in a terminal: Qt says "No decoration plugins available" or "Could not create decoration from factory" when it can't draw one.
 
 ## The widget didn't change after an update
 
