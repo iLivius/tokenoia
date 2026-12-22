@@ -148,7 +148,7 @@ class ServiceTrayTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.tray.contents[-1].status, "Passive")
 
     async def test_tray_refresh_reads(self):
-        self.svc._refresh_all()
+        self.svc.refresh_all()
         await wait_until(lambda: self.claude.reads == 1 and self.codex.reads == 1)
 
     async def test_refresh_row_waits_after_a_read(self):
@@ -252,7 +252,7 @@ class ServiceTrayTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_an_accepted_tray_refresh_shows_the_wait_at_once(self):
         # The reads haven't started yet, and a second click would be refused already.
-        self.svc._refresh_all()
+        self.svc.refresh_all()
         self.assertEqual(self.refresh_row(), waiting(2))
         self.assertEqual((self.claude.reads, self.codex.reads), (0, 0))
         self.assertEqual(self.svc.refresh("claude"), (False, 120))
@@ -270,7 +270,7 @@ class ServiceTrayTest(unittest.IsolatedAsyncioTestCase):
         await wait_until(lambda: self.claude.reads == 1)
         self.assertEqual(self.refresh_row(), waiting(2))
         self.assertEqual(svc.refresh("claude"), (False, 120))
-        svc._refresh_all()
+        svc.refresh_all()
         self.assertEqual(self.refresh_row(), waiting(2))
         await reading
         self.assertEqual(self.claude.reads, 1)

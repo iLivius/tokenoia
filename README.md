@@ -42,7 +42,7 @@ enabled = false
 
 A file that Tokenoia made, from the tray's "Settings…" or the dashboard's "Configure Tokenoia…", has the `[codex]` line already. There, remove the `#` from `# enabled = true` and change `true` to `false`; don't add a second `[codex]` line.
 
-From your next login, `tokenoia` alone works too. On KDE, add the widget from the panel's "Add Widgets…". On GNOME, the label appears in the top bar, with Ubuntu's AppIndicators extension.
+From your next login, `tokenoia` alone works too. On KDE, add the widget from the panel's "Add Widgets…". On GNOME, the label appears in the top bar, with Ubuntu's AppIndicators extension; turn on [Tokenoia's own GNOME Shell extension](docs/install.md#the-gnome-shell-extension) and a click on it opens the dashboard.
 
 ## Privacy
 
@@ -63,4 +63,4 @@ The site also has Use, Two machines and Development, and `make docs` serves it l
 
 ## Status
 
-Tokenoia is in early development, for Ubuntu 26.04 (GNOME) and Kubuntu 26.04 (KDE Plasma). It is in daily use on KDE Plasma but hasn't been tried on GNOME yet. It is not affiliated with Anthropic or OpenAI. It is released under the [MIT License](LICENSE).
+Tokenoia is in early development, for Ubuntu 26.04 (GNOME) and Kubuntu 26.04 (KDE Plasma). It is in daily use on KDE Plasma, and works on GNOME too, where it is newer. It is not affiliated with Anthropic or OpenAI. It is released under the [MIT License](LICENSE).

@@ -241,6 +241,8 @@ class MainTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(with_tray=with_tray):
                 env = self.make_env(settings)
                 with (mock.patch.object(service_module.Gio, "bus_get_sync") as bus_get,
+                      mock.patch.object(service_module.Gio, "bus_watch_name_on_connection"),
+                      mock.patch.object(service_module.Gio, "bus_unwatch_name"),
                       mock.patch.object(service_module, "_own_name", mock.AsyncMock(return_value=True)),
                       mock.patch.object(service_module, "DBusNotifier") as notifier,
                       mock.patch.object(service_module, "DBusApi"),
@@ -265,6 +267,8 @@ class MainTest(unittest.IsolatedAsyncioTestCase):
         # No bus and no provider: the bus calls are stand-ins, and the config switches both providers off.
         env = self.make_env()
         with (mock.patch.object(service_module.Gio, "bus_get_sync"),
+              mock.patch.object(service_module.Gio, "bus_watch_name_on_connection") as watch,
+              mock.patch.object(service_module.Gio, "bus_unwatch_name") as unwatch,
               mock.patch.object(service_module, "_own_name", mock.AsyncMock(return_value=True)),
               mock.patch.object(service_module, "DBusNotifier"), mock.patch.object(service_module, "DBusApi"),
               mock.patch.object(service_module, "TrayItem") as tray_item,
@@ -274,3 +278,4 @@ class MainTest(unittest.IsolatedAsyncioTestCase):
                 await service_module._main(env)
         close.assert_awaited_once()
         tray_item.return_value.close.assert_called_once()
+        unwatch.assert_called_once_with(watch.return_value)   # the watch of the GNOME Shell extension's name

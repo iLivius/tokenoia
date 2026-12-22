@@ -702,3 +702,6 @@ The user often runs Tokenoia on both machines at once, with the same accounts. E
 - A window whose reset has passed says "window ended 13:05", without a countdown, on the cards and in the rows, until the next read (7.4).
 - The headline says what is wrong with a provider and leaves the remedy to its card, just below. It says that everything lasts only when both providers have been read and each window is on course to last, those off the glance too, which carry no forecast of their own; of these, an unused one counts as lasting (7.8).
 - On a dial, a per-model window's label takes two lines, and "100%" is drawn smaller, so both stay clear of the ring and its ticks, in the popup too (7.7.6).
+
+**From the user, GNOME, 2026-12-22**
+- Tokenoia has been tried on Ubuntu 26.04's GNOME and works well so far, so the README and the docs no longer call the tray and the dashboard untried. This replaces the rule of 2026-12-20: the step-by-step GNOME check hasn't been run as a whole.

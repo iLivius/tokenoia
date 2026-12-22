@@ -1,10 +1,16 @@
-"""io.github.tokenoia.Service1: the service's D-Bus API, for the panel widget, the tray and the dashboard.
+"""io.github.tokenoia.Service1: the service's D-Bus API, for the panel widget, the tray, the dashboard and Tokenoia's
+GNOME Shell extension.
 
 DBusApi exports the interface on a connection and answers its methods through ApiHandlers (the service). Documents
 travel as JSON text. Logs carry method and error names only, never the documents, offer titles, links or credit ids.
 
 RequestRedeem and ConfirmRedeem answer once their handler finishes, which can take long: callers use a timeout of at
 least 150 s (a restart before the fresh read, two consume timeouts, a restart before the re-read, and a full read).
+
+The GNOME Shell extension shows what the tray item shows: GetTray and TrayChanged carry the tray document
+(tray_view.tray_doc). Its menu's Refresh calls RefreshAll, and its "Settings…" opens the file URI that PrepareSettings
+returns, so the editor starts from GNOME Shell. The extension owns SHELL_EXTENSION_NAME while it runs, and the service
+watches that name to hide its own tray item meanwhile.
 """
 import asyncio
 import json
@@ -22,6 +28,7 @@ log = logging.getLogger(__name__)
 BUS_NAME = "io.github.tokenoia"
 OBJECT_PATH = "/io/github/tokenoia"
 INTERFACE = "io.github.tokenoia.Service1"
+SHELL_EXTENSION_NAME = "io.github.tokenoia.ShellExtension"   # owned by the GNOME Shell extension while it runs
 
 INTROSPECTION_XML = f"""<node>
   <interface name="{INTERFACE}">
@@ -55,10 +62,20 @@ INTROSPECTION_XML = f"""<node>
       <arg name="instance" type="s" direction="in"/>
       <arg name="active" type="b" direction="in"/>
     </method>
+    <method name="GetTray">
+      <arg name="json" type="s" direction="out"/>
+    </method>
+    <method name="RefreshAll"/>
+    <method name="PrepareSettings">
+      <arg name="uri" type="s" direction="out"/>
+    </method>
     <signal name="SnapshotChanged">
       <arg name="json" type="s"/>
     </signal>
     <signal name="EventRaised">
+      <arg name="json" type="s"/>
+    </signal>
+    <signal name="TrayChanged">
       <arg name="json" type="s"/>
     </signal>
   </interface>
@@ -115,6 +132,19 @@ class ApiHandlers(Protocol):
         """Record that a panel widget (instance, from the caller's unique bus name) shows the numbers or stopped."""
         ...
 
+    def get_tray(self) -> dict:
+        """Return the tray document that TrayChanged sent last (tray_view.tray_doc), or the empty one before the
+        first view (tray_view.empty_tray_doc)."""
+        ...
+
+    def refresh_all(self) -> None:
+        """Ask for a read of every provider that is switched on, as the tray's Refresh does."""
+        ...
+
+    def prepare_settings(self) -> str:
+        """Make the settings file from its template if it is missing, and return its file URI."""
+        ...
+
 
 class _InvalidArgs(Exception):
     pass
@@ -143,6 +173,10 @@ class DBusApi:
     def emit_event(self, event: dict) -> None:
         """Emit EventRaised with event as JSON."""
         self._emit("EventRaised", event)
+
+    def emit_tray_changed(self, doc: dict) -> None:
+        """Emit TrayChanged with the tray document as JSON."""
+        self._emit("TrayChanged", doc)
 
     async def cancel_pending(self) -> None:
         """Cancel the redeem calls in flight and wait for them. Each is answered with Failed, "Tokenoia is shutting
@@ -198,6 +232,13 @@ class DBusApi:
                     instance, active = args
                     self._handlers.set_widget_active(sender, instance, active)
                     reply = None
+                case "GetTray":
+                    reply = GLib.Variant("(s)", (_dumps(self._handlers.get_tray()),))
+                case "RefreshAll":
+                    self._handlers.refresh_all()
+                    reply = None
+                case "PrepareSettings":
+                    reply = GLib.Variant("(s)", (self._handlers.prepare_settings(),))
                 case _:   # declared in the XML but not handled here: a bug
                     raise NotImplementedError(method)
         except _InvalidArgs as e:

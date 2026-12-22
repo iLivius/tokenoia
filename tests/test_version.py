@@ -1,5 +1,6 @@
-"""One version, written by hand in tokenoia/__init__.py: pyproject.toml and the Plasma widget's metadata.json repeat
-it, and these tests keep them in step. make install-user adds the commit it installs from, when git can tell."""
+"""One version, written by hand in tokenoia/__init__.py: pyproject.toml, the Plasma widget's metadata.json and the GNOME
+Shell extension's repeat it, and these tests keep them in step. make install-user adds the commit it installs from,
+when git can tell."""
 import io
 import json
 import re
@@ -22,6 +23,10 @@ class VersionTest(unittest.TestCase):
     def test_the_widget_repeats_it(self):
         metadata = json.loads((REPO / "plasmoid" / "io.github.tokenoia" / "metadata.json").read_text())
         self.assertEqual(metadata["KPlugin"]["Version"], tokenoia.__version__)
+
+    def test_the_gnome_extension_repeats_it(self):
+        metadata = json.loads((REPO / "gnome-extension" / "tokenoia@ilivius.github.io" / "metadata.json").read_text())
+        self.assertEqual(metadata["version-name"], tokenoia.__version__)
 
     def test_it_is_a_version(self):
         self.assertRegex(tokenoia.__version__, r"^\d+\.\d+\.\d+$")

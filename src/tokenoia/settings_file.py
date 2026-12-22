@@ -2,7 +2,8 @@
 
 Until Phase 3's settings window exists, this is how a user changes a setting. The template lists every key with its
 default, commented out, so a line only takes effect once the user uncomments it. The table headers stay live: a key
-uncommented under "[codex]" belongs to that table, and an empty table changes nothing.
+uncommented under "[codex]" belongs to that table, and an empty table changes nothing. Tokenoia's GNOME Shell
+extension opens the file itself: the service only makes it (ensure_settings, through PrepareSettings).
 """
 import logging
 import os
@@ -50,19 +51,24 @@ def launch_default(uri: str, token: str | None) -> None:
     Gio.AppInfo.launch_default_for_uri(uri, context)
 
 
+def ensure_settings(path: Path) -> str:
+    """Create path from the template if it is missing, and return its file URI. A failure raises."""
+    if not path.exists():
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            # O_EXCL never overwrites a file that appeared meanwhile.
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            pass
+        else:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(TEMPLATE)
+    return GLib.filename_to_uri(str(path))
+
+
 def open_settings(path: Path, token: str | None, launch: Callable[[str, str | None], None] = launch_default) -> None:
     """Create path from the template if it is missing, then open it. Failures are logged, never raised."""
     try:
-        if not path.exists():
-            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            try:
-                # O_EXCL never overwrites a file that appeared meanwhile.
-                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            except FileExistsError:
-                pass
-            else:
-                with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    f.write(TEMPLATE)
-        launch(GLib.filename_to_uri(str(path)), token)
+        launch(ensure_settings(path), token)
     except Exception as e:   # the path is under the user's home, so only the type is logged
         log.warning("can't open the settings file (%s)", type(e).__name__)
