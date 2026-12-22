@@ -1,11 +1,16 @@
 """make install-user and make uninstall-user, run with HOME set to a temporary folder and a stand-in for systemctl."""
 import os
+import re
+import stat
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
+from tests.test_desktop_entry import BARE, NOTHING, TEMPLATE, WARNING, desktop_entry, gio_command_line
+
 REPO = Path(__file__).resolve().parents[1]
+UI = REPO / "plasmoid" / "io.github.tokenoia" / "contents" / "ui"
 # A systemctl stand-in that logs each call, noting whether the unit file is installed at the time. Like a systemctl
 # that finds no such unit, it fails to disable it.
 RECORDER = """#!/bin/sh
@@ -31,12 +36,15 @@ class InstallTest(unittest.TestCase):
         self.unit = self.home / ".config" / "systemd" / "user" / "tokenoia.service"
         self.desktop = self.home / ".local" / "share" / "applications" / "io.github.tokenoia.desktop"
 
-    def make(self, target, systemctl="true", kpackagetool="true"):
-        # Always a stand-in for kpackagetool6 too: the real one may be installed on the machine that runs the tests.
-        result = subprocess.run(["make", "--no-print-directory", "-C", str(REPO), target, f"SYSTEMCTL={systemctl}",
-                                 f"KPACKAGETOOL={kpackagetool}"], env=self.env, capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return result.stdout
+    def make(self, target, systemctl="true", kpackagetool="true", tree=REPO, status=0):
+        # Always a stand-in for kpackagetool6 too: the real one may be installed on the machine that runs the tests. The
+        # umask is a desktop user's on Ubuntu, under which a file the shell writes is group-writable: the modes the
+        # Makefile sets show. make's status is 2 when a recipe fails.
+        result = subprocess.run(["make", "--no-print-directory", "-C", str(tree), target, f"SYSTEMCTL={systemctl}",
+                                 f"KPACKAGETOOL={kpackagetool}"], env=self.env, capture_output=True, text=True,
+                                umask=0o002)
+        self.assertEqual(result.returncode, status, result.stderr)
+        return result
 
     def test_install_and_uninstall(self):
         stale = self.lib / "tokenoia" / "stale.py"   # left by an earlier install
@@ -45,9 +53,20 @@ class InstallTest(unittest.TestCase):
         self.make("install-user")
         package = self.lib / "tokenoia"
         self.assertFalse(stale.exists())   # replaced, not merged into
-        self.assertEqual(sorted(p.relative_to(package) for p in package.rglob("*")),
+        # The source's files, and the commit when git can tell it (test_the_commit_is_written).
+        self.assertEqual(sorted(p.relative_to(package) for p in package.rglob("*") if p.name != "_build.py"),
                          sorted(p.relative_to(REPO / "src" / "tokenoia") for p in (REPO / "src" / "tokenoia").rglob("*")
                                 if "__pycache__" not in p.parts))
+        # The dashboard's shared QML is relative links to the widget's files (tests/test_shared_qml.py), which wouldn't
+        # reach them from here: the copy holds the files themselves.
+        links = sorted((REPO / "src" / "tokenoia" / "dashboard" / "qml" / "shared").iterdir())
+        self.assertTrue(links)
+        for link in links:
+            with self.subTest(shared=link.name):
+                copy = package / "dashboard" / "qml" / "shared" / link.name
+                self.assertFalse(copy.is_symlink())
+                self.assertEqual(copy.read_bytes(), (UI / link.name).read_bytes())
+        self.assertEqual([p for p in package.rglob("*") if p.is_symlink()], [])
         self.assertTrue(os.access(self.launcher, os.X_OK))
         self.assertTrue(self.launcher.read_text().startswith("#!/usr/bin/python3 -I\n"))
         # -I ignores PYTHONPATH, so the launcher finds the package only through the path it inserts.
@@ -57,7 +76,16 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(self.unit.read_bytes(), (REPO / "data" / "tokenoia.service").read_bytes())
         # An invalid config exits 2, and systemd doesn't restart the service for it: the restart would fail the same.
         self.assertIn("\nRestart=on-failure\nRestartPreventExitStatus=2\n", self.unit.read_text())
-        self.assertEqual(self.desktop.read_bytes(), (REPO / "data" / "io.github.tokenoia.desktop").read_bytes())
+        # A crash loop backs off from 30 s to 10 min, with no start limit: a limit counted restarts made by hand too.
+        self.assertIn("\nRestartSec=30\nRestartSteps=5\nRestartMaxDelaySec=10min\n", self.unit.read_text())
+        self.assertNotIn("StartLimit", self.unit.read_text())
+        # The entry names the launcher by its path, so GLib, and GNOME with it, loads the entry before ~/.local/bin is
+        # on PATH, which it is only from the next login.
+        entry, warning = desktop_entry.render(TEMPLATE.read_text(encoding="utf-8"), str(self.launcher))
+        self.assertIsNone(warning, "the temporary folder's path can't be written in a desktop entry")
+        self.assertEqual(self.desktop.read_bytes(), entry.encode())
+        self.assertEqual(stat.S_IMODE(self.desktop.stat().st_mode), 0o644)
+        self.assertEqual(gio_command_line(self.desktop, NOTHING), f'"{self.launcher}" dashboard')
 
         db = self.home / ".local" / "state" / "tokenoia" / "tokenoia.db"
         db.parent.mkdir(parents=True)
@@ -91,12 +119,100 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(log.read_text().splitlines(), ["-t Plasma/Applet -r io.github.tokenoia"])
 
     def test_widget_skipped_without_kpackagetool(self):
-        out = self.make("install-user", kpackagetool=self.home / "absent")
+        out = self.make("install-user", kpackagetool=self.home / "absent").stdout
         self.assertIn("\nPlasma widget skipped:", out)
         self.assertTrue(self.launcher.exists())
 
+    def test_a_home_with_a_space(self):
+        # Exec quotes the launcher's path, as the Makefile quotes every path: GLib loads the entry with nothing on PATH.
+        home = self.home / "a home"
+        home.mkdir()
+        self.env["HOME"] = str(home)
+        self.make("install-user")
+        desktop = home / ".local" / "share" / "applications" / "io.github.tokenoia.desktop"
+        self.assertEqual(gio_command_line(desktop, NOTHING), f'"{home}/.local/bin/tokenoia" dashboard')
+
+    def test_a_home_with_a_percent_keeps_the_bare_name(self):
+        # A % can't be written in Exec: the install goes on with the bare name, which needs ~/.local/bin on PATH, and
+        # make says so.
+        home = self.home / "100%"
+        home.mkdir()
+        self.env["HOME"] = str(home)
+        result = self.make("install-user")
+        self.assertIn(WARNING + "\n", result.stderr)
+        desktop = home / ".local" / "share" / "applications" / "io.github.tokenoia.desktop"
+        self.assertEqual(desktop.read_bytes(), TEMPLATE.read_bytes())
+        self.assertEqual(gio_command_line(desktop, str(home / ".local" / "bin")), "tokenoia dashboard")
+
+    def test_the_python3_first_on_path_isnt_used(self):
+        # The system Python renders the entry, in isolated mode, as the launcher runs it: a python3 first on PATH, such
+        # as a pyenv or conda shim, may be too old for the tool, or broken.
+        shims = self.home / "shims"
+        shims.mkdir()
+        (shims / "python3").write_text("#!/bin/sh\nexit 1\n")
+        (shims / "python3").chmod(0o755)
+        self.env["PATH"] = f"{shims}{os.pathsep}{self.env['PATH']}"
+        self.make("install-user")
+        self.assertEqual(gio_command_line(self.desktop, NOTHING), f'"{self.launcher}" dashboard')
+        self.assertEqual([p.name for p in self.desktop.parent.iterdir()], [self.desktop.name])
+
+    def test_a_failed_render_keeps_the_earlier_entry(self):
+        # The new entry is written beside the old one and takes its place only once complete. Here the render fails on
+        # a template without the bare Exec line: make stops, the earlier entry stays as it was, and nothing is left
+        # beside it. The tree is the repository's, through links, but for the template.
+        tree = self.home / "tree"
+        for name in ("Makefile", "src/tokenoia", "data/tokenoia.service", "tools/desktop_entry.py"):
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            (tree / name).symlink_to(REPO / name)
+        broken = TEMPLATE.read_text(encoding="utf-8").replace(BARE, "Exec=tokenoia status")
+        (tree / "data" / TEMPLATE.name).write_text(broken, encoding="utf-8")
+        self.desktop.parent.mkdir(parents=True)
+        self.desktop.write_bytes(TEMPLATE.read_bytes())   # an earlier install's entry
+        result = self.make("install-user", tree=tree, status=2)
+        self.assertIn("ValueError: the template has no", result.stderr)
+        self.assertEqual(self.desktop.read_bytes(), TEMPLATE.read_bytes())
+        self.assertEqual([p.name for p in self.desktop.parent.iterdir()], [self.desktop.name])
+
+    def test_uninstall_without_kpackagetool_is_quiet(self):
+        self.make("install-user", kpackagetool=self.home / "absent")
+        result = subprocess.run(["make", "--no-print-directory", "-C", str(REPO), "uninstall-user", "SYSTEMCTL=true",
+                                 f"KPACKAGETOOL={self.home / 'absent'}"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("Error", result.stderr)
+        self.assertNotIn("absent", result.stdout + result.stderr)
+
+    def test_the_commit_is_written(self):
+        self.make("install-user")
+        build = self.lib / "tokenoia" / "_build.py"
+        git = subprocess.run(["git", "-C", str(REPO), "describe", "--always", "--dirty"], env=self.env,
+                             capture_output=True, text=True)
+        if git.returncode != 0:   # no git, or one that won't read this tree: the install goes on without
+            self.assertFalse(build.exists())
+            return
+        commit = re.sub(r"[^A-Za-z0-9._+-]", "", git.stdout)
+        self.assertEqual(build.read_text(), f'COMMIT = "{commit}"\n')
+
+    def test_path_hint(self):
+        bin_dir = self.home / ".local" / "bin"
+        self.env["PATH"] = "/usr/bin:/bin"   # as in a session that started before the folder existed
+        self.assertIn(f"{bin_dir} isn't on your PATH yet", self.make("install-user").stdout)
+        self.env["PATH"] = f"{bin_dir}:/usr/bin:/bin"
+        self.assertNotIn("PATH", self.make("install-user").stdout)
+
 
 class UnitTest(unittest.TestCase):
+    def test_the_session_path_is_kept(self):
+        # The service gets the session's PATH, nvm's folder and the like included; it adds the folders it needs itself
+        # (service.with_service_path).
+        unit = (REPO / "data" / "tokenoia.service").read_text()
+        self.assertNotIn("Environment=PATH", unit)
+
+    def test_stop_timeout(self):
+        # The service stops its helpers within 3.5 s (claude_helper.SHUTDOWN_STOP_TIMEOUT + TERM_TIMEOUT); 15 s leaves
+        # room for a read in progress to be cancelled, where 90 s held up a systemctl stop for a minute and a half.
+        unit = (REPO / "data" / "tokenoia.service").read_text()
+        self.assertIn("\nTimeoutStopSec=15\n", unit)
+
     def test_service_stops_before_the_session_bus(self):
         # When the user manager exits, at logout or shutdown, it stops units in parallel unless they are ordered. The
         # session bus then went a second into Tokenoia's own stop, and closed its connection halfway. Ordered after

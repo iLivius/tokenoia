@@ -28,6 +28,14 @@ class MakeDocsCheckTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue(result.stdout.startswith(HINT + "\n"), result.stdout)
 
+    def test_docs_without_mkdocs_gives_the_hint(self):
+        env = {k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MAKELEVEL", "MFLAGS", "MKDOCS")}
+        result = subprocess.run(["make", "--no-print-directory", "-C", str(REPO), "docs", "MKDOCS=/nonexistent/mkdocs"],
+                                env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, HINT + "\n")
+        self.assertNotIn("Error 127", result.stderr)
+
     def test_ci_checks_docs_strictly(self):
         text = CI.read_text()
         self.assertIn("run: make docs-check DOCS_STRICT=1\n", text)

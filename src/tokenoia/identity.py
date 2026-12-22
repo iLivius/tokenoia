@@ -1,7 +1,9 @@
 """Hashed identities: an id for this machine, and keys for accounts.
 
-Both are salted SHA-256 hashes cut to 16 hex characters, so the raw values are never stored or shared.
+Both are SHA-256 hashes with a fixed prefix, not salted, cut to 16 hex characters, so the raw values are never
+stored or shared.
 """
+import os
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
@@ -24,7 +26,9 @@ def machine_id(path: Path = Path("/etc/machine-id"), fallback: Path | None = Non
         if not contents:
             contents = uuid4().hex.encode()
             fallback.parent.mkdir(mode=0o700, parents=True, exist_ok=True)   # the state folder, private
-            fallback.write_bytes(contents + b"\n")
+            fd = os.open(fallback, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC, 0o600)
+            with os.fdopen(fd, "wb") as f:
+                f.write(contents + b"\n")
     return sha256(b"tokenoia:" + contents).hexdigest()[:16]
 
 

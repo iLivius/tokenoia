@@ -17,6 +17,12 @@ Item {
     implicitHeight: row.height + 12
     height: implicitHeight
 
+    TextMetrics {
+        id: whole
+        font: words.font
+        text: root.sentence
+    }
+
     Row {
         id: row
         y: 12
@@ -37,6 +43,7 @@ Item {
                 visible: root.look !== "bars"
                 anchors.verticalCenter: parent.verticalCenter
                 width: 10; height: 9
+                preferredRendererType: Shape.CurveRenderer
                 ShapePath {
                     fillColor: root.pal.pace
                     strokeColor: "transparent"
@@ -48,9 +55,11 @@ Item {
             }
         }
         Text {
+            id: words
             width: parent.width - 10 - 7
             wrapMode: Text.WordWrap
-            text: root.sentence
+            // Where the two sentences don't fit on one line, each takes its own, rather than leave a last word alone.
+            text: whole.advanceWidth > width ? root.sentence.replace(". ", ".\n") : root.sentence
             textFormat: Text.PlainText
             font.pixelSize: 11
             color: root.pal.mu

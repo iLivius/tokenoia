@@ -33,6 +33,80 @@ TestCase {
         compare(make({used: -5}).valueAngle, 150)
     }
 
+    // The label under the digits: 11 px on the widget's 104 px dials and smaller ones, in step with larger ones.
+    function test_label_size() {
+        for (var c of [[104, 11], [60, 11], [132, 14]]) {
+            var d = make({size: c[0], face: true, ticks: true, used: 34, label: "5h"})
+            var label = null
+            for (var i = 0; i < d.children.length; i++)
+                if (d.children[i].text === "5h")
+                    label = d.children[i]
+            verify(label !== null, "size " + c[0])
+            compare(label.font.pixelSize, c[1], "size " + c[0])
+        }
+    }
+
+    // The first item under item for which test holds, or null.
+    function under(item, test) {
+        if (test(item))
+            return item
+        for (var i = 0; i < item.children.length; i++) {
+            var found = under(item.children[i], test)
+            if (found)
+                return found
+        }
+        return null
+    }
+
+    // A per-model window's long name stays inside the face, and its two windows still read apart.
+    function test_long_labels_stay_in_the_dial() {
+        for (var size of [104, 132]) {
+            for (var name of ["weekly · Sonnet", "GPT-5.3-Codex-Spark · 5-hour", "GPT-5.3-Codex-Spark · Weekly"]) {
+                var d = make({size: size, face: true, ticks: true, used: 85, label: name})
+                var label = under(d, function (i) { return /Sonnet|Spark/.test(i.text || "") })
+                verify(label !== null, name)
+                verify(label.contentWidth <= size * 0.82 + 1, name + " at " + size + " px: " + label.contentWidth)
+                verify(!label.truncated, name)
+                verify(label.y + label.height <= size, name + " at " + size + " px ends inside the face")
+            }
+        }
+    }
+
+    // "100%" fits between the ticks at 0 and 100, whose inner ends lie at 30 degrees below the centre's level.
+    function test_a_full_dials_digits_clear_the_ticks() {
+        for (var size of [104, 132]) {
+            var d = make({size: size, face: true, ticks: true, used: 100})
+            var digits = under(d, function (i) { return /^100</.test(i.text || "") })
+            verify(digits !== null)
+            var inner = d.r - d.sw / 2 - 2 - size * 0.07
+            var gap = 2 * inner * Math.cos(Math.PI / 6)
+            verify(digits.implicitWidth <= gap + 2, size + " px: " + digits.implicitWidth + " in " + gap)
+        }
+    }
+
+    // Without a reset time there is no pace, and nothing of its marker cuts into the amber band at 3 o'clock.
+    function test_no_pace_leaves_the_band_whole() {
+        var d = make({size: 132, face: true, ticks: true, used: 0, pace: null, thresholds: [80, 95]})
+        waitForRendering(d)
+        var shot = grabImage(d)
+        var x = Math.round(d.c + d.r + d.sw / 2 + 2.5) - 1
+        var amber = shot.pixel(x, 56)   // on the band, clear of 3 o'clock
+        for (var y = 60; y <= 72; y++) {
+            var p = shot.pixel(x, y)
+            verify(Math.abs(p.r - amber.r) + Math.abs(p.g - amber.g) + Math.abs(p.b - amber.b) < 0.45,
+                   "x " + x + ", y " + y + ": " + p + ", the band " + amber)
+        }
+    }
+
+    // Qt smooths a rotated Rectangle only when asked: without it the ticks are steps on a real graphics card.
+    function test_ticks_are_smooth() {
+        var d = make({size: 132, face: true, ticks: true, used: 34})
+        var ticks = d.children.filter(function (i) { return i.major !== undefined })
+        compare(ticks.length, 11)
+        for (var t of ticks)
+            verify(t.antialiasing)
+    }
+
     function test_pace_angle() {
         compare(make({used: 10, pace: null}).paceAngle, null)
         fuzzyCompare(make({used: 10, pace: 46}).paceAngle, 260.4, 1e-9)

@@ -35,6 +35,10 @@ class TimeutilTest(unittest.TestCase):
     def test_formatting(self):
         dt = datetime(2026, 12, 10, 22, 0, tzinfo=UTC)
         self.assertEqual(format_local(dt, ZoneInfo("Europe/Berlin")), "Thu 10 Dec 23:00")
+        self.assertEqual(format_local(dt, ZoneInfo("Europe/Berlin"), year=True), "Thu 10 Dec 2026 23:00")
+        # The year is the zone's: 23:30 UTC on 31 Dec is already New Year in Berlin.
+        self.assertEqual(format_local(datetime(2026, 12, 31, 23, 30, tzinfo=UTC), BERLIN, year=True),
+                         "Fri 01 Jan 2027 00:30")
         self.assertEqual(format_utc(dt), "22:00 UTC")
         for delta, text in [(timedelta(days=3), "3 d"), (timedelta(days=2, hours=4, minutes=5), "2 d 4 h"),
                             (timedelta(days=2, hours=15, minutes=30), "2 d 15 h"), (timedelta(hours=1), "1 h"),

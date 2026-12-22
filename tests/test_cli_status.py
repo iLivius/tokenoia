@@ -6,13 +6,16 @@ import os
 import tempfile
 import time
 import unittest
-from datetime import UTC, datetime
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from tokenoia.cli import format_status, main
-from tokenoia.paths import config_path, state_json_path
+from tokenoia.model import Offer, Provider, snapshot_from_dict
+from tokenoia.paths import config_path, db_path, state_json_path
 from tokenoia.state_doc import write_state_json
+from tokenoia.store import Store
 from tokenoia.timeutil import FakeClock, parse_iso
 
 NOW = datetime(2026, 11, 28, 10, 5, tzinfo=UTC)
@@ -69,6 +72,19 @@ class CliStatusTest(unittest.TestCase):
         code = main(list(argv), **{"clock": FakeClock(NOW), "env": self.env, "out": out, "err": err, **kw})
         return code, out.getvalue(), err.getvalue()
 
+    def fill_db(self):
+        """Store DOC's readings, with the Codex read's credits, and its offer, as the service keeps them in the
+        database: a service that read both providers, then stopped."""
+        with closing(Store(db_path(self.env))) as store:
+            for name, section in DOC["providers"].items():
+                snapshot = snapshot_from_dict({**section, "provider": name})
+                store.add_snapshot(snapshot)
+                if snapshot.credits is not None:
+                    store.sync_credits(snapshot.credits, snapshot.taken_at)
+            for o in DOC["offers"]:
+                store.add_offer(Offer(o["id"], Provider(o["provider"]), o["title"], parse_iso(o["expires_at"]),
+                                      o["link"], o["used"], NOW, "m1"))
+
     def test_format_status_fixture(self):
         self.assertEqual(format_status(DOC, NOW, BERLIN), EXPECTED)
 
@@ -96,6 +112,18 @@ class CliStatusTest(unittest.TestCase):
             "key": "codex:300", "kind": "5h", "label": "5-hour", "used_percent": 104.0,
             "resets_at": "2026-11-28T09:00:00Z", "duration_minutes": 300, "is_headline": True}]), NOW, BERLIN)
         self.assertIn("  5-hour       100 %   window ended; the next one starts with your next message", out)
+
+    def test_long_labels_keep_the_columns(self):
+        # A label longer than 12 characters, such as one Codex gives a model's own limit, pushes the column for all.
+        windows = [{"key": "codex:300", "kind": "5h", "label": "5-hour", "used_percent": 22.0,
+                    "resets_at": "2026-12-03T12:00:00Z", "duration_minutes": 300, "is_headline": True},
+                   {"key": "gpt-5.3-codex-spark:10080", "kind": "weekly", "label": "GPT-5.3-Codex-Spark · Weekly",
+                    "used_percent": 3.0, "resets_at": "2026-12-07T19:00:00Z", "duration_minutes": 10080,
+                    "is_headline": False}]
+        out = format_status(doc_with(codex_windows=windows), NOW, BERLIN)
+        self.assertIn("  5-hour                         22 %   resets Thu 03 Dec 13:00\n"
+                      "  GPT-5.3-Codex-Spark · Weekly    3 %   resets Mon 07 Dec 20:00\n", out)
+        self.assertIn("  5-hour        34 %   resets Sat 28 Nov 14:05\n", out)   # each provider has its own
 
     def test_age_unknown(self):
         out = format_status(doc_with(claude_data_as_of=None), NOW, BERLIN)
@@ -136,6 +164,20 @@ class CliStatusTest(unittest.TestCase):
         doc = doc_with()
         doc["providers"]["codex"]["credits_available"] = 0
         self.assertNotIn("Reset credits", format_status(doc, NOW, BERLIN))
+
+    def test_an_expired_credit_is_never_the_next(self):
+        # A saved document can be weeks old. A credit whose expiry has passed is left out, as the view (the dashboard)
+        # leaves it out; the count stays the service's own. DOC's credits expire on 2 and 20 Dec.
+        between = datetime(2026, 12, 5, tzinfo=UTC)
+        self.assertIn("  Reset credits: 2 available, next expires Sun 20 Dec 21:30 (20:30 UTC)\n",
+                      format_status(DOC, between, BERLIN))
+        after = datetime(2026, 12, 22, 9, 0, tzinfo=UTC)
+        self.assertIn("  Reset credits: 2 available\n", format_status(DOC, after, BERLIN))
+        # The service stopped on 28 Nov, and status reads the database three weeks later.
+        self.fill_db()
+        code, out, _ = self.cli("status", bus_call=raise_connection_error, clock=FakeClock(after))
+        self.assertEqual(code, 0)
+        self.assertIn("  Reset credits: 2 available\n", out)
 
     def test_json_mode(self):
         code, out, _ = self.cli("status", "--json", bus_call=lambda m, a: json.dumps(DOC))
@@ -189,6 +231,52 @@ class CliStatusTest(unittest.TestCase):
         code, out, _ = self.cli("status", bus_call=raise_connection_error)
         self.assertEqual(out.splitlines()[0], "(Tokenoia isn't running; showing data saved 5 min ago)")
 
+    def test_status_from_the_database_after_a_reboot(self):
+        # A reboot emptied the runtime folder, and state.json with it; the database keeps the readings.
+        self.fill_db()
+        later = FakeClock(NOW + timedelta(hours=2))
+        code, out, err = self.cli("status", bus_call=raise_connection_error, clock=later)
+        self.assertEqual((code, err), (0, ""))
+        # N counts from the newest reading: Codex's, at 10:04.
+        first, rest = out.split("\n", 1)
+        self.assertEqual(first, "(Tokenoia isn't running; showing data saved 2 h 1 min ago)")
+        self.assertIn("Claude (max) · as of 2 h 3 min ago\n", rest)
+        self.assertIn("  [a1b2c3d4] Claude: Free full reset · expires", rest)
+        _, out, _ = self.cli("status", "--json", bus_call=raise_connection_error, clock=later)
+        self.assertEqual(rest, format_status(json.loads(out), later.now()))   # the two forms show the same document
+
+    def test_json_from_the_database_is_stale(self):
+        self.fill_db()
+        code, out, err = self.cli("status", "--json", bus_call=raise_connection_error)
+        got = json.loads(out)
+        self.assertEqual((code, err, got["stale"], got["generated_at"]), (0, "", True, "2026-11-28T10:04:00Z"))
+        self.assertEqual(got["providers"], {name: {**section, "last_good": None}
+                                            for name, section in DOC["providers"].items()})
+        self.assertEqual((got["offers"], got["warnings"]), (DOC["offers"], []))
+        self.assertIsInstance(got["view"], dict)
+
+    def test_the_database_wins_over_state_json(self):
+        # The service wrote state.json and stopped. An offer added with the CLI since then is in the database alone.
+        write_state_json(self.state_json, DOC)
+        self.fill_db()
+        code, _, _ = self.cli("offers", "add", "--provider", "codex", "--title", "Later offer",
+                              "--expires", "2026-12-12T22:00Z")
+        self.assertEqual(code, 0)
+        code, out, _ = self.cli("status", bus_call=raise_connection_error)
+        self.assertEqual(code, 0)
+        self.assertIn("] Codex: Later offer · expires", out)
+        code, out, _ = self.cli("status", "--json", bus_call=raise_connection_error)
+        self.assertEqual([o["title"] for o in json.loads(out)["offers"]], ["Free full reset", "Later offer"])
+
+    def test_status_from_the_database_with_an_invalid_config(self):
+        path = self.write_config('role = "boss"\n')
+        self.fill_db()
+        for argv in (("status",), ("status", "--json")):
+            with self.subTest(argv=argv):
+                code, out, err = self.cli(*argv, bus_call=raise_connection_error)
+                self.assertEqual((code, err), (0, f'{path}: role must be "primary" or "secondary"\n'))
+                self.assertIn("Free full reset", out)   # read with the defaults, the data still shows
+
     def test_nothing_available(self):
         for argv in (("status",), ("status", "--json")):
             with self.subTest(argv=argv):
@@ -196,6 +284,31 @@ class CliStatusTest(unittest.TestCase):
                 self.assertEqual((code, out), (1, ""))
                 self.assertIn("Tokenoia isn't running and has no saved data. Start it with: "
                               "systemctl --user start tokenoia", err)
+                self.assertFalse(db_path(self.env).parent.exists())   # no database, nor its folder, made on the way
+
+    def test_an_empty_database_is_no_saved_data(self):
+        # A fresh install: `tokenoia offers list` made the database before the service ever ran. Nothing in it is
+        # saved data, nor could date the "saved N ago" line, so status says so, with the hint, as without a database.
+        self.assertEqual(self.cli("offers", "list")[:2], (0, "No offers\n"))
+        self.assertTrue(db_path(self.env).exists())
+        later = FakeClock(NOW + timedelta(days=3))
+        for argv in (("status",), ("status", "--json")):
+            with self.subTest(argv=argv):
+                code, out, err = self.cli(*argv, bus_call=raise_connection_error, clock=later)
+                self.assertEqual((code, out, err), (1, "", "Tokenoia isn't running and has no saved data. Start it "
+                                                         "with: systemctl --user start tokenoia\n"))
+
+    def test_state_json_stands_in_for_an_empty_database(self):
+        # The service wrote state.json and stopped; the database was deleted since, and made again empty.
+        write_state_json(self.state_json, {**DOC, "generated_at": "2026-11-28T10:00:00Z"})
+        self.assertEqual(self.cli("offers", "list")[:2], (0, "No offers\n"))
+        code, out, _ = self.cli("status", bus_call=raise_connection_error)
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines()[:2], ["(Tokenoia isn't running; showing data saved 5 min ago)",
+                                                "Claude (max) · as of 3 min ago"])
+        code, out, _ = self.cli("status", "--json", bus_call=raise_connection_error)
+        got = json.loads(out)
+        self.assertEqual((code, got["generated_at"], got["providers"]), (0, "2026-11-28T10:00:00Z", DOC["providers"]))
 
     def test_unexpected_errors_are_one_line(self):
         def boom(method, args):
@@ -214,8 +327,24 @@ class CliStatusTest(unittest.TestCase):
         calls = []
         answers = {("claude",): (True, 0), ("codex",): (False, 40)}
         code, out, _ = self.cli("refresh", bus_call=lambda m, a: calls.append((m, a)) or answers[a])
-        self.assertEqual(calls, [("Refresh", ("claude",)), ("Refresh", ("codex",))])
+        # A refusal also reads the document, for a problem the wait won't fix (there is none here).
+        self.assertEqual(calls, [("Refresh", ("claude",)), ("Refresh", ("codex",)), ("GetSnapshot", ())])
         self.assertEqual(out, "Refreshing Claude…\nCodex can't be refreshed yet; try again in 40 s.\n")
+
+    def test_refresh_says_what_a_wait_wont_fix(self):
+        # Codex isn't installed: waiting for the next refresh changes nothing, so the problem is what's printed.
+        message = ("No Codex found; if you don't use it, set enabled = false under [codex]. If you do, point binary "
+                   "under [codex] in config.toml at your copy.")
+        doc = doc_with()
+        doc["providers"]["codex"]["health"] = {"ok": False, "code": "no-binary", "message": message, "retry_at": None}
+        answers = {"Refresh": (False, 40), "GetSnapshot": json.dumps(doc)}
+        code, out, _ = self.cli("refresh", "codex", bus_call=lambda m, a: answers[m])
+        self.assertEqual((code, out), (0, f"Codex: {message}\n"))
+        # Any other problem, or none, keeps the wait.
+        doc["providers"]["codex"]["health"]["code"] = "unavailable"
+        answers["GetSnapshot"] = json.dumps(doc)
+        self.assertEqual(self.cli("refresh", "codex", bus_call=lambda m, a: answers[m])[1],
+                         "Codex can't be refreshed yet; try again in 40 s.\n")
 
     def test_refresh_without_service(self):
         code, out, err = self.cli("refresh", bus_call=raise_connection_error)

@@ -95,10 +95,44 @@ TestCase {
         verify(hasText(l, "Reset credits and offers"))
     }
 
+    // The chips end at the list's right edge, and the titles start on one line, whichever glyph is before them.
+    function test_items_line_up() {
+        var items = sampleView().items
+        verify(items.some(function (i) { return i.kind === "offer" }), "an offer's glyph")
+        verify(items.some(function (i) { return i.kind !== "offer" }), "a credit's glyph")
+        var l = createTemporaryObject(itemsC, tc, {items: items, pal: tc.pal, nowMs: tc.nowMs})
+        var titles = []
+        for (var i = 0; i < items.length; i++) {
+            var row = l.rowAt(i)
+            fuzzyCompare(row.chip.x + row.chip.width, l.width, 0.5, "chip " + i)
+            titles.push(row.children[1].x)
+        }
+        for (var x of titles)
+            compare(x, titles[0])
+    }
+
+    // Where the sentence doesn't fit on one line, each of its two parts takes its own: no last word alone.
+    function test_legend_breaks_between_its_sentences() {
+        var l = createTemporaryObject(legendC, tc, {pal: tc.pal, look: "cockpit", width: 2000})
+        var words = null
+        function find(item) {
+            if (/^Even pace/.test(item.text || ""))
+                words = item
+            for (var i = 0; i < item.children.length; i++)
+                find(item.children[i])
+        }
+        find(l)
+        compare(words.lineCount, 1)
+        l.width = words.implicitWidth + 17 - 10   // 10 px short, as in the dashboard's opening width
+        compare(words.lineCount, 2)
+        compare(words.text, "Even pace: how much of the window has passed.\n"
+                            + "Past this mark, you'll run out before the reset.")
+    }
+
     function test_legend_text() {
         var sentence = "Even pace: how much of the window has passed. Past this mark, you'll run out before the reset."
-        verify(hasText(createTemporaryObject(legendC, tc, {pal: tc.pal, look: "cockpit"}), sentence))
-        verify(hasText(createTemporaryObject(legendC, tc, {pal: tc.pal, look: "bars"}), sentence))
+        for (var look of ["cockpit", "bars"])
+            verify(hasText(createTemporaryObject(legendC, tc, {pal: tc.pal, look: look, width: 2000}), sentence))
     }
 
     // The texts of the shown Texts under item.

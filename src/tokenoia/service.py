@@ -5,6 +5,7 @@ asyncio runs on GLib's default main context, so the read loops, the minute ticks
 D-Bus traffic of the notifier and the API, and the shared folder's file monitor share one loop.
 """
 import asyncio
+import json
 import logging
 import math
 import os
@@ -13,19 +14,20 @@ import sys
 import time
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from dataclasses import replace
-from datetime import datetime, timedelta, tzinfo
+from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any
 
 from gi.events import GLibEventLoop
 from gi.repository import Gio, GLib
 
-from tokenoia import APP_ID, __version__
+from tokenoia import APP_ID, __version__, full_version
 from tokenoia.claude_copies import ClaudeCopies
 from tokenoia.config import Config, ConfigError, load_config
 from tokenoia.dbus_api import DBusApi
 from tokenoia.gate import DeliveryGate, log_key
 from tokenoia.identity import machine_id
+from tokenoia.launcher import DashboardOpener
 from tokenoia.model import (HEALTH_OK, Credit, Event, Health, Provider, ProviderSnapshot, snapshot_from_dict,
                             snapshot_to_dict)
 from tokenoia.notification import Notification
@@ -36,7 +38,7 @@ from tokenoia.providers.claude_provider import ClaudeProvider
 from tokenoia.providers.codex_parse import parse_rate_limits
 from tokenoia.providers.codex_provider import CodexProvider
 from tokenoia.providers.codex_redeem import Redeemer
-from tokenoia.scheduler import Backoff, cadence_for, codex_is_active, manual_refresh_gap
+from tokenoia.scheduler import Backoff, cadence_for, cadence_notes, codex_is_active, manual_refresh_gap
 from tokenoia.sentinel import Sentinel, event_notification
 from tokenoia.settings_file import open_settings
 from tokenoia.shared import HEARTBEAT_EVERY, SharedSync, is_shared_name
@@ -44,7 +46,7 @@ from tokenoia.state_doc import build_state, write_state_json
 from tokenoia.store import SNOOZE, Store
 from tokenoia.timeutil import Clock, SystemClock, parse_iso, to_iso
 from tokenoia.tray import TrayItem
-from tokenoia.tray_view import tray_content
+from tokenoia.tray_view import refresh_row, tray_content
 from tokenoia.widgets import WidgetPresence
 
 log = logging.getLogger(__name__)
@@ -60,10 +62,13 @@ CODEX_UPDATE_GAP = timedelta(seconds=60)   # the least time between reads that a
 FRESH_INVENTORY = timedelta(minutes=5)     # a credit reminder wants a full Codex read at most this old
 ACTIVITY_SPAN = timedelta(minutes=15)      # the samples that tell whether Codex is in use
 NO_TRAY_GRACE = timedelta(seconds=60)      # how long a host may take to show up before "no tray" is said
+# The command, not the Extensions app, which Ubuntu doesn't install by default. It ends the text: no full stop to copy.
 NO_TRAY = Notification("no-tray", "No tray found",
-                       "Tokenoia can't show its tray item. To see it in the top bar, switch on Ubuntu AppIndicators "
-                       "in the Extensions app, then log out and back in.")
+                       "Tokenoia can't show its tray item. To see it in the top bar, turn on Ubuntu AppIndicators "
+                       "with this command, then log out and back in: gnome-extensions enable "
+                       "ubuntu-appindicators@ubuntu.com")
 EVENT_TTL = timedelta(hours=6)             # an event notification not shown by then is dropped
+_NEVER = datetime.max.replace(tzinfo=UTC)  # the expiry of one that waits for something else to drop it
 
 
 class Service:
@@ -71,7 +76,8 @@ class Service:
 
     Reads (read_now) run one at a time per provider; each is stored, goes through the sentinel, and ends in state.json
     and the API's signals, except a failure held back for a second read (_hold_back). A read loop per provider runs
-    from start() to close(), and the minute tick wakes it.
+    from start() to close(), and the minute tick wakes it. Between reads, a tick publishes what changed without one,
+    such as an offer added with the CLI (_publish_if_changed).
     claude, codex, redeemer and binaries are left out for a provider switched off in config, whatever is passed.
     binaries goes to ClaudeCopies, which scans with it at the first tick and then hourly; resolve_claude_binary() and
     warnings() ask it.
@@ -94,7 +100,8 @@ class Service:
                  binaries: Callable[[], list[FoundBinary]] | None = None, state_json: Path | None = None,
                  machine_id: str = "", desktop: str = "",
                  presence_watch: Callable[[str, Callable[[], None]], int] | None = None,
-                 presence_unwatch: Callable[[int], None] | None = None) -> None:
+                 presence_unwatch: Callable[[int], None] | None = None,
+                 open_dashboard: Callable[[str | None], None] | None = None) -> None:
         self._config = config
         self._store = store
         self._clock = clock
@@ -108,7 +115,10 @@ class Service:
         self._state_json = state_json
         self._machine_id = machine_id
         self._desktop = desktop
+        self._open_dashboard = open_dashboard
         self.tray: TrayItem | None = None   # assigned after construction by run_service, unless tray_show is "never"
+        self._tray_timer: asyncio.TimerHandle | None = None   # the tray refresh due when the Refresh row's wait ends
+        self._published: str | None = None   # the _between_reads of the last document published; None before one
         self._started_at: datetime | None = None
         # Without watch functions, a widget's claim lasts until it says false or lets it lapse.
         self._presence = WidgetPresence(presence_watch or (lambda sender, on_vanished: 0),
@@ -116,6 +126,8 @@ class Service:
                                         lambda active: self._refresh_tray(self._clock.now()))
         self._sentinel = Sentinel(config.thresholds)
         self._cadence = cadence_for(config)
+        for note in cadence_notes(config):
+            log.warning("%s", note)
         self._gate = DeliveryGate(config, store, notifier, tz, shared)
         self._last_beat: datetime | None = None
         self._last_tick: tuple[datetime, float] | None = None   # (wall time, monotonic time) at the last tick
@@ -126,6 +138,7 @@ class Service:
         self._read_end: dict[Provider, datetime] = {}   # when this run's latest read ended
         self._next_due: dict[Provider, datetime] = {}
         self._retry_pending: dict[Provider, datetime] = {}   # a held-back failure's second read: when it is due
+        self._refresh_accepted: dict[Provider, datetime] = {}   # when refresh() last accepted one, in this run
         self._wake = {p: asyncio.Event() for p in Provider}
         self._backoff = {CLAUDE: self._claude_backoff(), CODEX: Backoff(self._cadence.codex_idle)}
         self._codex_full_wanted = True   # a full read at startup, and after a sign-in
@@ -134,7 +147,7 @@ class Service:
         self._forced_full: asyncio.Task | None = None   # the full read a credit reminder waits for
         self._forced_full_end: datetime | None = None
         self._copies = ClaudeCopies(binaries if config.claude_enabled else None, config.claude_binary, clock,
-                                    self._spawn, lambda: self._publish(self._clock.now()))
+                                    self._spawn, lambda: self._publish_if_changed(self._clock.now()))
         # Tasks, and shutdown
         self._loops: list[asyncio.Task] = []
         self._tasks: set[asyncio.Task] = set()
@@ -169,8 +182,8 @@ class Service:
 
     def tick(self) -> list[Notification]:
         """Catch a resume, prune daily, scan for Claude Code copies hourly, deliver what is due, wake the read loops,
-        push to the shared folder and let the widget claims that weren't renewed lapse. Return the notifications sent
-        in this tick."""
+        push to the shared folder, let the widget claims that weren't renewed lapse, and publish what changed between
+        reads, such as an offer added with the CLI (_publish_if_changed). Return the notifications sent in this tick."""
         now = self._clock.now()
         self._check_resume(now)
         if self._last_prune is not None and not timedelta(0) <= now - self._last_prune < PRUNE_EVERY:
@@ -187,7 +200,7 @@ class Service:
             else:
                 self._shared.push()
         self._presence.expire(self._monotonic())
-        self._refresh_tray(now)   # the tray item's tooltip countdowns move with the clock
+        self._publish_if_changed(now)   # else it refreshes the tray item, whose tooltip countdowns move with the clock
         return sent
 
     async def read_now(self, provider: Provider, with_credit_details: bool = False) -> ProviderSnapshot:
@@ -227,26 +240,15 @@ class Service:
         return self._store.history(Provider(provider), window_key, since)
 
     def refresh(self, provider: str) -> tuple[bool, int]:
-        """Start a read now, a full one for Codex, unless one came too recently: then return (False, the seconds left).
-
-        Claude waits manual_refresh_gap after its last read started, and for the end of a rate-limit lockout (the
-        retry_at of a rate-limited health); the error backoff doesn't hold a refresh back, so a read right after
-        tokenoia login claude works. Codex waits CODEX_REFRESH_GAP after its last read started. A switched-off
-        provider answers (False, 0).
-        """
+        """Start a read now, a full one for Codex, unless one came too recently: then return (False, the seconds left),
+        the wait that _refresh_wait gives. A switched-off provider answers (False, 0)."""
         p = Provider(provider)
         if self._reader(p) is None:
             return False, 0
         now = self._clock.now()
-        waits = [timedelta(0)]
-        started = self._meta_time(f"last_read_started:{p}")
-        if started is not None:
-            waits.append(min(started, now) + self._refresh_gap(p) - now)
-        latest = self._store.latest_snapshot(p) if p is CLAUDE else None
-        if latest is not None and latest.health.code == "rate-limited" and latest.health.retry_at is not None:
-            waits.append(latest.health.retry_at - now)
-        if (wait := max(waits)) > timedelta(0):
+        if (wait := self._refresh_wait(p, now)) > timedelta(0):
             return False, math.ceil(wait.total_seconds())
+        self._refresh_accepted[p] = now
         self._spawn(self._refresh(p))
         return True, 0
 
@@ -280,17 +282,25 @@ class Service:
     def on_action(self, key: str, action_id: str, token: str | None) -> None:
         """Handle the action the user picked on the notification with this key.
 
-        "snooze-1h" brings the reminder back in an hour. "default", a click on the notification itself, does nothing
-        yet. token is the activation token the notification server sent along, or None.
+        "snooze-1h" brings the reminder back in an hour. "default", a click on the notification itself, opens the
+        dashboard through open_dashboard(token), when the service has one; a failure there is logged by type. token is
+        the activation token the notification server sent along, or None.
         """
         if action_id == "snooze-1h":
             until = self._clock.now() + SNOOZE
             self._store.snooze(key, until)
             log.info("Snoozed %s until %s", log_key(key), to_iso(until))
+        elif action_id == "default":
+            if self._open_dashboard is not None:
+                try:
+                    self._open_dashboard(token)
+                except Exception as e:
+                    log.warning("Opening the dashboard failed (%s)", type(e).__name__)
 
     async def close(self) -> None:
-        """Stop for shutdown: the read loops; then the API, unexported before its redeem calls are cancelled and
-        answered; then every read and task in flight; then claude.close() and codex.close() together.
+        """Stop for shutdown: the tray refresh still to come and the read loops; then the API, unexported before its
+        redeem calls are cancelled and answered; then every read and task in flight; then claude.close() and
+        codex.close() together.
 
         It runs to its end even when the caller is cancelled, since a provider whose close() is cut short leaves
         children that asyncio would kill. A failed close() is logged by type. Nothing read once it has begun is
@@ -313,11 +323,15 @@ class Service:
 
     async def _read(self, p: Provider, full: bool) -> ProviderSnapshot:
         """Read p and run the result through the flow, unless _hold_back holds it back. While closing, the snapshot is
-        neither stored nor notified."""
+        neither stored nor notified.
+
+        refresh() counts the wait from the read's start, so the tray's Refresh row shows it from then: during the read,
+        and after a failure held back, which publishes nothing."""
         started = self._clock.now()
         prev = self._store.latest_snapshot(p)
         prev_ok = self._store.latest_snapshot(p, healthy_only=True)
         self._store.set_meta(f"last_read_started:{p}", to_iso(started))
+        self._refresh_tray(started)
         try:
             if p is CODEX:
                 await self._codex.maybe_restart()
@@ -364,6 +378,8 @@ class Service:
         events = self._sentinel.observe(prev, snapshot, new, prev_ok, first_inventory)
         for event in events:
             self._store.add_event(event)
+        if snapshot.health.ok:   # a problem's notification that waits is news no more
+            self._gate.drop_held(f"source-problem:{p.value}:", "the problem is over")
         for event in events:
             if (n := event_notification(event, self._tz)) is not None:
                 self._gate.deliver_event(n, now, _expiry(event, snapshot))
@@ -422,6 +438,33 @@ class Service:
     def _refresh_gap(self, p: Provider) -> timedelta:
         """The least time between a read of p and a manual refresh; a held-back failure's second read waits as long."""
         return manual_refresh_gap(self._config) if p is CLAUDE else CODEX_REFRESH_GAP
+
+    def _refresh_wait(self, p: Provider, now: datetime) -> timedelta:
+        """How long a manual refresh of p must still wait at now; timedelta(0) when it can start a read. It changes
+        nothing, so refresh() and the tray's Refresh row (_tray_refresh_wait) can both ask it.
+
+        Claude waits manual_refresh_gap after its last read started, and for the end of a rate-limit lockout (the
+        retry_at of a rate-limited health); the error backoff doesn't hold a refresh back, so a read right after
+        tokenoia login claude works. Codex waits CODEX_REFRESH_GAP after its last read started. A refresh accepted in
+        this run counts as a read started then: its read starts a moment later, and the tray shows the wait at once.
+
+        The problems that the next read doesn't solve by itself (no-binary, update-claude and update-codex) wait the
+        gap alone, as every problem but a lockout does. So they never keep the Refresh row greyed out for longer, and
+        once the user has installed or updated the binary, a click reads it again.
+        """
+        waits = [timedelta(0)]
+        for started in (self._meta_time(f"last_read_started:{p}"), self._refresh_accepted.get(p)):
+            if started is not None and started <= now:   # one in the future: the clock went back, which holds nothing
+                waits.append(started + self._refresh_gap(p) - now)
+        latest = self._store.latest_snapshot(p) if p is CLAUDE else None
+        if latest is not None and latest.health.code == "rate-limited" and latest.health.retry_at is not None:
+            waits.append(latest.health.retry_at - now)
+        return max(waits)
+
+    def _tray_refresh_wait(self, now: datetime) -> timedelta:
+        """How long the tray's Refresh must wait before a click starts any read: the soonest _refresh_wait of the
+        providers read here, or timedelta(0) when one of them can be refreshed now, or when none is read here."""
+        return min((self._refresh_wait(p, now) for p in Provider if self._reader(p) is not None), default=timedelta(0))
 
     def _codex_interval(self, snapshot: ProviderSnapshot, now: datetime) -> timedelta:
         headline = next((w.key for w in snapshot.windows if w.is_headline), None)
@@ -544,6 +587,18 @@ class Service:
         if last is None:
             return
         gained = (now - last[0]) - timedelta(seconds=mono - last[1])
+        if gained < -RESUME_JUMP:
+            # The clock went back, as when another system set the hardware clock to local time. The reads due keep
+            # the time left to them: by the new clock they were due that much later, and would wait for it. The times
+            # that _hold_back and _read_codex_soon compare with the clock move back too: when a held-back failure's
+            # second read is due, and when each read ended.
+            log.info("The clock went back %d min: the reads keep their pace", -gained // timedelta(minutes=1))
+            for times in (self._next_due, self._retry_pending, self._read_end):
+                for p, at in times.items():
+                    times[p] = at + gained
+            for event in self._wake.values():
+                event.set()
+            return
         if gained <= RESUME_JUMP:
             return
         log.info("The clock moved %d min further than the time that passed: reading again",
@@ -608,11 +663,13 @@ class Service:
     def _local_notifications(self, now: datetime) -> list[Notification]:
         """Return the notifications about this machine alone, which the gate's deliver_local sends with shared=False:
         no other machine gates them, and their keys stay here. One is about older Claude Code copies, when there are
-        some; another says that no tray is there to show the tray item, on GNOME after NO_TRAY_GRACE."""
+        some; another says that no tray is there to show the tray item, on GNOME after NO_TRAY_GRACE. It counts only
+        while no tray has been there in this run: GNOME Shell switches the tray's extension off while the screen is
+        locked, so a tray that goes later is no sign of a missing extension."""
         found = []
         if (n := self._copies.old_copy_notification()) is not None:
             found.append(n)
-        if (self.tray is not None and self._started_at is not None and not self.tray.host_available()
+        if (self.tray is not None and self._started_at is not None and not self.tray.host_seen()
                 and now - self._started_at >= NO_TRAY_GRACE and "GNOME" in self._desktop.split(":")):
             found.append(NO_TRAY)
         return found
@@ -659,9 +716,12 @@ class Service:
 
     # The rest
 
-    def _publish(self, now: datetime) -> None:
-        """Write state.json, then emit SnapshotChanged."""
-        doc = self._state_doc(now)
+    def _publish(self, now: datetime, doc: dict | None = None) -> None:
+        """Write state.json, emit SnapshotChanged and update the tray item with doc, the state document at now (built
+        here unless the caller has it), and keep its _between_reads, against which _publish_if_changed compares."""
+        if doc is None:
+            doc = self._state_doc(now)
+        self._published = _between_reads(doc)
         if self._state_json is not None:
             try:
                 write_state_json(self._state_json, doc)
@@ -671,23 +731,63 @@ class Service:
             self.api.emit_snapshot_changed(doc)
         self._refresh_tray(now, doc)
 
+    def _publish_if_changed(self, now: datetime) -> None:
+        """Publish when the parts of the state document that change between reads (_between_reads) differ from those
+        published last, and otherwise refresh the tray item alone. The document is built once, for either.
+
+        Ticks call it for what publishes nothing by itself: the offers that the CLI writes straight to the store, and
+        those pulled from the shared folder. So does the end of a scan for Claude Code copies, whose warnings a tick
+        may have published already. A document that can't be built, as with a store locked past its timeout, is
+        logged by type, and the next tick tries again.
+        """
+        try:
+            doc = self._state_doc(now)
+        except Exception as e:
+            log.warning("The state document can't be built (%s)", type(e).__name__)
+            return
+        if _between_reads(doc) != self._published:
+            self._publish(now, doc)
+        else:
+            self._refresh_tray(now, doc)
+
     def _refresh_tray(self, now: datetime, doc: dict | None = None) -> None:
-        """Show the view of the state document (built here unless the caller has it) in the tray item."""
+        """Show the view of the state document (built here unless the caller has it) in the tray item, with the
+        Refresh row for the wait at now, and refresh the item again when that wait ends (_refresh_tray_after)."""
         if self.tray is None:
             return
         try:   # the tray is a view: its failure never reaches a read, the start, a tick or a D-Bus handler
             view = (doc or self._state_doc(now))["view"]
             if view is None:   # build_state logged why; the item keeps what it showed
                 return
-            self.tray.update(tray_content(view, self._presence.active, self._config.tray_show))
+            wait = self._tray_refresh_wait(now)
+            self.tray.update(tray_content(view, self._presence.active, self._config.tray_show, refresh_row(wait)))
+            self._refresh_tray_after(wait)
         except Exception as e:
             log.warning("The tray item can't be updated (%s)", type(e).__name__)
 
+    def _refresh_tray_after(self, wait: timedelta) -> None:
+        """Refresh the tray item once more when wait ends, so the Refresh row comes back then, not at the next tick, up
+        to TICK_SECONDS later. It replaces the refresh still pending; no wait, or a service that is closing, sets none.
+
+        The loop's timers run on monotonic time, which stops during a suspend: the tick after a resume shows the row
+        as it is, and sets the timer again."""
+        if self._tray_timer is not None:
+            self._tray_timer.cancel()
+            self._tray_timer = None
+        if wait > timedelta(0) and not self._closing:
+            self._tray_timer = asyncio.get_running_loop().call_later(wait.total_seconds(), self._tray_wait_over)
+
+    def _tray_wait_over(self) -> None:
+        self._tray_timer = None
+        self._refresh_tray(self._clock.now())
+
     def _refresh_all(self) -> None:
-        """The tray's Refresh: read every provider that is switched on, as the widget's refresh does."""
+        """The tray's Refresh: read every provider that is switched on, as the widget's refresh does. Then refresh the
+        tray item, so the Refresh row shows at once what the click changed, whether it was accepted or refused."""
         for p in Provider:
             if self._config.enabled(p):
                 self.refresh(p)
+        self._refresh_tray(self._clock.now())
 
     def _state_doc(self, now: datetime) -> dict:
         providers = [p for p in Provider if self._config.enabled(p)]
@@ -748,6 +848,9 @@ class Service:
             await task
 
     async def _shut_down(self) -> None:
+        if self._tray_timer is not None:   # and no new one is set while closing (_refresh_tray_after)
+            self._tray_timer.cancel()
+            self._tray_timer = None
         loops, self._loops = self._loops, []
         await _cancel(loops)   # first, so that no read starts meanwhile
         try:
@@ -789,9 +892,24 @@ def _count_changed(prev_ok: ProviderSnapshot | None, snapshot: ProviderSnapshot)
             and prev_ok.credits_available != snapshot.credits_available)
 
 
+def _between_reads(doc: dict) -> str:
+    """The parts of a state document that can change between reads, as JSON text to compare: the offers, which the
+    CLI and the shared folder change; the warnings, which a scan for Claude Code copies changes; and each provider's
+    last good reading, which the daily prune can drop once the provider has failed for a week. The rest changes only
+    with a read, which publishes anyway, or with the clock: generated_at and the view's countdowns move at every tick,
+    and must not publish every minute. Compared as text, since a NaN reading never equals itself as a float."""
+    last_good = {p: section["last_good"] if section else None for p, section in doc["providers"].items()}
+    return json.dumps([doc["offers"], doc["warnings"], last_good], sort_keys=True)
+
+
 def _expiry(event: Event, snapshot: ProviderSnapshot) -> datetime:
-    """EVENT_TTL after the event, or the reset of its window in the snapshot that raised it, whichever comes first."""
-    expires = event.at + EVENT_TTL
+    """EVENT_TTL after the event, or the reset of its window in the snapshot that raised it, whichever comes first. A
+    scheduled reset counts from the reset itself, not from the read that found it, which may come days later. A
+    problem's notification waits as long as the problem lasts: a healthy read drops it (Gate.drop_held)."""
+    if event.kind == "source-problem":
+        return _NEVER
+    reset_at = event.detail.get("reset_at") if event.kind == "scheduled-reset" else None
+    expires = (parse_iso(reset_at) if reset_at is not None else event.at) + EVENT_TTL
     for w in snapshot.windows:
         if w.key == event.window_key and w.resets_at is not None:
             expires = min(expires, w.resets_at)
@@ -842,6 +960,24 @@ async def _to_the_end(aw: Awaitable[Any]) -> Any:
     return future.result()
 
 
+def with_service_path(env: Mapping[str, str]) -> dict[str, str]:
+    """A copy of env whose PATH is the session's, with ~/.local/bin first and /usr/local/bin, /usr/bin and /bin last
+    where they are missing.
+
+    The unit leaves the session's PATH alone, so a folder the user added, such as nvm's, still reaches the service.
+    ~/.local/bin, where the native Claude Code and the tokenoia command live, may be missing from it: until the next
+    login after the folder was made, or when the session's login shell doesn't read ~/.profile, as zsh doesn't. It
+    then goes first, where ~/.profile puts it: only the first claude on PATH counts, and an older one in
+    /usr/local/bin, say, would hide the native Claude Code.
+    """
+    home = env.get("HOME") or str(Path.home())
+    folders = [f for f in env.get("PATH", "").split(os.pathsep) if f]
+    if (local := f"{home}/.local/bin") not in folders:
+        folders.insert(0, local)
+    folders += [f for f in ("/usr/local/bin", "/usr/bin", "/bin") if f not in folders]
+    return {**env, "PATH": os.pathsep.join(folders)}
+
+
 def run_service(env: Mapping[str, str] = os.environ) -> int:
     """Run the service until SIGTERM or SIGINT, and return the exit status.
 
@@ -851,7 +987,7 @@ def run_service(env: Mapping[str, str] = os.environ) -> int:
     journal keeps. It names notifications by key, never by their text.
     """
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
-    return asyncio.run(_main(env), loop_factory=lambda: GLibEventLoop(GLib.MainContext.default()))
+    return asyncio.run(_main(with_service_path(env)), loop_factory=lambda: GLibEventLoop(GLib.MainContext.default()))
 
 
 async def _main(env: Mapping[str, str]) -> int:
@@ -918,22 +1054,26 @@ async def _main(env: Mapping[str, str]) -> int:
         # runs. They can only come for a notification the service sent, so service is set by then.
         presence_watch, presence_unwatch = _presence_watching(connection)
         notifier = DBusNotifier(connection, lambda key, action_id, token: service.on_action(key, action_id, token))
+        # Notification clicks open the dashboard too, so the opener exists without a tray.
+        opener = DashboardOpener(connection, env, notifier)
         service = Service(config, store, notifier, clock, shared=shared, claude=claude, codex=codex,
                           redeemer=redeemer, binaries=lambda: find_claude_binaries(Path.home(), env.get("PATH", "")),
                           state_json=state_json_path(env), machine_id=machine,
                           desktop=env.get("XDG_CURRENT_DESKTOP", ""), presence_watch=presence_watch,
-                          presence_unwatch=presence_unwatch)
+                          presence_unwatch=presence_unwatch,
+                          open_dashboard=lambda token: opener.open(token, explicit=False))
         service.api = DBusApi(connection, service)
         if config.tray_show != "never":
             service.tray = TrayItem(connection, service._refresh_all,
-                                    lambda token: open_settings(config_path(env), token))
+                                    lambda token: open_settings(config_path(env), token),
+                                    on_dashboard=lambda token: opener.open(token, explicit=True))
         if shared is not None:
             try:
                 watch = _SharedWatch(config.shared_folder, shared.pull)
             except GLib.Error as e:
                 log.warning("The shared folder can't be watched, so it is read only at startup: %s", e.message)
         switched_off = [p.display for p in Provider if not config.enabled(p)]
-        log.info("Tokenoia %s started as %s%s%s%s", __version__, config.role,
+        log.info("Tokenoia %s started as %s%s%s%s", full_version(), config.role,
                  " with a shared folder" if shared is not None else "",
                  ", notifications muted" if config.mute_notifications else "",
                  f", {' and '.join(switched_off)} switched off" if switched_off else "")
@@ -974,13 +1114,17 @@ def _presence_watching(connection: Gio.DBusConnection) -> tuple[Callable[[str, C
 
 def _notify_start_failure(error: ConfigError) -> None:
     """Show why the service couldn't start, naming the config file and the key, in one desktop notification: best
-    effort, so nothing when no session bus can be reached. A failed send is logged by the notifier."""
+    effort, so nothing when no session bus can be reached. A failed send is logged by the notifier.
+
+    It goes without the desktop-entry hint: the service leaves the bus right after, and GNOME drops a known app's
+    notifications as soon as their sender leaves."""
     try:
         connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
     except GLib.Error:
         return
     DBusNotifier(connection).send(Notification("start-failed", "Tokenoia couldn't start",
-                                               f"{error}. Fix it, then run systemctl --user restart tokenoia."))
+                                               f"{error}. Fix it, then run systemctl --user restart tokenoia."),
+                                  desktop_entry=False)
 
 
 def _codex_resolver(config: Config, env: Mapping[str, str]) -> Callable[[], FoundBinary | None]:

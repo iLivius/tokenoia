@@ -189,11 +189,20 @@ class DeliveryGate:
         """Pass an event's notification through the gate as its read ends; hold it when it doesn't go out."""
         if self._store.is_sent(n.key) or n.key in self._held:
             return
+        if now >= expires_at:   # found too late, as a reset after downtime
+            log.info("Dropped %s: it expired before it could be shown", log_key(n.key))
+            return
         gated, _ = self.gates(now)
         quiet_until = self.quiet_until(now)
         delivery = self.deliver(n, (n.key,), now, quiet_until, gated)
         if delivery in (Delivery.HELD, Delivery.FAILED, Delivery.GATED):
             self._hold(n, expires_at, quiet_until if delivery is Delivery.HELD else None)
+
+    def drop_held(self, prefix: str, why: str) -> None:
+        """Drop the held notifications whose keys start with prefix, saying why in the log."""
+        for key in [key for key in self._held if key.startswith(prefix)]:
+            del self._held[key]
+            log.info("Dropped %s: %s", log_key(key), why)
 
     def deliver(self, n: Notification, keys: Sequence[str], now: datetime,
                 quiet_until: datetime | None, gated: bool, shared: bool = True) -> Delivery:

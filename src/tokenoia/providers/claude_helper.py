@@ -47,7 +47,10 @@ DEFAULT_CAPABILITIES = {"usage_command": False}
 
 # Read at call time, so tests can shorten them.
 STOP_TIMEOUT = 30.0              # seconds stop() waits by default for the child to exit once its stdin is closed
-TERM_TIMEOUT = 10.0              # seconds terminate() waits after SIGTERM
+# At service shutdown (ClaudeProvider.close): Ubuntu gives the user manager 5 s to stop at logout and shutdown
+# (user@.service.d/timeout.conf), then kills what is left, so stop() and terminate() wait 3.5 s at most together.
+SHUTDOWN_STOP_TIMEOUT = 2.0      # seconds stop() waits at shutdown
+TERM_TIMEOUT = 1.5               # seconds terminate(), used only at shutdown, waits after SIGTERM
 START_TIMEOUT = 30.0             # seconds start() waits for the initialize reply (Phase 0: 0.8 to 1.5 s)
 STREAM_LIMIT = 4 * 1024 * 1024   # bytes: a longer line from the child is dropped
 
@@ -167,6 +170,14 @@ class HelperFailed(Exception):
         self.health = health
 
 
+def _exited_at_once(status: int | None) -> Health:
+    """The health of a child that exited before it answered initialize, with its exit status. 127 is env's, or the
+    shell's, for a program not found: npm's copy needs node."""
+    why = f"status {status}: a program it needs, such as node, wasn't found" if status == 127 else f"status {status}"
+    return Health(False, "unavailable", f"Claude Code exited as soon as it started ({why}). Tokenoia will keep "
+                                        "retrying; run tokenoia status for details.")
+
+
 class _ExitedAtStart(Exception):
     """The child exited before it answered initialize."""
 
@@ -245,13 +256,13 @@ class ClaudeHelper:
                 return await self._initialize()
             except _ExitedAtStart:
                 if not self._rejected_safe_mode():
-                    raise self._failed(_NO_ANSWER) from None
+                    raise self._failed(_exited_at_once(self.returncode)) from None
             log.debug("Claude Code rejected --safe-mode: starting it again with the isolation flags")
             await self._spawn(ISOLATION_FALLBACK_FLAGS)
             try:
                 return await self._initialize()
             except _ExitedAtStart:
-                raise self._failed(_NO_ANSWER) from None
+                raise self._failed(_exited_at_once(self.returncode)) from None
         except BaseException:
             self._close_stdin()   # the child exits on its own, and the lock is released once it has
             raise
@@ -331,7 +342,8 @@ class ClaudeHelper:
             self._spawning = ShieldedSpawn(
                 [str(self._binary), *flags], adopt=lambda proc: self._adopt(proc, flags),
                 abandon=lambda _: self._close_stdin(), failed=self._release_lock, stdin=pipe, stdout=pipe,
-                stderr=pipe, cwd=probe, env=child_env(self._env), start_new_session=True, limit=STREAM_LIMIT)
+                stderr=pipe, cwd=probe, env=child_env(self._env, self._binary), start_new_session=True,
+                limit=STREAM_LIMIT)
         except BaseException:   # nothing was spawned
             self._release_lock()
             raise

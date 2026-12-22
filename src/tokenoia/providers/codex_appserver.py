@@ -15,6 +15,7 @@ import re
 import signal
 from collections.abc import Callable, Mapping
 from datetime import datetime
+from pathlib import Path
 
 from tokenoia.providers.binaries import child_env
 from tokenoia.providers.spawn import ShieldedSpawn
@@ -27,7 +28,10 @@ ALLOWED_METHODS = frozenset({"initialize", "account/read", "account/rateLimits/r
 # Read at call time, so tests can shorten them.
 START_TIMEOUT = 15.0             # seconds start() waits for the initialize result
 STOP_TIMEOUT = 10.0              # seconds stop() waits for the child to exit once its stdin is closed
-TERM_TIMEOUT = 10.0              # seconds close() waits after SIGTERM
+# At service shutdown (close): Ubuntu gives the user manager 5 s to stop at logout and shutdown
+# (user@.service.d/timeout.conf), then kills what is left, so close() waits 3.5 s at most.
+SHUTDOWN_STOP_TIMEOUT = 2.0      # seconds close() waits once the child's stdin is closed
+TERM_TIMEOUT = 1.5               # seconds close() waits after SIGTERM
 STREAM_LIMIT = 4 * 1024 * 1024   # bytes: a longer line from the child is dropped
 
 _STDERR_LINES = 200
@@ -93,7 +97,7 @@ class AppServerClient:
         self.on_notification: Callable[[str, dict], None] | None = None
         self.started_at: datetime | None = None
         self._argv = list(argv)
-        self._env = child_env(env)
+        self._env = child_env(env, Path(argv[0]))
         self._client_version = client_version
         self._proc: asyncio.subprocess.Process | None = None
         self._spawning: ShieldedSpawn | None = None   # the spawn, which a cancelled start() leaves running
@@ -154,9 +158,9 @@ class AppServerClient:
         async with self._lock:
             return await self._request(method, params, timeout)
 
-    async def stop(self) -> None:
-        """Close the child's stdin and wait up to STOP_TIMEOUT seconds for it to exit, after the spawn, if one is in
-        progress.
+    async def stop(self, timeout: float | None = None) -> None:
+        """Close the child's stdin and wait up to timeout seconds (None: STOP_TIMEOUT, read now) for it to exit, after
+        the spawn, if one is in progress.
 
         A child that still runs then is left running, never signalled, and returncode stays None.
         """
@@ -165,15 +169,15 @@ class AppServerClient:
         if self._proc is None:
             return
         self._close_stdin()
-        await self._wait(STOP_TIMEOUT)
+        await self._wait(STOP_TIMEOUT if timeout is None else timeout)
 
     async def close(self) -> None:
-        """Stop the child at service shutdown: stop(), then SIGTERM if it still runs.
+        """Stop the child at service shutdown: stop() with SHUTDOWN_STOP_TIMEOUT, then SIGTERM if it still runs.
 
         After SIGTERM it waits up to TERM_TIMEOUT seconds more. It never sends SIGKILL: a child that outlives that is
         left running, with a warning.
         """
-        await self.stop()
+        await self.stop(SHUTDOWN_STOP_TIMEOUT)
         if self._proc is None or self._proc.returncode is not None:
             return
         log.debug("Sending SIGTERM to the Codex app-server")

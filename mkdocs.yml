@@ -6,6 +6,11 @@ site_description: It's not paranoia if your tokens really are burning.
 # Where Pages publishes the site. MkDocs takes the canonical links and the 404 page's asset paths from it, and
 # make docs serves under its path: http://127.0.0.1:8000/tokenoia/.
 site_url: https://ilivius.github.io/tokenoia/
+# The header's link back to the repository, as on the author's other sites, and an edit button on each page. Material
+# shows the repository's stars and forks, which each reader's browser asks GitHub's API for, once a session.
+repo_url: https://github.com/iLivius/tokenoia
+repo_name: iLivius/tokenoia
+edit_uri: edit/main/docs/
 
 theme:
   name: material
@@ -30,9 +35,12 @@ theme:
         name: Switch to light mode
   favicon: assets/logo.svg
   logo: assets/logo.svg
+  icon:
+    repo: fontawesome/brands/github
   features:
     - navigation.top
     - navigation.footer
+    - content.action.edit
     - content.code.copy
     - search.highlight
     - toc.follow
@@ -57,8 +65,7 @@ exclude_docs: |
 extra_css:
   - assets/extra.css
 
-# A plain footer link: a repository link in the header would make Material fetch the repository's facts from GitHub's
-# API in the reader's browser.
+# The repository again, in the footer.
 extra:
   social:
     - icon: fontawesome/brands/github

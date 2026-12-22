@@ -134,6 +134,7 @@ class SharedSync:
         self._heartbeat: tuple[str, datetime] | None = None   # this machine's last heartbeat
         self._doc: SharedDoc | None = None
         self._newer_file = False   # whether the last push found a file of a newer version
+        self._write_problem: str | None = None   # why the last push couldn't write, logged once until it can
 
     @property
     def doc(self) -> SharedDoc | None:
@@ -165,7 +166,7 @@ class SharedSync:
 
         The heartbeats of doc go along, so writing over a file that doesn't parse keeps the heartbeats known here.
         Sent keys older than SENT_KEEP are dropped. A file of a newer version is never written over: an older build
-        would erase what the newer one wrote.
+        would erase what the newer one wrote. A missing shared folder is made, mode 0700, when its parent exists.
         """
         try:
             current, text = _load(self._path)
@@ -182,10 +183,28 @@ class SharedSync:
         self._doc = merged
         if _dumps(merged) == text:
             return
+        if not self._folder.is_dir():
+            try:
+                self._folder.mkdir(mode=0o700)   # never its parents: those are the sync tool's to make
+            except FileNotFoundError:
+                return self._cant_write("The shared folder's parent folder doesn't exist, so nothing is shared: is "
+                                        "your sync tool set up? Tokenoia makes the shared folder itself once its "
+                                        "parent is there")
+            except OSError as e:
+                return self._cant_write(f"The shared folder can't be made: {e.strerror}")
         try:
             write_shared(self._path, merged, self._machine_id)
         except OSError as e:
-            log.warning("The shared file can't be written: %s", e.strerror)
+            return self._cant_write(f"The shared file can't be written: {e.strerror}")
+        if self._write_problem is not None:
+            log.info("The shared file can be written again")
+            self._write_problem = None
+
+    def _cant_write(self, problem: str) -> None:
+        """Log problem, unless it is the one the last push logged: a push comes every minute."""
+        if problem != self._write_problem:
+            log.warning("%s", problem)
+        self._write_problem = problem
 
     def beat(self) -> None:
         """Record this machine's heartbeat, with its role and the current time, and push() it. Muted, only push()."""

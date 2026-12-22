@@ -7,6 +7,7 @@ key of the synthetic assistant line; the system/init line arrives only with the 
 import asyncio
 import json
 import os
+import sys
 import tempfile
 import threading
 import unittest
@@ -245,6 +246,35 @@ class ClaudeHelperTest(unittest.IsolatedAsyncioTestCase):
         s = await self.helper("silent", usage_timeout=0.3).read_usage()
         self.assertEqual(s.health, Health(False, "unavailable", "Claude Code didn't answer the usage check. "
                                           "Tokenoia will keep retrying; run tokenoia status for details."))
+
+    def nvm_copy(self, interpreter="node"):
+        """A Claude Code copy as npm installs it under nvm: a script run by `#!/usr/bin/env node`, with node beside it
+        and on no PATH the service has. Here node is Python, and the script runs the fake."""
+        bin_dir = self.tmp / "nvm" / "bin"
+        bin_dir.mkdir(parents=True)
+        node = bin_dir / "node"
+        node.write_text(f"#!/bin/sh\nexec {sys.executable} \"$@\"\n")
+        node.chmod(0o755)
+        claude = bin_dir / "claude"
+        claude.write_text(f"#!/usr/bin/env {interpreter}\nimport os, sys\n"
+                          f"os.execv(sys.executable, [sys.executable, {str(FAKE_CLAUDE)!r}, *sys.argv[1:]])\n")
+        claude.chmod(0o755)
+        return claude
+
+    async def test_an_nvm_copy_finds_its_node(self):
+        h = ClaudeHelper(self.nvm_copy(), self.state, self.env("ok", {"PATH": "/usr/bin:/bin"}), self.clock, BERLIN)
+        self.helpers.append(h)
+        s = await h.read_usage()
+        self.assertTrue(s.health.ok, s.health)
+
+    async def test_a_copy_that_exits_at_once_says_so(self):
+        h = ClaudeHelper(self.nvm_copy("no-such-node"), self.state, self.env("ok", {"PATH": "/usr/bin:/bin"}),
+                         self.clock, BERLIN)
+        self.helpers.append(h)
+        s = await h.read_usage()
+        self.assertEqual(s.health, Health(False, "unavailable", "Claude Code exited as soon as it started (status 127: "
+                                          "a program it needs, such as node, wasn't found). Tokenoia will keep "
+                                          "retrying; run tokenoia status for details."))
 
     async def test_model_turn_disables_command(self):
         h = self.helper("model-turn", usage_timeout=0.5)
@@ -487,7 +517,7 @@ class ClaudeHelperTest(unittest.IsolatedAsyncioTestCase):
         read.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await read
-        with patch("tokenoia.providers.claude_helper.STOP_TIMEOUT", 0.2):
+        with patch("tokenoia.providers.claude_helper.SHUTDOWN_STOP_TIMEOUT", 0.2):
             await p.close()
         self.assertIn("SIGTERM", self.log_text().splitlines())
 
@@ -505,7 +535,7 @@ class ClaudeHelperTest(unittest.IsolatedAsyncioTestCase):
         p = self.provider("ignores-sigterm", factory=self.capturing(created))   # ignores EOF and SIGTERM
         await p.read()
         loop = asyncio.get_running_loop()
-        with (patch("tokenoia.providers.claude_helper.STOP_TIMEOUT", 0.2),
+        with (patch("tokenoia.providers.claude_helper.SHUTDOWN_STOP_TIMEOUT", 0.2),
               patch("tokenoia.providers.claude_helper.TERM_TIMEOUT", 0.3)):
             began = loop.time()
             with self.assertLogs(HELPER_LOG, "WARNING") as logs:
@@ -518,6 +548,13 @@ class ClaudeHelperTest(unittest.IsolatedAsyncioTestCase):
         Path(f"{self.log}.release").touch()        # ends the child cleanly: it exits on its own
         self.assertTrue(await created[0].stop(timeout=5))
         self.assertEqual(created[0].returncode, 0)
+
+    def test_shutdown_fits_ubuntus_five_seconds(self):
+        # Ubuntu's user manager gets 5 s to stop at logout and shutdown, then everything left is killed.
+        from tokenoia.providers import claude_helper, codex_appserver
+        for module in (claude_helper, codex_appserver):   # the two providers close together
+            with self.subTest(module=module.__name__):
+                self.assertLessEqual(module.SHUTDOWN_STOP_TIMEOUT + module.TERM_TIMEOUT, 3.5)
 
     async def test_single_instance(self):
         a, b = self.helper("ok"), self.helper("ok")

@@ -14,7 +14,16 @@ Tokenoia does nothing with them. It never opens `~/.claude/.credentials.json` or
 
 ## What is stored
 
-Tokenoia stores usage numbers, events, offers, the reset credits' titles and expiry times, and a notification log, in `~/.local/state/tokenoia/tokenoia.db`. An account appears there only as a salted hash of its id.
+`~/.local/state/tokenoia/tokenoia.db` holds:
+
+- the readings: each window's usage and reset time, and your plan's name, as Claude Code and Codex report it;
+- whether Claude's extra usage is on, what you have spent on it and its monthly limit, and Codex's credits balance;
+- events, such as a crossed threshold or a reset, and a notification log;
+- your offers, and the reset credits' titles and expiry times.
+
+Readings are kept for 90 days, and once they are a week old, only the last of each hour stays; each provider's latest reading always stays. Everything else, removed offers included, stays until you delete the database (see [Uninstall](install.md#uninstall)). An account appears there only as a hash of its id: its SHA-256 with a fixed prefix, not salted, cut to 16 hex digits.
+
+The service also writes its current state, with the latest readings, offers and reset credits, to `$XDG_RUNTIME_DIR/tokenoia/state.json`, which only you can read. It holds no account, not even its hash, and goes at every logout and reboot, which empty that folder.
 
 With a [shared folder](two-machines.md), `tokenoia-shared.json` in the folder you chose holds:
 
@@ -22,6 +31,8 @@ With a [shared folder](two-machines.md), `tokenoia-shared.json` in the folder yo
 - the keys of the reminders and notifications sent (a Codex reset credit's key includes the credit's id);
 - snoozes;
 - each machine's heartbeat, under a hashed machine id.
+
+The keys of the notifications sent are kept for 30 days, and the rest stays, removed offers included. If you delete the file, each machine writes it again from its database.
 
 ## Redeeming reset credits
 

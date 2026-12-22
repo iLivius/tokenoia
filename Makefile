@@ -32,7 +32,10 @@ test-qml:
 # says what to install and passes, unless DOCS_STRICT=1, as in CI: then it fails, so a docs break doesn't pass unseen.
 DOCS_PACKAGES = mkdocs mkdocs-material
 docs:
-	$(or $(MKDOCS),mkdocs) serve
+	@mk="$(MKDOCS)"; \
+	[ -n "$$mk" ] || mk=$$(command -v mkdocs); \
+	if [ ! -x "$$mk" ]; then echo "mkdocs not found: sudo apt install $(DOCS_PACKAGES)"; exit 1; fi; \
+	"$$mk" serve
 
 docs-check:
 	@mk="$(MKDOCS)"; \
@@ -63,18 +66,29 @@ docs-images:
 test-integration:
 	PYTHONPATH=src dbus-run-session -- env TOKENOIA_ITEST_BUS=1 python3 -m unittest discover -s itests -t . -v
 
-# The package copy replaces the earlier one, so no removed module lingers, and leaves out the bytecode caches. The
-# launcher runs the system Python in isolated mode, which ignores PYTHONPATH and the user's site-packages.
+# The package copy replaces the earlier one, so no removed module lingers, and leaves out the bytecode caches. It
+# holds the files the dashboard's shared QML links to, not the links, and gets the commit it comes from, when git can
+# tell, for tokenoia --version and the service's start line. The launcher runs the system Python in isolated mode,
+# which ignores PYTHONPATH and the user's site-packages. The desktop entry names the launcher by its full path
+# (tools/desktop_entry.py), as GNOME skips an entry whose program it can't find and ~/.local/bin joins PATH only from
+# the next login. The same isolated Python renders it, never the python3 first on PATH. It is written beside the old
+# entry and renamed over it once complete, so a failed render leaves the old entry as it was and nothing beside it.
 install-user:
 	rm -rf "$(LIB_DIR)/tokenoia"
 	mkdir -p "$(LIB_DIR)" "$(BIN_DIR)"
-	cp -R src/tokenoia "$(LIB_DIR)/tokenoia"
+	cp -RL src/tokenoia "$(LIB_DIR)/tokenoia"
 	find "$(LIB_DIR)/tokenoia" -name __pycache__ -prune -exec rm -rf {} +
+	@commit=$$(git describe --always --dirty 2>/dev/null | tr -cd 'A-Za-z0-9._+-'); \
+	if [ -n "$$commit" ]; then printf 'COMMIT = "%s"\n' "$$commit" > "$(LIB_DIR)/tokenoia/_build.py"; fi
 	printf '%s\n' '#!/usr/bin/python3 -I' 'import sys' 'sys.path.insert(0, "$(LIB_DIR)")' \
 		'from tokenoia.cli import main' 'raise SystemExit(main())' > "$(BIN_DIR)/tokenoia"
 	chmod 755 "$(BIN_DIR)/tokenoia"
 	install -D -m 644 data/tokenoia.service "$(UNIT_DIR)/tokenoia.service"
-	install -D -m 644 data/io.github.tokenoia.desktop "$(APP_DIR)/io.github.tokenoia.desktop"
+	mkdir -p "$(APP_DIR)"
+	new="$(APP_DIR)/.io.github.tokenoia.desktop.new"; \
+	/usr/bin/python3 -I tools/desktop_entry.py data/io.github.tokenoia.desktop "$(BIN_DIR)/tokenoia" > "$$new" \
+		&& chmod 644 "$$new" && mv -f "$$new" "$(APP_DIR)/io.github.tokenoia.desktop" \
+		|| { rm -f "$$new"; exit 1; }
 	@if command -v $(KPACKAGETOOL) >/dev/null 2>&1; then \
 		$(KPACKAGETOOL) -t Plasma/Applet -u plasmoid/io.github.tokenoia \
 			|| $(KPACKAGETOOL) -t Plasma/Applet -i plasmoid/io.github.tokenoia; \
@@ -82,11 +96,18 @@ install-user:
 		echo "Plasma widget skipped: $(KPACKAGETOOL) not found"; \
 	fi
 	$(SYSTEMCTL) --user daemon-reload
+	@case ":$$PATH:" in *":$(BIN_DIR):"*|*":$(BIN_DIR)/:"*) ;; \
+		*) echo "$(BIN_DIR) isn't on your PATH yet: Ubuntu adds it at your next login. Until then, run" \
+			"$(BIN_DIR)/tokenoia";; \
+	esac
 
 # The service stops before its files go, and it may not be installed or enabled at all. The data in
-# ~/.local/state/tokenoia and the settings in ~/.config/tokenoia stay. The widget may not be installed either.
+# ~/.local/state/tokenoia and the settings in ~/.config/tokenoia stay. The widget may not be installed either, nor
+# kpackagetool6, as on GNOME.
 uninstall-user:
-	-$(KPACKAGETOOL) -t Plasma/Applet -r io.github.tokenoia
+	@if command -v $(KPACKAGETOOL) >/dev/null 2>&1; then \
+		$(KPACKAGETOOL) -t Plasma/Applet -r io.github.tokenoia || true; \
+	fi
 	-$(SYSTEMCTL) --user disable --now tokenoia.service
 	rm -rf "$(LIB_DIR)"
 	rm -f "$(BIN_DIR)/tokenoia" "$(UNIT_DIR)/tokenoia.service" "$(APP_DIR)/io.github.tokenoia.desktop"

@@ -5,6 +5,7 @@ all come from build_view, so no surface works out its own numbers and the surfac
 caller passes the clock and the zone. Spec: docs/superpowers/specs/2026-11-29-tokenoia-phase2-glance-design.md 7.1.
 """
 import math
+import re
 from collections.abc import Sequence
 from datetime import datetime, timedelta, tzinfo
 from typing import Any
@@ -52,14 +53,18 @@ def build_view(doc: dict, thresholds: Sequence[int], now: datetime, tz: tzinfo |
         if provider.value in doc["providers"]:
             providers.append(_provider_view(provider, doc["providers"][provider.value], thresholds, now, tz))
     items = _items(doc, now, tz)
+    codex = doc["providers"].get(Provider.CODEX.value) or {}
+    for p in providers:
+        if p["id"] == Provider.CODEX.value and p["extra_text"] is None:   # no extra-usage line: the reset credits
+            p["extra_text"] = _credits_text(items, codex.get("credits_available"), now)
     hot = [i for i in items if i["hot"]]
     attention = (any(m["glance"] and not m["stale"] and (m["level"] == "critical" or m["forecast_at"])
                      for p in providers for m in p["meters"])
                  or any(parse_iso(i["expires_at"]) - now <= ATTENTION_EXPIRY_WITHIN for i in hot))
-    codex = doc["providers"].get(Provider.CODEX.value) or {}
     return {"thresholds": list(thresholds), "attention": attention, "badge": _badge(hot, now),
             "providers": providers, "items": items,
-            "summary": _summary(providers, items, codex.get("credits_available"), now)}
+            "summary": _summary(providers, items, codex.get("credits_available"), now),
+            "headline": _headline(providers, items, now, tz)}
 
 
 def _provider_view(provider: Provider, section: dict | None, thresholds: Sequence[int], now: datetime,
@@ -115,14 +120,18 @@ def _meter(provider: Provider, w: dict, main: bool, glance: bool, stale: bool, u
     starts = resets - timedelta(minutes=minutes) if resets and minutes else None
     resets_text = format_short_local(resets, now, tz) if resets else None
     short = w["kind"] if main else _decapitalised(w["label"])
-    resets_part = f"resets {resets_text}" if resets_text else "no reset time reported"
+    if resets_text is None:
+        resets_part = "no reset time reported"
+    else:   # past its reset, until the next read, as `tokenoia status` and the cards (cardinfo.js resetsOf) say it
+        resets_part = f"{'resets' if resets > now else 'window ended'} {resets_text}"
     forecast_at = forecast_text = None
+    lasts = False
     if glance and not stale:
-        forecast_at, forecast_text = _forecast(used, starts, resets, now, tz)
+        forecast_at, forecast_text, lasts = _forecast(used, starts, resets, now, tz)
     return {"key": w["key"], "label": w["label"], "short": short, "main": main, "glance": glance, "stale": stale,
             "used": used, "level": "normal" if stale else level(used, thresholds),
             "starts_at": to_iso(starts) if starts else None, "resets_at": to_iso(resets) if resets else None,
-            "resets_text": resets_text, "forecast_at": forecast_at, "forecast_text": forecast_text,
+            "resets_text": resets_text, "forecast_at": forecast_at, "forecast_text": forecast_text, "lasts": lasts,
             "row_text": f"{provider.display} {short} {round_half_up(used)}% · {resets_part}"}
 
 
@@ -134,19 +143,22 @@ def _decapitalised(label: str) -> str:
 
 
 def _forecast(used: float, starts: datetime | None, resets: datetime | None, now: datetime,
-              tz: tzinfo | None) -> tuple[str | None, str | None]:
-    """Return (forecast_at, forecast_text): when the average rate so far would reach 100 % before the reset."""
+              tz: tzinfo | None) -> tuple[str | None, str | None, bool]:
+    """Return (forecast_at, forecast_text, lasts): when the average rate so far would reach 100 % before the reset,
+    and whether, once enough of the window has passed to tell, that rate lasts until the reset instead."""
     if used >= 100:
-        return None, "Limit reached"
-    if starts is None or resets is None or now >= resets or used <= 0:
-        return None, None
+        return None, "Limit reached", False
+    if starts is None or resets is None or now >= resets:
+        return None, None, False
     elapsed = now - starts
     if elapsed < max(FORECAST_MIN_ELAPSED, FORECAST_MIN_FRACTION * (resets - starts)):
-        return None, None
+        return None, None, False
+    if used <= 0:
+        return None, None, True
     t100 = now + (100 - used) * elapsed / used
     if t100 >= resets:
-        return None, None
-    return to_iso(t100), f"Limit around {format_short_local(t100, now, tz)} at this pace"
+        return None, None, True
+    return to_iso(t100), f"Limit around {format_short_local(t100, now, tz)} at this pace", False
 
 
 def _items(doc: dict, now: datetime, tz: tzinfo | None) -> list[dict]:
@@ -203,3 +215,84 @@ def _summary(providers: list[dict], items: list[dict], credits_available: int | 
             when = f", expires in {format_countdown(parse_iso(i['expires_at']) - now)}" if i["expires_at"] else ""
             lines.append(f"{i['title']}{when}")
     return lines
+
+
+def _credits_text(items: list[dict], credits_available: int | None, now: datetime) -> str | None:
+    """The Codex card's line, such as "2 reset credits · the next expires in 2 d 9 h", or None without credits.
+
+    The count is _summary's: the service's own when known, else the credits listed. The expiry is the soonest listed.
+    """
+    credits = [i for i in items if i["kind"] == "credit"]
+    n = credits_available if credits_available is not None else len(credits)
+    if n <= 0:
+        return None
+    text = f"{n} reset credit" + ("" if n == 1 else "s")
+    if dated := [i for i in credits if i["expires_at"]]:   # items are sorted by expiry
+        text += f" · the next expires in {format_countdown(parse_iso(dated[0]['expires_at']) - now)}"
+    return text
+
+
+def _current(m: dict, now: datetime) -> bool:
+    """Whether a meter still says how its window stands: not stale, and its reset, when known, still ahead."""
+    return not m["stale"] and (m["resets_at"] is None or parse_iso(m["resets_at"]) > now)
+
+
+def _headline(providers: list[dict], items: list[dict], now: datetime, tz: tzinfo | None) -> dict:
+    """The line that heads the dashboard, {text, detail, level}: what the first rule that matches says.
+
+    Limits and levels count on the live meters only, those at a glance that are current (_current), so neither a stale
+    reading nor a window whose reset has passed reads as a limit reached. The texts are factual.
+    """
+    current = [(p, m) for p in providers for m in p["meters"] if _current(m, now)]
+    live = [(p, m) for p, m in current if m["glance"]]
+    # resets_at and forecast_at all come from to_iso, so the strings sort as the times do.
+    if reached := [(p, m) for p, m in live if m["used"] >= 100]:
+        # The one that resets first; one with no reset time comes last.
+        p, m = min(reached, key=lambda pm: (pm[1]["resets_at"] is None, pm[1]["resets_at"] or ""))
+        return _says(f"{p['name']} {m['short']} limit reached", _resets_detail(m), "critical")
+    if forecasts := [(p, m) for p, m in live if m["forecast_at"]]:
+        p, m = min(forecasts, key=lambda pm: pm[1]["forecast_at"])
+        at = format_short_local(parse_iso(m["forecast_at"]), now, tz)
+        return _says(f"{p['name']} {m['short']} reaches its limit around {at} at this pace",
+                     f"Before its {m['resets_text']} reset.", "warn" if m["level"] == "normal" else m["level"])
+    if critical := [(p, m) for p, m in live if m["level"] == "critical"]:
+        p, m = max(critical, key=lambda pm: pm[1]["used"])
+        return _says(f"{p['name']} {m['short']} at {round_half_up(m['used'])}%", _resets_detail(m), "critical")
+    for p in providers:
+        if p["state"] == "error":
+            shown = p["stale_as_of"]
+            detail = f"Showing the reading from {format_short_local(parse_iso(shown), now, tz)}." if shown else ""
+            return _says(_problem(p), detail, "warn")
+    hot = [i for i in items if i["hot"]]
+    if any(parse_iso(i["expires_at"]) - now <= ATTENTION_EXPIRY_WITHIN for i in hot):
+        return _says(_badge(hot, now)["text"], "", "warn")
+    if providers and all(p["state"] == "waiting" for p in providers):
+        return _says(_WAITING_MESSAGE)
+    # "Everything" is each provider's every window, those off the glance too, though these carry no forecast.
+    if (live and all(p["state"] == "ok" for p in providers) and all(m["lasts"] for _, m in live)
+            and all(_lasts(m, now, tz) for _, m in current)):
+        return _says("Everything lasts until its reset", "At this pace no window reaches its limit.")
+    return _says("Nothing needs attention")
+
+
+def _problem(p: dict) -> str:
+    """What is wrong with a provider in error, for the headline: its message up to the remedy or the cause in brackets,
+    as its card shows the message whole just below. A text that doesn't name the provider gets its name in front."""
+    text = re.split(r"[.;] | \(", p["message"], maxsplit=1)[0].removesuffix(".")
+    return text if p["name"] in text else f"{p['name']}: {text}"
+
+
+def _lasts(m: dict, now: datetime, tz: tzinfo | None) -> bool:
+    """Whether a meter, at a glance or not, is unused or known to last until its reset at its average rate, which it
+    isn't without a reset time or too early in its window. An idle Codex window is always at its start: each read puts
+    its reset a whole window ahead."""
+    starts, resets = (parse_iso(m[key]) if m[key] else None for key in ("starts_at", "resets_at"))
+    return m["used"] <= 0 or _forecast(m["used"], starts, resets, now, tz)[2]
+
+
+def _resets_detail(m: dict) -> str:
+    return f"It resets {m['resets_text']}." if m["resets_text"] else "No reset time reported."
+
+
+def _says(text: str, detail: str = "", level: str = "normal") -> dict:
+    return {"text": text, "detail": detail, "level": level}

@@ -49,6 +49,7 @@ class _Drop:
     label: str
     before: float
     after: float
+    resets_at: datetime   # the reset that was due before the drop
 
 
 @dataclass(frozen=True)
@@ -117,8 +118,9 @@ class Sentinel:
             # Only a window at 100 % reached its limit. Codex's rate_limit_reached_type is one flag for the whole
             # bucket, so it can't say which window is full.
             reached = pw.used_percent >= _LIMIT
+            # reset_at is when the reset was due, which a read after downtime finds long after.
             detail = {"label": cw.label, "used": cw.used_percent, "resets_at": _iso(cw.resets_at),
-                      "limit_reached": reached}
+                      "limit_reached": reached, "reset_at": _iso(pw.resets_at)}
             events.append(Event("scheduled-reset", cur.provider, cw.key, cur.taken_at, detail,
                                 f"scheduled-reset:{p}:{cw.key}:{cycle(pw)}", cw.kind is WindowKind.WEEKLY or reached))
         # Without a previous reading in this cycle, every level up to the window's value counts as crossed.
@@ -141,7 +143,8 @@ class Sentinel:
 
         Only windows with a resets_at qualify; the pairs hold none whose reset is due.
         """
-        drops = tuple(_Drop(cw.key, cw.kind, cw.label, pw.used_percent, cw.used_percent) for pw, cw in pairs
+        drops = tuple(_Drop(cw.key, cw.kind, cw.label, pw.used_percent, cw.used_percent, pw.resets_at)
+                      for pw, cw in pairs
                       if pw.resets_at is not None
                       and (pw.used_percent - cw.used_percent >= _EARLY_DROP
                            or (cw.used_percent <= _NEAR_ZERO and pw.used_percent >= _DROP_FROM[cur.provider])))
@@ -180,7 +183,10 @@ class Sentinel:
                           f"early-reset-glitch:{p}:{at}", False)]
         detail = {"classification": _classify(c, cur), "label": labelled.label,
                   "windows": [_row(d.key, d.label, d.before, now[d.key]) for d in c.drops]}
-        return [Event("early-reset", cur.provider, labelled.key, cur.taken_at, detail, f"early-reset:{p}:{at}", True)]
+        # Keyed by the reset that was due, which a second machine reads from the server too: its own read times
+        # differ, and with them a key made of those, so both would notify.
+        key = f"early-reset:{p}:{labelled.key}:{to_iso(labelled.resets_at)}"
+        return [Event("early-reset", cur.provider, labelled.key, cur.taken_at, detail, key, True)]
 
 
 def _reset_due(pw: Window, cur: ProviderSnapshot) -> bool:

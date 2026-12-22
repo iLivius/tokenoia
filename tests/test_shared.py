@@ -67,6 +67,34 @@ class SharedTest(unittest.TestCase):
         self.addCleanup(store.close)
         return store, SharedSync(self.dir, store, machine_id, role, self.clock)
 
+    def test_a_missing_folder_is_made(self):
+        # Its parent, the folder the sync tool shares, exists: the folder is made, the owner's alone.
+        folder = self.dir / "tokenoia"
+        store, sync = self.other_machine()
+        sync = SharedSync(folder, store, "m2", "secondary", self.clock)
+        sync.beat()
+        self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+        self.assertTrue((folder / SHARED_FILE).exists())
+
+    def test_a_missing_parent_is_said_once(self):
+        # No sync tool's folder: making one would share nothing, so the problem is logged, once until it's over.
+        parent = self.dir / "Sync"
+        store, _ = self.other_machine()
+        sync = SharedSync(parent / "tokenoia", store, "m2", "secondary", self.clock)
+        with self.assertLogs("tokenoia.shared", "WARNING") as logs:
+            sync.beat()
+            sync.beat()
+            sync.pull()
+        self.assertEqual([r.getMessage() for r in logs.records],
+                         ["The shared folder's parent folder doesn't exist, so nothing is shared: is your sync tool "
+                          "set up? Tokenoia makes the shared folder itself once its parent is there"])
+        self.assertFalse(parent.exists())
+        parent.mkdir()
+        with self.assertLogs("tokenoia.shared", "INFO") as logs:
+            sync.beat()
+        self.assertEqual([r.getMessage() for r in logs.records], ["The shared file can be written again"])
+        self.assertTrue((parent / "tokenoia" / SHARED_FILE).exists())
+
     def test_lww_per_item(self):
         local = doc(offer_item(used=False, at=T0, machine_id="m1"))
         remote = doc(offer_item(used=True, at=T0 + timedelta(minutes=5), machine_id="m2"))

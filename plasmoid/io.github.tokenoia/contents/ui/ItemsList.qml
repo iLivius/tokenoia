@@ -10,6 +10,8 @@ Item {
     property var items: []
     property var pal
     property real nowMs: Date.now()
+    // The dashboard turns the heading off and draws its own, larger one above the list.
+    property bool showHeading: true
 
     // The text shadow FullView gives the Transparent theme on its own background: from 70 % transparency up it puts
     // the shadow's colour in pal.shadow.
@@ -33,6 +35,7 @@ Item {
         spacing: 7
 
         Text {
+            visible: root.showHeading
             text: "Reset credits and offers"
             textFormat: Text.PlainText
             font.pixelSize: 12
@@ -50,6 +53,9 @@ Item {
                 width: col.width
                 spacing: 8
                 Text {
+                    id: glyph
+                    width: 13   // both glyphs are a little narrower, so the titles line up
+                    horizontalAlignment: Text.AlignHCenter
                     anchors.verticalCenter: parent.verticalCenter
                     text: modelData.kind === "offer" ? "★" : "↺"
                     textFormat: Text.PlainText
@@ -60,7 +66,7 @@ Item {
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - 21 - chipBox.width - 16
+                    width: parent.width - glyph.width - chipBox.width - 2 * row.spacing
                     elide: Text.ElideRight
                     text: modelData.title
                     textFormat: Text.PlainText

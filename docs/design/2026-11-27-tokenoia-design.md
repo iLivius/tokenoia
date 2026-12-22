@@ -466,7 +466,7 @@ The name is a joke about checking your usage obsessively, and the copy can carry
 The user chose from live mockups of the panel widget, the tray item, the dashboard and the desktop widget.
 
 - **Looks**, the "masks" (selectable on each surface):
-  - **Cockpit**, the default: an instrument cluster. Each window is a 240° dial with a colored arc, ticks every 10 %, and an amber and a red band just outside the ring at the thresholds. The popup's dials sit on a dial face; the dashboard's larger dials add a needle. In the compact view, each provider shows its glyph and a mini dial with the % inside for each window shown at a glance (7.7.1).
+  - **Cockpit**, the default: an instrument cluster. Each window is a 240° dial with a colored arc, ticks every 10 %, and an amber and a red band just outside the ring at the thresholds. The popup's dials and the dashboard's larger ones sit on a dial face, with no needle, so nothing crosses the number. In the compact view, each provider shows its glyph and a mini dial with the % inside for each window shown at a glance (7.7.1).
   - **Bars:** the same facts as rounded horizontal bars, with the % beside each bar.
 - **Even-pace marker:** shows how much of the window's time has passed. On a dial it is a small triangle just outside the ring, pointing in (a notch across the ring on mini dials); on a bar, a thin tick across it. It is drawn in the text color. Each marker has the tooltip "Even pace: N % of this window has passed". The popup and the dashboard carry the legend "Even pace: how much of the window has passed. Past this mark, you'll run out before the reset."
 - **Colors:** blue below the lower threshold, amber from it, red from the upper one (the service's thresholds, 80 and 95 % by default). The amber and red fills are brighter than the amber and red text, so light themes don't turn muddy. Provider glyphs are neutral letters on a color: "C" for Claude, "X" for Codex.
@@ -490,7 +490,7 @@ A session-bus service with:
 
 Read-only clients need nothing beyond `GetSnapshot` and `GetHistory`.
 
-**The state document** (`GetSnapshot`, and `state.json` for the CLI) carries two keys besides the providers, credits and offers:
+**The state document** (`GetSnapshot`, `state.json`, and the stale copy built from the store while the service is down) carries two keys besides the providers, credits and offers:
 
 - **`view`:** what every surface draws, so no surface repeats the logic:
   - the level of each window (`normal`, `warn`, `critical`, from the thresholds) and the glance meters (7.7.1);
@@ -500,7 +500,7 @@ Read-only clients need nothing beyond `GetSnapshot` and `GetHistory`.
   - the items (credits and offers) and the summary lines the tray uses.
 - **`last_good`:** for a provider in error, its last healthy windows, shown greyed with "as of HH:MM". They never drive colors or alerts.
 
-`tokenoia status --json` rebuilds `view` when it serves `state.json`, so its countdowns and levels are current, not as old as the file.
+With the service down, `tokenoia status --json` builds the document from the store, marked stale, with `view` built for the current time. It serves `state.json` only when the database is missing, can't be read or holds no reading or offer yet, and then rebuilds `view`, so its countdowns and levels are current, not as old as the file.
 
 ### 7.9 Storage
 
@@ -683,3 +683,19 @@ The user often runs Tokenoia on both machines at once, with the same accounts. E
 - The README and the install page start with the clone, CI also runs on pull requests, forks' included, and the docs site is published to GitHub Pages from main (7.10).
 - The docs site comes in light and dark, in the widget's Light and Dark colours. It follows the reader's system setting until they use the toggle in the header. A badge at the top of the README and the repository's About box link the site.
 - Secret scanning with push protection, Dependabot (alerts, security fixes, and a monthly pull request for the workflows' actions) and CodeQL code scanning are on. Private vulnerability reporting stays off (7.10).
+
+**By Claude, from the dashboard build, 2026-12-21 (the user can override any of these)**
+- The dashboard's menus are Qt Quick menus drawn inside its window, in the Fusion style with the theme's colours and opaque in every theme, not the desktop's native ones: Qt 6.10 has no native menus for Qt Quick on GNOME. They close on a click outside, on Esc, after a choice and when the window loses focus, and "Transparency…" opens its popover inside the window too (7.7.6).
+- The dashboard isn't resident: its process exits when its window closes, and the service runs on. Opening it asks the service for what it has and never makes it read a provider. If the first frame with data takes more than 1.5 s, staying resident is reconsidered (7.7.3).
+- One dashboard at a time: its process owns `io.github.tokenoia.Dashboard` and serves `io.github.tokenoia.Dashboard1.Activate`, which carries the caller's activation token. A second start, the tray ("Open dashboard", a double or a middle click) and a click on a notification call Activate first, so the open window comes forward. Only when none runs does the service start one, through `systemd-run --user --scope` in app.slice, so a restart of the service leaves it open (7.7.2, 7.8).
+- No D-Bus activation for the dashboard in v1: no D-Bus service file and no systemd unit. Full systemd activation is a question for v1.1 (7.7.3).
+- The dashboard keeps its Look, Theme and Transparency in `~/.config/tokenoia/dashboard.json`, not in `config.toml`, which is edited by hand from a commented template. They apply at once (7.7.6).
+- The view gains `lasts` on each meter (at this pace, the limit holds until the reset) and `headline` (`{text, detail, level}`): the most pressing fact, from fixed rules and in plain words; the voice comes later. Codex's `extra_text` carries its reset credits (7.7.5, 7.8).
+
+**From the user, the dashboard on GNOME, 2026-12-22 (the user asked that it look as good as the widget's popup and open with one click; how is Claude's, and the user can override it)**
+- In the Cockpit look the dashboard follows the popup: dials without a needle, the reset and the countdown under each, the warnings at the end of the card, and one column of cards, or two equally tall ones from 880 px wide (7.7.6).
+- The window opens 480 px wide and as tall as its content, up to 90 % of the screen it is on. Opened before the first readings, it grows once they come, unless the user has changed its height (7.7.3).
+- One click can't open it from the tray item: Ubuntu's AppIndicators extension opens the menu on a single click, for every app, and passes on only a double and a middle click, which both open the dashboard. One click needs a GNOME Shell extension of Tokenoia's own (7.7.2).
+- A window whose reset has passed says "window ended 13:05", without a countdown, on the cards and in the rows, until the next read (7.4).
+- The headline says what is wrong with a provider and leaves the remedy to its card, just below. It says that everything lasts only when both providers have been read and each window is on course to last, those off the glance too, which carry no forecast of their own; of these, an unused one counts as lasting (7.8).
+- On a dial, a per-model window's label takes two lines, and "100%" is drawn smaller, so both stay clear of the ring and its ticks, in the popup too (7.7.6).

@@ -1,6 +1,6 @@
-"""The service wired to its providers: the flow per read, the delivery gate, credit reminders, scheduling, binaries,
-the D-Bus handlers and shutdown. The providers, the API and the clocks are fakes; nothing here starts a real claude or
-codex, or touches a bus.
+"""The service wired to its providers: the flow per read, publishing between reads, the delivery gate, credit reminders,
+scheduling, binaries, the D-Bus handlers and shutdown. The providers, the API and the clocks are fakes; nothing here
+starts a real claude or codex, or touches a bus.
 """
 import asyncio
 import hashlib
@@ -21,9 +21,9 @@ from zoneinfo import ZoneInfo
 from tokenoia.config import Config, QuietHours
 from tokenoia.model import HEALTH_OK, Credit, Health, Offer, Provider, ProviderSnapshot, SharedItem, Window, WindowKind
 from tokenoia.notifier import RecordingNotifier
-from tokenoia.providers.binaries import FoundBinary
+from tokenoia.providers.binaries import FoundBinary, find_claude_binaries, older_claude_copies, pick_claude
 from tokenoia.providers.codex_redeem import RedeemSummary
-from tokenoia.service import Service
+from tokenoia.service import Service, with_service_path
 from tokenoia.shared import SHARED_FILE, SharedDoc, SharedSync, merge, read_shared, write_shared
 from tokenoia.store import Store
 from tokenoia.timeutil import FakeClock, to_iso
@@ -301,6 +301,14 @@ class ServiceFlowTest(unittest.IsolatedAsyncioTestCase):
 
     # --- the brief's tests ---
 
+    def test_an_interval_floor_is_logged(self):
+        with self.assertLogs("tokenoia.service", "WARNING") as logs:
+            self.make(claude_interval_minutes=2)
+        self.assertEqual([r.getMessage() for r in logs.records],
+                         ["[claude] interval_minutes = 2 is below the least, 5: Claude is read every 5 minutes"])
+        with self.assertNoLogs("tokenoia.service", "WARNING"):
+            self.make()
+
     async def test_codex_threshold_flow(self):
         self.codex.queue(snap_weekly(70), snap_weekly(81))
         await self.svc.read_now(CODEX)
@@ -370,6 +378,35 @@ class ServiceFlowTest(unittest.IsolatedAsyncioTestCase):
         # One scheduled reset and no early reset, plus the source-recovered that ends the unhealthy read.
         self.assertEqual(sorted(e.kind for e in self.store.list_events(R)), ["scheduled-reset", "source-recovered"])
 
+    async def test_reset_found_after_downtime_is_not_announced(self):
+        # The service was off when the weekly limit reset: news of it more than 6 h after the reset is stale.
+        self.codex.queue(snap_weekly(90, resets_at=R), snap_weekly(0, resets_at=R + WEEK),
+                         snap_weekly(95, resets_at=R + WEEK), snap_weekly(0, resets_at=R + 2 * WEEK))
+        self.advance_to(R - timedelta(hours=1))
+        await self.svc.read_now(CODEX)
+        self.advance_to(R + timedelta(days=3))
+        await self.svc.read_now(CODEX)
+        self.assertEqual([e.kind for e in self.store.list_events(R)], ["scheduled-reset"])   # recorded
+        self.assertNotIn("Codex weekly limit has reset", self.titles())
+        # Within 6 h of the reset, the news still goes out, also after a read held back by quiet hours or a failure.
+        self.advance_to(R + WEEK - timedelta(hours=1))
+        await self.svc.read_now(CODEX)
+        self.advance_to(R + WEEK + timedelta(hours=5, minutes=50))
+        await self.svc.read_now(CODEX)
+        self.assertEqual(self.titles().count("Codex weekly limit has reset"), 1)
+
+    async def test_held_reset_news_expires_six_hours_after_the_reset(self):
+        self.codex.queue(snap_weekly(90, resets_at=R), snap_weekly(0, resets_at=R + WEEK))
+        self.advance_to(R - timedelta(hours=1))
+        await self.svc.read_now(CODEX)
+        self.advance_to(R + timedelta(hours=5))
+        self.notifier.fail_next = 1   # held for a retry
+        await self.svc.read_now(CODEX)
+        self.assertNotIn("Codex weekly limit has reset", self.titles())
+        self.advance_to(R + timedelta(hours=6, minutes=1))   # 6 h after the reset, not after the read
+        self.svc.tick()
+        self.assertNotIn("Codex weekly limit has reset", self.titles())
+
     async def test_concurrent_reads_share_one(self):
         self.claude.queue(snap_claude(30), delay=0.1)
         a, b = await asyncio.gather(self.svc.read_now(CLAUDE), self.svc.read_now(CLAUDE))
@@ -427,6 +464,39 @@ class ServiceFlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent, ["Codex weekly limit at 85 %"])
         self.assertEqual(self.titles(), sent)
 
+    async def night(self, svc, until):
+        """Tick every minute until `until`, letting scheduled reads run; return the titles sent."""
+        sent = []
+        while self.clock.now() <= until:
+            sent += [n.title for n in svc.tick()]
+            self.advance(timedelta(minutes=1))
+            await asyncio.sleep(0)
+        return sent
+
+    async def test_held_problem_waits_while_it_lasts(self):
+        svc = self.make(quiet_hours=QuietHours(time(22, 30), time(7, 30)))
+        self.advance(timedelta(hours=12))   # 23:00 in Berlin: the sign-in expires
+        self.claude.queue(unhealthy("sign-in-expired"))
+        await svc.read_now(CLAUDE)
+        # Still signed out in the morning: the notification comes then, not dropped 6 h after the night's read.
+        sent = await self.night(svc, datetime(2026, 11, 29, 6, 31, tzinfo=UTC))   # until 07:31 in Berlin
+        self.assertEqual(sent, ["Tokenoia can't read Claude usage"])
+
+    async def test_held_problem_dropped_when_it_recovers(self):
+        svc = self.make(quiet_hours=QuietHours(time(22, 30), time(7, 30)))
+        self.advance(timedelta(hours=15))   # 02:00 in Berlin
+        self.claude.queue(unhealthy("sign-in-expired"))
+        await svc.read_now(CLAUDE)
+        self.advance(timedelta(hours=1))   # 03:00: signed in again
+        self.claude.queue(snap_claude(30))
+        with self.assertLogs("tokenoia.gate", "INFO") as logs:
+            await svc.read_now(CLAUDE)
+        self.assertTrue(any("Dropped source-problem:claude:sign-in-expired:" in line and "the problem is over" in line
+                            for line in logs.output))
+        sent = await self.night(svc, datetime(2026, 11, 29, 6, 31, tzinfo=UTC))
+        self.assertNotIn("Tokenoia can't read Claude usage", sent)
+        self.assertNotIn("Tokenoia can't read Claude usage", self.titles())
+
     async def test_refresh_refused_with_seconds_left(self):
         await self.svc.read_now(CLAUDE)
         self.clock.advance(timedelta(minutes=1))
@@ -440,6 +510,70 @@ class ServiceFlowTest(unittest.IsolatedAsyncioTestCase):
         self.claude.queue(unhealthy("rate-limited", retry_at=self.clock.now() + timedelta(minutes=30)))
         await self.svc.read_now(CLAUDE)
         self.assertEqual(self.svc.refresh("claude"), (False, 1800))
+
+    async def test_an_accepted_refresh_holds_the_next_back_at_once(self):
+        # Its read starts a moment later, in a task of its own: a call before then is refused all the same.
+        self.assertEqual(self.svc.refresh("claude"), (True, 0))
+        self.assertEqual(self.svc.refresh("claude"), (False, 120))
+        self.assertEqual(self.claude.reads, 0)
+        await wait_until(lambda: self.claude.reads == 1)
+        self.assertEqual(self.svc.refresh("claude"), (False, 120))
+
+    async def test_a_backward_clock_step_keeps_the_reads_going(self):
+        # Booting another system that keeps the hardware clock in local time, then this one again, can set the clock
+        # back an hour. The reads due then were due an hour later by the new clock: they stopped for that hour.
+        await self.svc.start()
+        await wait_until(lambda: self.codex.reads == 1 and self.claude.reads == 1)
+        self.svc.tick()
+        self.clock.advance(timedelta(hours=-1))   # the wall clock only: no time passed
+        with self.assertLogs("tokenoia.service", "INFO") as logs:
+            self.svc.tick()
+        self.assertIn("The clock went back 60 min: the reads keep their pace", [r.getMessage() for r in logs.records])
+        self.advance(timedelta(minutes=10))
+        self.svc.tick()
+        await wait_until(lambda: self.claude.reads == 2)   # ten minutes after the first, as without the step
+        self.assertGreaterEqual(self.codex.reads, 2)
+
+    async def test_a_backward_clock_step_doesnt_refuse_refreshes(self):
+        # The last read started "in the future": it held every refresh back until the clock had caught up with it.
+        await self.svc.read_now(CLAUDE)
+        self.clock.advance(timedelta(hours=-1))
+        self.advance(timedelta(minutes=2))
+        self.assertEqual(self.svc.refresh("claude"), (True, 0))
+        await wait_until(lambda: self.claude.reads == 2)
+        self.assertEqual(self.store.latest_snapshot(CLAUDE).taken_at, T0 + timedelta(hours=-1, minutes=2))
+
+    async def test_a_backward_clock_step_keeps_a_held_back_failures_second_read(self):
+        # A read that failed before the network was up waits 2 min for its second read. With the clock set back an
+        # hour meanwhile, that second read, failing too, was held back as well, as one that came too early: no read
+        # followed for the hour, and the failure never showed.
+        await self.svc.start()
+        await wait_until(lambda: self.claude.reads == 1)
+        self.svc.tick()
+        self.claude.queue(unhealthy("unavailable"), unhealthy("unavailable"))
+        await self.svc.read_now(CLAUDE)   # held back: Claude showed no problem
+        self.clock.advance(timedelta(hours=-1))   # the wall clock only: no time passed
+        self.svc.tick()
+        for _ in range(2):
+            self.advance(timedelta(minutes=1))
+            self.svc.tick()
+        await wait_until(lambda: self.claude.reads == 3 and not self.svc._reading)
+        latest = self.store.latest_snapshot(CLAUDE)
+        self.assertEqual((latest.health.code, latest.taken_at), ("unavailable", T0 + timedelta(hours=-1, minutes=2)))
+        self.assertEqual(self.svc._next_due[CLAUDE] - latest.taken_at, timedelta(minutes=20))   # the error backoff
+
+    async def test_a_backward_clock_step_lets_an_update_bring_a_codex_read_forward(self):
+        # A rate-limits update without usable limits brings the next Codex read forward to 60 s after the last read.
+        # By the clock before the step, that read ended an hour ahead, so the update brought nothing forward.
+        await self.svc.start()
+        await wait_until(lambda: self.codex.reads == 1)
+        self.svc.tick()
+        self.clock.advance(timedelta(hours=-1))
+        self.svc.tick()
+        self.advance(timedelta(minutes=2))
+        self.svc.tick()
+        self.codex.on_notification("account/rateLimits/updated", {"rateLimits": {"limitId": "other"}})
+        await wait_until(lambda: self.codex.reads == 2)   # now, not 3 min later, when the read is due
 
     async def test_prune_at_startup_and_daily(self):
         with mock.patch.object(self.store, "prune") as prune:
@@ -559,6 +693,168 @@ class ServiceFlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snap.health, SHUTTING_DOWN)
         self.assertIsNone(self.store.latest_snapshot(CODEX))
         self.assertEqual((self.notifier.sent, self.api.snapshot_changed), ([], []))
+
+    # --- publishing between reads ---
+
+    async def started(self, **kwargs):
+        """A service without providers, started: it published once, and from then on only ticks and handlers do."""
+        svc = self.make(claude=None, codex=None, **kwargs)
+        await svc.start()
+        return svc
+
+    def offer(self, offer_id, hours=48):
+        """An offer as tokenoia offers add stores it, expiring hours after T0."""
+        return Offer(offer_id, CLAUDE, "Free reset", T0 + timedelta(hours=hours), None, False, T0, "m1")
+
+    def tick_published(self, svc):
+        """Tick a minute on, and return how many documents that tick published. state.json holds the last one."""
+        before = len(self.api.snapshot_changed)
+        self.advance(timedelta(minutes=1))
+        svc.tick()
+        self.assertEqual(json.loads(self.state_json.read_text()), self.api.snapshot_changed[-1])
+        return len(self.api.snapshot_changed) - before
+
+    def offer_ids(self):
+        return [o["id"] for o in self.api.snapshot_changed[-1]["offers"]]
+
+    async def test_an_offer_added_meanwhile_is_published_at_the_next_tick(self):
+        # tokenoia offers add, in a process of its own, writes the store and publishes nothing.
+        svc = await self.started()
+        self.assertEqual(self.tick_published(svc), 0)
+        self.store.add_offer(self.offer("a1"))
+        self.assertEqual(self.tick_published(svc), 1)
+        self.assertEqual(self.offer_ids(), ["a1"])
+        self.assertEqual(self.api.snapshot_changed[-1]["generated_at"], to_iso(self.clock.now()))   # this tick's
+        self.assertEqual(self.tick_published(svc), 0)   # once
+
+    async def test_ticks_without_a_change_publish_nothing(self):
+        # The countdowns of an offer due in 5 h move at every tick, and its reminder goes out: neither publishes, and
+        # the first change after them does.
+        self.store.add_offer(self.offer("a1", hours=5))
+        svc = await self.started()
+        saved, view = self.state_json.read_text(), svc.get_snapshot()["view"]
+        for _ in range(3):
+            self.assertEqual(self.tick_published(svc), 0)
+        self.assertNotEqual(svc.get_snapshot()["view"], view)
+        self.assertEqual(self.titles(), ["Claude offer expires in 4 h 59 min"])
+        self.assertEqual(self.state_json.read_text(), saved)
+        self.store.add_offer(self.offer("b2"))
+        self.assertEqual(self.tick_published(svc), 1)
+
+    async def test_offers_removed_or_used_meanwhile_are_published_once(self):
+        for offer_id in ("a1", "b2", "c3"):
+            self.store.add_offer(self.offer(offer_id))
+        svc = await self.started()
+        self.store.remove_offer("a1", self.clock.now(), "m1")   # tokenoia offers remove
+        self.assertEqual(self.tick_published(svc), 1)
+        self.assertEqual(self.offer_ids(), ["b2", "c3"])
+        self.store.mark_offer_used("b2", self.clock.now(), "m1")   # tokenoia offers used
+        self.assertEqual(self.tick_published(svc), 1)
+        self.assertEqual(self.offer_ids(), ["c3"])   # the document lists unused offers
+        # The widget's MarkOfferUsed publishes at once, and the next tick finds nothing new.
+        published = len(self.api.snapshot_changed)
+        self.assertTrue(svc.mark_offer_used("c3"))
+        self.assertEqual((len(self.api.snapshot_changed), self.offer_ids()), (published + 1, []))
+        self.assertEqual(self.tick_published(svc), 0)
+
+    async def test_offers_pulled_from_the_shared_folder_are_published_once(self):
+        svc = await self.started(shared=True)
+        path = self.dir / "shared" / SHARED_FILE
+
+        def m2_adds(offer_id):
+            data = {"provider": "claude", "title": "Free reset", "expires_at": to_iso(T0 + timedelta(hours=48)),
+                    "link": None, "used": False, "source": "user"}
+            item = SharedItem("offer", offer_id, data, self.clock.now(), "m2")
+            write_shared(path, merge(read_shared(path) or SharedDoc(), SharedDoc({("offer", offer_id): item})), "m2")
+
+        m2_adds("x1")
+        self.sync.pull()   # as the folder's watch does, which publishes nothing
+        self.assertEqual(self.tick_published(svc), 1)
+        self.assertEqual(self.offer_ids(), ["x1"])
+        self.sync.pull()   # the watch sees the file that tick pushed: nothing new
+        self.assertEqual(self.tick_published(svc), 0)
+        # The pull at a resume brings what m2 added meanwhile, and that tick publishes it.
+        m2_adds("y2")
+        self.clock.advance(timedelta(hours=3))   # asleep: monotonic time stood still
+        published = len(self.api.snapshot_changed)
+        svc.tick()
+        self.assertEqual((len(self.api.snapshot_changed), self.offer_ids()), (published + 1, ["x1", "y2"]))
+
+    async def test_warnings_of_the_resolvers_scan_are_published_at_the_next_tick(self):
+        # Claude's helper resolves its copy at every start, and that scan publishes nothing; the tick doesn't scan
+        # again within the hour, but publishes what it found.
+        svc = await self.started(binaries=lambda: [FoundBinary(Path("/x/claude"), (2, 1, 226), "native")])
+        await asyncio.to_thread(svc.resolve_claude_binary)   # in a worker thread, as ClaudeProvider calls it
+        self.assertEqual(self.api.snapshot_changed[-1]["warnings"], [])
+        self.assertEqual(self.tick_published(svc), 1)
+        self.assertEqual([w["code"] for w in self.api.snapshot_changed[-1]["warnings"]], ["old-claude-copy"])
+        self.assertEqual(self.tick_published(svc), 0)
+
+    async def test_warnings_a_tick_published_arent_published_again_as_the_scan_ends(self):
+        # The scan's thread can cache its list while a tick runs: the tick publishes the warning, and the scan's task,
+        # which resumes after the tick, finds nothing new.
+        scanning, release, pause = threading.Event(), threading.Event(), threading.Event()
+
+        def scan():
+            scanning.set()
+            release.wait(5)
+            return [FoundBinary(Path("/x/claude"), (2, 1, 226), "native")]
+
+        svc = await self.started(binaries=scan)
+        svc.tick()   # the scan starts in a worker thread
+        await wait_until(scanning.is_set)
+        release.set()
+        for _ in range(500):   # the thread caches its list at once; this blocks the loop, so the task can't resume yet
+            if svc.warnings():
+                break
+            pause.wait(0.01)
+        published = len(self.api.snapshot_changed)
+        svc.tick()
+        self.assertEqual(len(self.api.snapshot_changed), published + 1)
+        await wait_until(lambda: svc._copies._scan_task.done())
+        self.assertEqual(len(self.api.snapshot_changed), published + 1)
+
+    async def test_the_hourly_scan_publishes_the_warnings_it_finds_as_it_ends(self):
+        # Not at the next tick, up to a minute later: the end of the scan a tick started publishes what it found.
+        release = threading.Event()
+
+        def scan():
+            release.wait(5)
+            return [FoundBinary(Path("/x/claude"), (2, 1, 226), "native")]
+
+        svc = await self.started(binaries=scan)
+        published = len(self.api.snapshot_changed)
+        svc.tick()   # the scan starts in a worker thread, and the tick finds nothing new yet
+        self.assertEqual(len(self.api.snapshot_changed), published)
+        release.set()
+        await wait_until(lambda: svc._copies._scan_task.done())
+        self.assertEqual(len(self.api.snapshot_changed), published + 1)
+        self.assertEqual([w["code"] for w in self.api.snapshot_changed[-1]["warnings"]], ["old-claude-copy"])
+        self.assertEqual(json.loads(self.state_json.read_text()), self.api.snapshot_changed[-1])
+
+    async def test_a_last_good_reading_the_prune_drops_is_published(self):
+        # Claude has failed for a week. Past 7 days, the daily prune keeps one reading an hour: here the failed one
+        # after the last healthy reading, so the greyed readings go. The tick that prunes publishes that.
+        healthy = T0 - timedelta(days=7) + timedelta(minutes=10)
+        self.store.add_snapshot(replace(snap_claude(10), taken_at=healthy, data_as_of=healthy))
+        self.store.add_snapshot(replace(unhealthy("sign-in-claude"), taken_at=healthy + timedelta(minutes=10)))
+        self.store.add_snapshot(unhealthy("sign-in-claude"))   # the latest, at T0
+        svc = await self.started()   # its prune keeps the healthy reading, a little under 7 days old
+        last_good = self.api.snapshot_changed[-1]["providers"]["claude"]["last_good"]
+        self.assertEqual(last_good["taken_at"], to_iso(healthy))
+        self.advance(timedelta(hours=24) - timedelta(minutes=1))
+        self.assertEqual(self.tick_published(svc), 1)
+        self.assertIsNone(self.api.snapshot_changed[-1]["providers"]["claude"]["last_good"])
+        self.assertEqual(self.tick_published(svc), 0)
+
+    async def test_a_tick_that_cant_build_the_document_goes_on(self):
+        svc = await self.started()
+        self.store.add_offer(self.offer("a1"))
+        with (mock.patch("tokenoia.service.build_state", side_effect=RuntimeError("a private detail")),
+              self.assertLogs("tokenoia.service", "WARNING") as logs):
+            self.assertEqual([n.key for n in svc.tick()], ["offer:a1:72h"])   # it delivers all the same
+        self.assertEqual(logs.output, ["WARNING:tokenoia.service:The state document can't be built (RuntimeError)"])
+        self.assertEqual(self.tick_published(svc), 1)   # the next tick publishes the offer
 
     # --- the delivery gate ---
 
@@ -1244,6 +1540,43 @@ class ServiceFlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(logs.records), 1)
         self.assertIn("RuntimeError", logs.output[0])
         self.assertNotIn("private", logs.output[0])
+
+
+class ServicePathTest(unittest.TestCase):
+    def test_the_session_path_is_kept(self):
+        # ~/.local/bin goes first when it is missing, as ~/.profile puts it, and the system folders last.
+        env = {"HOME": "/home/jo", "PATH": "/home/jo/.nvm/versions/node/v24.1.0/bin:/usr/bin:/bin"}
+        self.assertEqual(with_service_path(env)["PATH"],
+                         "/home/jo/.local/bin:/home/jo/.nvm/versions/node/v24.1.0/bin:/usr/bin:/bin:/usr/local/bin")
+        self.assertEqual(env["PATH"], "/home/jo/.nvm/versions/node/v24.1.0/bin:/usr/bin:/bin")   # a copy
+        self.assertEqual(with_service_path({"HOME": "/home/jo"})["PATH"],
+                         "/home/jo/.local/bin:/usr/local/bin:/usr/bin:/bin")
+        for path in ("/home/jo/.local/bin:/usr/local/bin:/usr/bin:/bin",
+                     "/usr/local/bin:/usr/bin:/bin:/home/jo/.local/bin"):
+            full = {"HOME": "/home/jo", "PATH": path}
+            self.assertEqual(with_service_path(full), full)   # the user's own order stays
+
+    def test_the_native_claude_code_comes_before_an_older_copy_on_the_session_path(self):
+        # A zsh login, or a ~/.local/bin made since the login, leaves the folder off the session's PATH. Only the
+        # first claude on PATH is listed (find_claude_binaries), so an old npm copy in a system folder hid the native
+        # Claude Code behind ~/.local/bin/claude, and the service ran that old copy, or none.
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        home, system = root / "home", root / "usr"
+        native = home / ".local" / "share" / "claude" / "versions" / "2.1.400"
+        package = system / "lib" / "node_modules" / "@anthropic-ai" / "claude-code"
+        for path in (native, package / "cli.js"):
+            path.parent.mkdir(parents=True)
+            path.write_text("#!/bin/sh\nexit 1\n")
+            path.chmod(0o755)
+        (package / "package.json").write_text('{"version": "2.0.10"}')
+        for link, target in ((home / ".local" / "bin" / "claude", native),
+                             (system / "bin" / "claude", package / "cli.js")):
+            link.parent.mkdir(parents=True)
+            link.symlink_to(target)
+        path = with_service_path({"HOME": str(home), "PATH": str(system / "bin")})["PATH"]
+        found = find_claude_binaries(home, path, run_version=lambda binary: "2.0.10 (Claude Code)", prefixes=[system])
+        self.assertEqual(pick_claude(found), FoundBinary(home / ".local" / "bin" / "claude", (2, 1, 400), "path"))
+        self.assertEqual(older_claude_copies(found), [FoundBinary(system / "bin" / "claude", (2, 0, 10), "npm")])
 
 
 if __name__ == "__main__":

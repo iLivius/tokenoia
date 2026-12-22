@@ -2,10 +2,11 @@
 // blockBars. "cockpit" puts the glance meters on 104 px dials inside an inset panel; "bars" draws
 // every meter as a labelled bar. A provider that is in error, waiting or stale is drawn muted (all
 // fills in pal.mu) with its message. Every text is plain, never markup: names, plans, labels and
-// messages come from the service. Pure QtQuick, so qmltestrunner loads it.
+// messages come from the service. Pure QtQuick, so qmltestrunner loads it. The texts and the muted
+// palette come from cardinfo.js, which the GNOME dashboard's card shares.
 import QtQuick
 import "palette.js" as Palette
-import "format.js" as Format
+import "cardinfo.js" as CardInfo
 
 Item {
     id: root
@@ -22,29 +23,12 @@ Item {
     readonly property var barMeters: cockpit ? meters.filter(function (m) { return !m.glance }) : meters
     readonly property int dialCount: dialMeters.length
     readonly property int barCount: barMeters.length
-    readonly property bool stale: !!provider && provider.stale_as_of !== null && provider.stale_as_of !== undefined
-    readonly property bool muted: !!provider && (provider.state !== "ok" || stale)
+    readonly property bool stale: CardInfo.isStale(provider)
+    readonly property bool muted: CardInfo.isMuted(provider)
     // Muted cards swap every level colour for the grey, so Dial and Bar need no extra mode.
-    readonly property var meterPal: {
-        if (!muted)
-            return pal
-        var p = {}
-        for (var k in pal)
-            p[k] = pal[k]
-        p.ok = p.wa = p.waf = p.cr = p.crf = pal.mu
-        return p
-    }
-    readonly property string headNote: {
-        if (!provider)
-            return ""
-        if (stale) {
-            var t = Format.parseIso(provider.stale_as_of)
-            return t === null ? "" : "as of " + Qt.formatTime(new Date(t), "HH:mm")
-        }
-        var d = Format.parseIso(provider.data_as_of)
-        return d === null ? "" : "read " + Format.ago(root.nowMs - d)
-    }
-    readonly property string message: (provider && provider.state !== "ok" && provider.message) ? provider.message : ""
+    readonly property var meterPal: muted ? CardInfo.mutedPalette(pal) : pal
+    readonly property string headNote: CardInfo.headNote(provider, root.nowMs)
+    readonly property string message: CardInfo.message(provider)
     readonly property real pad: cockpit ? 10 : 0
     // The text shadow FullView gives the Transparent theme on its own background: from 70 % transparency up it puts
     // the shadow's colour in pal.shadow.
@@ -54,22 +38,14 @@ Item {
     implicitHeight: box.height
     height: implicitHeight
 
-    function paceOf(m) { return Format.pace(Format.parseIso(m.starts_at), Format.parseIso(m.resets_at), root.nowMs) }
-    // "resets 13:05", or the row texts' words when the provider reported no reset time.
-    function resetsOf(m) { return m.resets_text ? "resets " + m.resets_text : "no reset time reported" }
-    // The time left until the reset, or "" when there is no reset time.
-    function countdownOf(m) {
-        var r = Format.parseIso(m.resets_at)
-        return r === null ? "" : Format.countdown(r - root.nowMs)
-    }
-    function nameOf(m) {
-        var p = paceOf(m)
-        return provider.name + " " + m.short + ", " + Math.round(m.used) + " percent used"
-            + (p === null ? "" : ", even pace " + Math.round(p) + " percent")
-            + (m.resets_text ? ", resets " + m.resets_text : "")
-    }
-    function levelOf(m) { return m.level || "normal" }
-    function glyphTint() { return provider && provider.glyph === "X" ? "#2f8a73" : "#c4673f" }
+    function paceOf(m) { return CardInfo.paceOf(m, root.nowMs) }
+    // "resets 13:05", "window ended 13:05" once that has passed, or that the provider reported no reset time.
+    function resetsOf(m) { return CardInfo.resetsOf(m, root.nowMs) }
+    // The time left until the reset, or "" when it has passed or there is no reset time.
+    function countdownOf(m) { return CardInfo.countdownOf(m, root.nowMs) }
+    function nameOf(m) { return CardInfo.nameOf(provider, m, root.nowMs) }
+    function levelOf(m) { return CardInfo.levelOf(m) }
+    function glyphTint() { return CardInfo.glyphTint(provider) }
     function dialAt(i) { return dialRep.itemAt(i) ? dialRep.itemAt(i).dial : null }
     function barAt(i) { return barRep.itemAt(i) ? barRep.itemAt(i).bar : null }
 

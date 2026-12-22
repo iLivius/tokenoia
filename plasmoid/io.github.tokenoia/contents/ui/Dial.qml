@@ -131,7 +131,7 @@ Item {
             readonly property real uy: Math.sin(root.a0)
             readonly property real bx: root.c + ux * (ro + ts * 1.7)
             readonly property real by: root.c + uy * (ro + ts * 1.7)
-            strokeColor: root.face ? root.pal.face : "transparent"
+            strokeColor: root.face && root.paceAngle !== null ? root.pal.face : "transparent"
             strokeWidth: 1
             fillColor: (root.paceAngle === null || root.mini) ? "transparent" : root.pal.pace
             startX: root.c + ux * (ro - 1); startY: root.c + uy * (ro - 1)
@@ -176,6 +176,7 @@ Item {
             readonly property real rad: root.r - root.sw / 2 - 2
             width: len; height: major ? 1.6 : 1
             color: root.pal.tick
+            antialiasing: true   // Qt smooths a rotated Rectangle's edges only when asked
             // Centre of the tick, rotated so its length runs along the radius.
             x: root.c + Math.cos(ang * Math.PI / 180) * (rad - len / 2) - width / 2
             y: root.c + Math.sin(ang * Math.PI / 180) * (rad - len / 2) - height / 2
@@ -193,10 +194,12 @@ Item {
         border.width: 1.5
     }
 
-    // The digits: "82%" (just "82" on the mini dial).
+    // The digits: "82%" (just "82" on the mini dial). "100%" is drawn smaller, clear of the ticks at 0 and 100.
     Text {
-        readonly property real fs: root.mini ? 11 : Math.round(root.size * (root.needle ? 0.17 : 0.22))
-        readonly property real pfs: root.needle ? Math.round(root.size * 0.09) : Math.round(root.size * 0.11)
+        objectName: "digits"
+        readonly property bool wide: root.digitsText.length > 2
+        readonly property real fs: root.mini ? 11 : Math.round(root.size * (root.needle || wide ? 0.17 : 0.22))
+        readonly property real pfs: Math.round(root.size * (wide ? 0.08 : root.needle ? 0.09 : 0.11))
         readonly property real base: root.mini ? root.c + 4 : root.needle ? root.c + root.r * 0.52 : root.c + root.size * 0.07
         x: 0; width: root.size
         y: base - fs * 0.78
@@ -211,18 +214,27 @@ Item {
               : root.digitsText + "<span style='font-size:" + pfs + "px;color:" + root.pal.mu + "'>%</span>"
     }
 
+    // The label under the digits: 11 px on the widget's 104 px dials, and in step with larger ones. On a dial with a
+    // face, whose lower part is free, a per-model window's ("weekly · Fable") takes a second line, and one that is
+    // still too wide shrinks to stay inside the bezel.
     Text {
+        objectName: "label"
         visible: root.label !== ""
         readonly property real base: root.c + root.r * (root.needle ? 0.86 : 0.8)
-        x: 0; width: root.size
-        y: base - 11 * 0.78
+        readonly property real fs: Math.max(11, Math.round(root.size * 0.105))
+        width: root.size * (root.face ? 0.82 : 1)
+        x: (root.size - width) / 2
+        y: base - fs * 0.78
         horizontalAlignment: Text.AlignHCenter
+        fontSizeMode: Text.HorizontalFit
+        minimumPixelSize: 8
+        lineHeight: 0.95
         textFormat: Text.PlainText
-        font.pixelSize: 11
+        font.pixelSize: fs
         color: root.pal.mu
         style: root.textStyle
         styleColor: root.textStyleColor
-        text: root.label
+        text: root.face ? root.label.replace(" · ", "\n") : root.label
     }
 
     // Hover area on the even-pace marker.

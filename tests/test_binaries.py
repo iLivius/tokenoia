@@ -121,9 +121,9 @@ class BinariesTest(unittest.TestCase):
         self.mk(".vscode/extensions/openai.chatgpt-26.51021.22027-linux-x64/bin/linux-x86_64/codex")
         self.mk(".vscode/extensions/openai.chatgpt-26.60000.1-linux-x64/bin/linux-x86_64/codex")
         self.write(".vscode/extensions/.obsolete", '{"openai.chatgpt-26.60000.1-linux-x64": true}')
-        self.assertIn("26.51021.22027", str(find_codex_binary(self.home, "").path))
+        self.assertIn("26.51021.22027", str(find_codex_binary(self.home, "", prefixes=[]).path))
         self.mk("bin/codex")
-        self.assertEqual(find_codex_binary(self.home, str(self.home / "bin")).source, "path")
+        self.assertEqual(find_codex_binary(self.home, str(self.home / "bin"), prefixes=[]).source, "path")
 
     def test_floor_is_inclusive_and_unknown_versions_count_for_nothing(self):
         self.assertEqual(CLAUDE_FLOOR, (2, 1, 329))
@@ -248,13 +248,46 @@ class BinariesTest(unittest.TestCase):
         self.assertIsNone(cached_run_version(p))
 
     def test_codex_highest_extension_across_editors(self):
-        self.assertIsNone(find_codex_binary(self.home, ""))
+        self.assertIsNone(find_codex_binary(self.home, "", prefixes=[]))
         self.mk(".vscode/extensions/openai.chatgpt-26.9.1-linux-x64/bin/linux-x86_64/codex")
         newest = self.mk(".vscode-insiders/extensions/openai.chatgpt-26.10.0-linux-x64/bin/linux-x86_64/codex")
         self.mk(".cursor/extensions/openai.chatgpt-26.10.0-linux-x64/bin/linux-x86_64/codex")   # a tie: earlier wins
-        self.assertEqual(find_codex_binary(self.home, ""), FoundBinary(newest, (26, 10, 0), "vscode-insiders"))
+        self.assertEqual(find_codex_binary(self.home, "", prefixes=[]),
+                         FoundBinary(newest, (26, 10, 0), "vscode-insiders"))
+
+    def test_codex_npm_copy(self):
+        # npm's copy under nvm: on no PATH the service has.
+        prefix = self.home / ".nvm" / "versions" / "node" / "v24.1.0"
+        package = ".nvm/versions/node/v24.1.0/lib/node_modules/@openai/codex"
+        self.write(f"{package}/package.json", '{"version": "0.170.0"}')
+        entry = self.link(".nvm/versions/node/v24.1.0/bin/codex", self.mk(f"{package}/bin/codex.js"))
+        self.assertEqual(find_codex_binary(self.home, "", prefixes=[prefix]), FoundBinary(entry, (0, 170, 0), "npm"))
+        # A newer extension copy wins; so does the one on PATH, whatever its version.
+        newer = self.mk(".vscode/extensions/openai.chatgpt-26.10.0-linux-x64/bin/linux-x86_64/codex")
+        self.assertEqual(find_codex_binary(self.home, "", prefixes=[prefix]).path, newer)
+        on_path = self.mk("bin/codex")
+        self.assertEqual(find_codex_binary(self.home, str(self.home / "bin"), prefixes=[prefix]).path, on_path)
+
+    def test_codex_npm_entry_must_be_the_package(self):
+        prefix = self.home / ".npm-global"
+        self.link(".npm-global/bin/codex", self.mk("elsewhere/codex"))
+        self.assertIsNone(find_codex_binary(self.home, "", prefixes=[prefix]))
+
+    def test_extension_copies_follow_the_machine(self):
+        # VS Code names an extension's folder for its target (linux-x64, linux-arm64); Codex's binary sits in a folder
+        # named as uname -m names the machine.
+        claude = self.mk(".vscode/extensions/anthropic.claude-code-2.1.331-linux-arm64/resources/native-binary/claude")
+        codex = self.mk(".vscode/extensions/openai.chatgpt-26.10.0-linux-arm64/bin/linux-aarch64/codex")
+        self.mk(".vscode/extensions/anthropic.claude-code-2.1.340-linux-x64/resources/native-binary/claude")
+        with mock.patch("platform.machine", return_value="aarch64"):
+            self.assertEqual(self.find(), [FoundBinary(claude, (2, 1, 331), "vscode")])
+            self.assertEqual(find_codex_binary(self.home, "", prefixes=[]), FoundBinary(codex, (26, 10, 0), "vscode"))
+        with mock.patch("platform.machine", return_value="riscv64"):   # no editor target known: none counts
+            self.assertEqual(self.find(), [])
+            self.assertIsNone(find_codex_binary(self.home, "", prefixes=[]))
 
     def test_codex_on_path_is_not_run(self):
         p = self.script("bin/codex", 'echo x >> "$0.count"; echo "codex-cli 0.164.0"')
-        self.assertEqual(find_codex_binary(self.home, str(self.home / "bin")), FoundBinary(p, None, "path"))
+        self.assertEqual(find_codex_binary(self.home, str(self.home / "bin"), prefixes=[]),
+                         FoundBinary(p, None, "path"))
         self.assertFalse(Path(f"{p}.count").exists())

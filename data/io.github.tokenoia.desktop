@@ -2,6 +2,11 @@
 Type=Application
 Name=Tokenoia
 Comment=Claude Code and Codex usage on the Linux desktop
-Exec=tokenoia status
+Exec=tokenoia dashboard
 Icon=io.github.tokenoia
-NoDisplay=true
+Terminal=false
+StartupNotify=true
+SingleMainWindow=true
+Categories=System;Monitor;
+Keywords=Claude;Codex;usage;limits;tokens;
+X-GNOME-UsesNotifications=true

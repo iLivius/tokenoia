@@ -3,8 +3,11 @@
 The child must never call Notify while nobody owns org.freedesktop.Notifications. That bus reads the host's service
 files, so such a Notify would start the host's notification daemon (plasma_waitforname on Kubuntu), which outlives the
 bus. So the child's config mutes notifications, and the test of an invalid config, whose notification no config can
-mute, runs a fake server. The child's folders point into a temporary folder, its PATH is an empty folder there, and
-both provider binaries are /bin/false, so it never finds or starts a real claude or codex.
+mute, runs a fake server. The child's folders point into a temporary folder, its home included, and both provider
+binaries are /bin/false. Its PATH is a folder there that holds only a stub claude; the service adds ~/.local/bin and
+the system folders to it (service.with_service_path). The scan for Claude Code copies takes the first claude on PATH,
+the stub, and reads its version from the name of the file it links to. It reads npm's copies from their package.json.
+So the child never starts a real claude or codex.
 """
 import json
 import os
@@ -37,6 +40,7 @@ binary = "/bin/false"
 binary = "/bin/false"
 """
 INVALID = CONFIG.replace("[claude]\n", '[claude]\ninterval_minutes = "ten"\n')
+STUB_VERSION = "2.1.0"   # the stub claude's: below the floor, so a warning names the copy the scan found first
 
 
 def setUpModule():
@@ -64,15 +68,21 @@ def call_bus(connection, method, args, reply_type):
 class RunServiceTest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        empty, runtime = self.dir / "bin", self.dir / "runtime"
+        bin_dir, runtime = self.dir / "bin", self.dir / "runtime"
         config = self.dir / "config" / "tokenoia" / "config.toml"
-        empty.mkdir()
+        # The stub links to a file named by its version, as the native Claude Code does, so the scan never runs it.
+        stub = self.dir / "versions" / STUB_VERSION
+        stub.parent.mkdir()
+        stub.write_text("#!/bin/sh\nexit 1\n")
+        stub.chmod(0o755)
+        bin_dir.mkdir()
+        (bin_dir / "claude").symlink_to(stub)
         runtime.mkdir(mode=0o700)
         config.parent.mkdir(parents=True)
         config.write_text(CONFIG)
         self.state = self.dir / "state"
         self.env = {**os.environ, "HOME": str(self.dir), "XDG_CONFIG_HOME": str(self.dir / "config"),
-                    "XDG_STATE_HOME": str(self.state), "XDG_RUNTIME_DIR": str(runtime), "PATH": str(empty),
+                    "XDG_STATE_HOME": str(self.state), "XDG_RUNTIME_DIR": str(runtime), "PATH": str(bin_dir),
                     "PYTHONPATH": str(Path(tokenoia.__file__).resolve().parents[1])}
         self.bus = connect()
         self.addCleanup(self.bus.close_sync, None)
@@ -110,6 +120,8 @@ class RunServiceTest(unittest.TestCase):
         self.assertEqual((child.returncode, out, err), (2, "", error + "\n"))
         self.assertEqual([(call[3], call[4]) for call in fake.calls], [
             ("Tokenoia couldn't start", error + ". Fix it, then run systemctl --user restart tokenoia.")])
+        # No desktop-entry hint: GNOME would drop the notification as the service leaves the bus.
+        self.assertEqual(fake.calls[0][6], {"urgency": ("y", 1)})
         self.assertFalse(self.state.exists())   # it stopped before it opened the store
 
     def test_invalid_config_without_a_bus(self):
@@ -138,6 +150,20 @@ class RunServiceTest(unittest.TestCase):
         out, err = child.communicate(timeout=5)
         self.assertEqual(child.returncode, 0, err)
         # Nothing but the service's own log lines: no warning, traceback or GLib message.
+        self.assertEqual([line for line in err.splitlines() if not line.startswith("INFO tokenoia.")], [])
+
+    def test_the_scan_stops_at_the_stub_claude(self):
+        # The scan for Claude Code copies looks on the PATH the service has, where a real claude in /usr/local/bin
+        # would be found and could be run for its version. The stub on the test's PATH comes first, and the warning
+        # about old copies shows that the scan found it.
+        child = self.start()
+        self.wait_for_owner(child, 5)
+        doc = self.get_snapshot(child, lambda d: d["warnings"])
+        self.assertEqual(doc["warnings"][0]["copies"][0],
+                         {"path": str(self.dir / "bin" / "claude"), "version": STUB_VERSION})
+        child.send_signal(signal.SIGTERM)
+        out, err = child.communicate(timeout=5)
+        self.assertEqual(child.returncode, 0, err)
         self.assertEqual([line for line in err.splitlines() if not line.startswith("INFO tokenoia.")], [])
 
     def get_snapshot(self, child, until, timeout=10):
