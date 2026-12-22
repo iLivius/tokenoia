@@ -2,8 +2,8 @@
 
 The label, the tooltip, the menu rows, the status and the bar pixmaps all come from the one view the widgets use, so
 the tray and the panel widget never disagree about a number or a colour. Spec: docs/superpowers/specs/
-2026-11-29-tokenoia-phase2-glance-design.md 7.2. Tokenoia's GNOME Shell extension shows the same label, bars and menu
-from the tray document (tray_doc), which the service serves with GetTray and TrayChanged.
+2026-11-29-tokenoia-phase2-glance-design.md 7.2. Tokenoia's GNOME Shell extension shows the same menu, and the panel
+widget's dials, from the tray document (tray_doc), which the service serves with GetTray and TrayChanged.
 """
 
 import html
@@ -11,9 +11,10 @@ import math
 import re
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 
-from tokenoia.view import round_half_up
+from tokenoia.timeutil import parse_iso
+from tokenoia.view import pace, round_half_up
 
 SIZES = (16, 22, 32, 44, 64)
 REFRESH_ID = 101  # the dbusmenu id of "Refresh"
@@ -75,7 +76,7 @@ def label(view: dict) -> str:
 def status(view: dict, widget_active: bool, show: str, extension: bool = False) -> str:
     """The item's status. "Passive" hides it: from the top bar on GNOME, among the tray's extra items on KDE.
 
-    With show "auto" it steps aside for Tokenoia's GNOME Shell extension, which shows the same label in the same top
+    With show "auto" it steps aside for Tokenoia's GNOME Shell extension, which shows the same numbers in the same top
     bar, attention or not; and for a KDE panel widget, unless something needs attention.
     """
     if extension and show == "auto":
@@ -133,38 +134,6 @@ def pixmap(size: int, bars: Sequence[tuple[float, str]]) -> bytes:
     return bytes(b for cell in cells for b in cell)
 
 
-SVG_LAYOUT = 16   # the pixmap layout the extension's bars follow
-SVG_SCALE = 4     # the SVG's size, in layouts
-
-
-def bars_svg(bars: Sequence[tuple[float, str]]) -> str:
-    """The bars of pixmap as an SVG, for Tokenoia's GNOME Shell extension: the 16 px layout, with the same colours and
-    rounding, so its icon and the tray item's never differ.
-
-    GNOME Shell draws an icon made of bytes at the size the file gives, then scales the picture to the icon's size. So
-    the file gives SVG_SCALE times the layout's size: the bars stay sharp at a HiDPI screen's scale, and at 16 px each
-    edge still falls on a whole pixel.
-    """
-    top, height = _bar_extent(SVG_LAYOUT)
-    rects = []
-    for (left, width), (used, lvl) in zip(_bar_geometry(SVG_LAYOUT, len(bars)), bars):
-        filled = _filled(height, used)
-        if filled < height:
-            rects.append(_svg_rect(left, top, width, height - filled, TRACK))
-        if filled:
-            rects.append(_svg_rect(left, top + height - filled, width, filled, FILLS.get(lvl, FILLS["normal"])))
-    side = SVG_SCALE * SVG_LAYOUT
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{side}" height="{side}" '
-            f'viewBox="0 0 {SVG_LAYOUT} {SVG_LAYOUT}">{"".join(rects)}</svg>')
-
-
-def _svg_rect(x: int, y: int, width: int, height: int, argb: tuple[int, int, int, int]) -> str:
-    alpha, red, green, blue = argb
-    opacity = "" if alpha == 0xff else f' fill-opacity="{alpha / 0xff:.3f}"'
-    return (f'<rect x="{x}" y="{y}" width="{width}" height="{height}" '
-            f'fill="#{red:02x}{green:02x}{blue:02x}"{opacity}/>')
-
-
 def _bars(view: dict) -> list[tuple[float, str]]:
     bars = []
     for p in view["providers"]:
@@ -212,14 +181,33 @@ def tray_content(view: dict, widget_active: bool, show: str, refresh: RefreshRow
         refresh=refresh)
 
 
-def tray_doc(view: dict, refresh: RefreshRow = RefreshRow()) -> dict:
-    """What Tokenoia's GNOME Shell extension shows, as JSON for GetTray and TrayChanged: the tray item's label, its
-    bars as an SVG (bars_svg), its menu rows and its Refresh row. They come from the same view as the tray item's, so
-    the two never disagree. The extension adds "Open dashboard" and "Settings…" itself."""
-    return {"label": label(view), "icon": bars_svg(_bars(view)), "rows": list(_menu_rows(view)),
+def tray_doc(view: dict, now: datetime, refresh: RefreshRow = RefreshRow()) -> dict:
+    """What Tokenoia's GNOME Shell extension shows, as JSON for GetTray and TrayChanged: what the panel widget draws
+    (_panel), and the tray item's label, menu rows and Refresh row. They come from the same view as the widget's and
+    the tray item's, so none of them disagree. The extension shows the label to screen readers, and adds "Open
+    dashboard" and "Settings…" itself."""
+    return {"label": label(view), "providers": _panel(view, now), "rows": list(_menu_rows(view)),
             "refresh": asdict(refresh)}
 
 
 def empty_tray_doc() -> dict:
-    """The tray document before the service has a view: no label and no bars, so the extension shows its plain icon."""
-    return {"label": "", "icon": "", "rows": [], "refresh": asdict(RefreshRow())}
+    """The tray document before the service has a view: no label and no provider, so the extension shows its plain
+    icon."""
+    return {"label": "", "providers": [], "rows": [], "refresh": asdict(RefreshRow())}
+
+
+def _panel(view: dict, now: datetime) -> list[dict]:
+    """What the KDE widget draws in the panel (CompactView.qml), for the extension to draw in GNOME's top bar: per
+    provider its letter, whether it has a token that expires soon (badge), and a dial per window shown at a glance.
+
+    used and pace are whole percents, so the document changes, and TrayChanged goes out, only when a dial does."""
+    hot = {item["provider"] for item in view["items"] if item["hot"]}
+    return [{"letter": p["glyph"], "badge": p["id"] in hot,
+             "dials": [_dial(m, now) for m in p["meters"] if m["glance"]]} for p in view["providers"]]
+
+
+def _dial(meter: dict, now: datetime) -> dict:
+    """A dial's numbers. pace is how much of the window has passed, or None when that isn't known."""
+    starts, resets = meter["starts_at"], meter["resets_at"]
+    passed = round_half_up(pace(parse_iso(starts), parse_iso(resets), now)) if starts and resets else None
+    return {"used": round_half_up(meter["used"]), "pace": passed, "level": meter["level"], "stale": meter["stale"]}

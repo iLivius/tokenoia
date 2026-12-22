@@ -24,8 +24,9 @@ SINCE_EPOCH = 1795860000   # HISTORY_AT
 DOC = {"version": 1, "generated_at": "2026-11-28T10:00:00Z", "role": "primary",
        "providers": {"claude": None, "codex": None}, "offers": [], "warnings": []}
 RESET = {"outcome": "reset", "message": "Reset done. Your Codex limits are back."}
-TRAY = {"label": "C 34% · X 47%", "icon": "<svg/>", "rows": ["Claude 5h 34 %", "Free_reset: 3 h left"],
-        "refresh": {"label": "Refresh in 2 min", "enabled": False}}
+DIAL = {"used": 34, "pace": None, "level": "normal", "stale": False}
+TRAY = {"label": "C 34%", "providers": [{"letter": "C", "badge": True, "dials": [DIAL]}],
+        "rows": ["Claude 5h 34 %", "Free_reset: 3 h left"], "refresh": {"label": "Refresh in 2 min", "enabled": False}}
 SETTINGS_URI = "file:///home/someone/.config/tokenoia/config.toml"
 INVALID_ARGS = "org.freedesktop.DBus.Error.InvalidArgs"
 FAILED = "org.freedesktop.DBus.Error.Failed"

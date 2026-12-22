@@ -32,7 +32,7 @@ systemctl --user enable --now tokenoia.service     # start the service now, and 
 
 ## The GNOME Shell extension
 
-On GNOME, the extension makes a click on Tokenoia's label in the top bar open the dashboard (see [At a glance](glance.md#on-gnome)). `make install-user` installs it but doesn't turn it on. GNOME Shell finds a new extension only at login, so log out and back in once after the first install. Then turn it on, and it starts at once:
+On GNOME, the extension shows the KDE widget's dials in the top bar, and a click on them opens the dashboard (see [At a glance](glance.md#on-gnome)). `make install-user` installs it but doesn't turn it on. GNOME Shell finds a new extension only at login, so log out and back in once after the first install. Then turn it on, and it starts at once:
 
 ```sh
 gnome-extensions enable tokenoia@ilivius.github.io
@@ -60,7 +60,7 @@ In your clone, run `git pull` and `make install-user` again, then `systemctl --u
 
 To stop the service without uninstalling, run `systemctl --user disable --now tokenoia.service`: it stops now and no longer starts at login. `systemctl --user enable --now tokenoia.service` starts it again.
 
-`make uninstall-user` stops and disables the service and removes what `make install-user` installed. It turns the GNOME Shell extension off before it removes it, so its label goes at once. Your data in `~/.local/state/tokenoia` and your settings in `~/.config/tokenoia` stay. So does the dashboard's cache in `~/.cache/tokenoia`, which Qt makes the first time the dashboard opens. To remove them too, run `rm -rf ~/.local/state/tokenoia ~/.config/tokenoia ~/.cache/tokenoia` after uninstalling. The service's `state.json`, in `$XDG_RUNTIME_DIR/tokenoia`, goes at your next logout.
+`make uninstall-user` stops and disables the service and removes what `make install-user` installed. It turns the GNOME Shell extension off before it removes it, so its dials go at once. Your data in `~/.local/state/tokenoia` and your settings in `~/.config/tokenoia` stay. So does the dashboard's cache in `~/.cache/tokenoia`, which Qt makes the first time the dashboard opens. To remove them too, run `rm -rf ~/.local/state/tokenoia ~/.config/tokenoia ~/.cache/tokenoia` after uninstalling. The service's `state.json`, in `$XDG_RUNTIME_DIR/tokenoia`, goes at your next logout.
 
 ## If the service doesn't start
 

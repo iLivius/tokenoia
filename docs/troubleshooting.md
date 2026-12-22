@@ -31,7 +31,7 @@ Run `tokenoia login claude`. Older Claude Code copies that run at the same time 
 
 ## No label in the top bar on GNOME
 
-With Tokenoia's GNOME Shell extension on, the label is the extension's: see [The GNOME Shell extension doesn't load](#the-gnome-shell-extension-doesnt-load). Without it, the label needs Ubuntu's AppIndicators extension, `ubuntu-appindicators@ubuntu.com`. Check that it's on with:
+With Tokenoia's GNOME Shell extension on, dials take the label's place: if neither shows, see [The GNOME Shell extension doesn't load](#the-gnome-shell-extension-doesnt-load). Without it, the label needs Ubuntu's AppIndicators extension, `ubuntu-appindicators@ubuntu.com`. Check that it's on with:
 
 ```sh
 gnome-extensions info ubuntu-appindicators@ubuntu.com
@@ -43,7 +43,7 @@ The label shows only while the service runs, and not when `show` under `[tray]` 
 
 ## The GNOME Shell extension doesn't load
 
-If a click on the label still opens the menu, Tokenoia's GNOME Shell extension isn't running. Check it with:
+If the top bar still shows a label such as `C 34% · X 22%`, and a click on it opens the menu, Tokenoia's GNOME Shell extension isn't running. Check it with:
 
 ```sh
 gnome-extensions info tokenoia@ilivius.github.io

@@ -276,7 +276,8 @@ class RunServiceTest(unittest.TestCase):
                 self.fail(f"GetTray never returned a label; the service's stderr: {child.communicate()[1]!r}")
             time.sleep(0.05)
         self.assertEqual(doc["label"], "C – · X –")   # /bin/false reads nothing
-        self.assertTrue(doc["icon"].startswith("<svg "))
+        self.assertEqual(doc["providers"], [{"letter": "C", "badge": False, "dials": []},
+                                            {"letter": "X", "badge": False, "dials": []}])
         self.assertEqual(doc["refresh"], {"label": "Refresh", "enabled": True})
         self.assertEqual(doc["label"], self.item(child)[1])   # the tray item's label
         config = self.dir / "config" / "tokenoia" / "config.toml"

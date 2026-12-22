@@ -1,11 +1,12 @@
-// Tokenoia's label in GNOME Shell's top bar: a click opens the dashboard, a right click opens the menu.
+// Tokenoia in GNOME Shell's top bar: the KDE widget's dials, where a click opens the dashboard and a right click opens
+// the menu.
 //
-// The service draws everything. GetTray and TrayChanged on io.github.tokenoia.Service1 carry the label, the bars as an
-// SVG, the menu's rows and its Refresh row (tray_doc in src/tokenoia/tray_view.py); this file only shows them. While
-// it runs it owns io.github.tokenoia.ShellExtension, and the service hides its own tray item, so one label shows.
+// The service works out every number. GetTray and TrayChanged on io.github.tokenoia.Service1 carry what the dials show,
+// a label for screen readers, the menu's rows and its Refresh row (tray_doc in src/tokenoia/tray_view.py); this file
+// only shows them, with panelView.js for the dials. While it runs it owns io.github.tokenoia.ShellExtension, and the
+// service hides its own tray item, so Tokenoia shows once.
 
 import Clutter from 'gi://Clutter';
-import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Gio from 'gi://Gio';
 import Shell from 'gi://Shell';
@@ -15,6 +16,8 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+
+import * as PanelView from './panelView.js';
 
 const SERVICE = 'io.github.tokenoia';
 const OBJECT_PATH = '/io/github/tokenoia';
@@ -34,11 +37,11 @@ const TokenoiaButton = GObject.registerClass({
         this._clickGesture?.set_enabled(false);
 
         const box = new St.BoxLayout({style_class: 'panel-status-menu-box'});
-        this._icon = new St.Icon({gicon: Gio.ThemedIcon.new(PLAIN_ICON), style_class: 'system-status-icon'});
-        this._svg = null;   // the bars the icon shows, or null for the plain icon
-        this._label = new St.Label({y_align: Clutter.ActorAlign.CENTER});
+        this._icon = new St.Icon({icon_name: PLAIN_ICON, style_class: 'system-status-icon'});
+        this._dials = new St.DrawingArea({y_align: Clutter.ActorAlign.CENTER});
+        this._dials.connect('repaint', () => this._drawDials());
         box.add_child(this._icon);
-        box.add_child(this._label);
+        box.add_child(this._dials);
         this.add_child(box);
 
         this.menu.addAction('Open dashboard', () => this._openDashboard());
@@ -95,19 +98,15 @@ const TokenoiaButton = GObject.registerClass({
         return Clutter.EVENT_STOP;
     }
 
-    // Shows the tray document, or Tokenoia as stopped when doc is null. A document without a label shows the plain
+    // Shows the tray document, or Tokenoia as stopped when doc is null. A document without a provider shows the plain
     // icon: the service has no numbers yet.
     _setTray(doc) {
-        const label = doc?.label ?? '';
-        const svg = label && doc.icon ? doc.icon : null;
-        if (svg !== this._svg) {
-            this._svg = svg;
-            this._icon.gicon = svg ? Gio.BytesIcon.new(new GLib.Bytes(new TextEncoder().encode(svg)))
-                : Gio.ThemedIcon.new(PLAIN_ICON);
-        }
-        this._label.text = label;
-        this._label.visible = label !== '';
-        this.accessible_name = label ? `Tokenoia ${label}` : 'Tokenoia';
+        this._providers = doc?.providers ?? [];
+        this._icon.visible = this._providers.length === 0;
+        this._dials.visible = !this._icon.visible;
+        this._dials.style = `width: ${PanelView.widthOf(this._providers)}px; height: ${PanelView.HEIGHT}px;`;
+        this._dials.queue_repaint();
+        this.accessible_name = doc?.label ? `Tokenoia ${doc.label}` : 'Tokenoia';
 
         this._rows.removeAll();
         for (const row of doc ? doc.rows ?? [] : ["Tokenoia isn't running."])
@@ -117,6 +116,15 @@ const TokenoiaButton = GObject.registerClass({
             this._refresh.label.text = doc.refresh?.label ?? 'Refresh';
             this._refresh.setSensitive(doc.refresh?.enabled ?? true);
         }
+    }
+
+    _drawDials() {
+        const node = this._dials.get_theme_node();
+        const scale = this._dials.get_surface_size()[1] / PanelView.HEIGHT;   // below 1 in a theme's lower top bar
+        const cr = this._dials.get_context();
+        cr.scale(scale, scale);
+        PanelView.draw(cr, this._providers, node.get_foreground_color().to_string(), node.get_font().get_family());
+        cr.$dispose();
     }
 
     // Opens the dashboard, or brings its window to the front: GNOME Shell starts it as it starts any app.
@@ -171,7 +179,7 @@ export default class TokenoiaExtension extends Extension {
     enable() {
         this._button = new TokenoiaButton();
         Main.panel.addToStatusArea(this.uuid, this._button, 1, 'right');
-        // Last, once the label is in the top bar: the service hides its tray item while this name has an owner.
+        // Last, once the dials are in the top bar: the service hides its tray item while this name has an owner.
         this._presence = Gio.bus_own_name_on_connection(Gio.DBus.session, PRESENCE, Gio.BusNameOwnerFlags.NONE,
             null, null);
     }

@@ -127,7 +127,7 @@ class Service:
         self._tray_doc = empty_tray_doc()   # the GNOME Shell extension's, as TrayChanged sent it last
         self._settings_path = settings_path
         # Whether the GNOME Shell extension runs: None until run_service's watch first answers, and the tray item waits
-        # for that answer, so it never shows for a moment at login beside the extension's label.
+        # for that answer, so it never shows for a moment at login beside the extension's dials.
         self._extension: bool | None = None if extension_watched else False
         self._extension_seen = False   # the extension has run at some time in this run
         self._published: str | None = None   # the _between_reads of the last document published; None before one
@@ -803,7 +803,7 @@ class Service:
                 return
             wait = self._tray_refresh_wait(now)
             refresh = refresh_row(wait)
-            if (tray := tray_doc(view, refresh)) != self._tray_doc:
+            if (tray := tray_doc(view, now, refresh)) != self._tray_doc:
                 self._tray_doc = tray
                 if self.api is not None:
                     self.api.emit_tray_changed(tray)
