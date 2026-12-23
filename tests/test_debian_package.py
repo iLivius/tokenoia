@@ -52,8 +52,10 @@ def control_field(paragraph: str, name: str) -> list[str]:
 
 class MetadataTest(unittest.TestCase):
     def test_the_changelog_repeats_the_version(self):
-        # The top entry's version is the package's.
-        self.assertRegex((DEBIAN / "changelog").read_text(), rf"\Atokenoia \({re.escape(tokenoia.__version__)}\) ")
+        # The top entry's version is the package's. A PPA's is longer, as in 0.2.0~ubuntu26.04.1, and its build server
+        # runs this test too.
+        self.assertRegex((DEBIAN / "changelog").read_text(),
+                         rf"\Atokenoia \({re.escape(tokenoia.__version__)}(~[a-z0-9.]+)?\) ")
 
     def test_python_is_the_one_tokenoia_needs(self):
         floor = tomllib.loads((REPO / "pyproject.toml").read_text())["project"]["requires-python"]
