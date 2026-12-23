@@ -128,7 +128,7 @@ install-user:
 
 # The service stops before its files go, and it may not be installed or enabled at all. The data in
 # ~/.local/state/tokenoia and the settings in ~/.config/tokenoia stay. The widget may not be installed either, nor
-# kpackagetool6, as on GNOME. The GNOME Shell extension is turned off first, so its label goes at once and no setting
+# kpackagetool6, as on GNOME. The GNOME Shell extension is turned off first, so its dials go at once and no setting
 # lists it as on; GNOME Shell drops its code at the next login.
 uninstall-user:
 	@if command -v $(KPACKAGETOOL) >/dev/null 2>&1; then \

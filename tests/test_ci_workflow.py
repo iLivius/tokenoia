@@ -84,6 +84,7 @@ class CiWorkflowTest(unittest.TestCase):
         step = re.search(r"- name: Install system packages\n(.*?)\n\s*- ", CI.read_text(), re.S).group(1)
         command = re.search(r"apt-get install -y ((?:[^\n]*\\\n)*[^\n]*)", step).group(1)
         self.assertIn("gjs", command.replace("\\\n", " ").split())
+        self.assertIn("gir1.2-pango-1.0", command.replace("\\\n", " ").split())   # and its drawing tests need this
 
     def test_the_qt_tests_fail_rather_than_skip(self):
         # Without PySide6 or one of its Qt Quick modules, the dashboard's Qt tests skip, unless TOKENOIA_REQUIRE_QT is

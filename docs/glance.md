@@ -48,11 +48,11 @@ The item sits in the tray. A click opens its menu, and a middle click opens the 
 
 ### On GNOME
 
-The label sits in the top bar, like `C 34% · X 22%`: each provider's letter and the fullest of its windows in the menu. Here 34 % of Claude's fullest window is used, and 22 % of Codex's. A `–` in place of a number means there is no fresh number for that provider: Tokenoia is waiting for its first reading, or can't read it now. A provider you switch off isn't shown.
+With Tokenoia's own GNOME Shell extension turned on (see [Install](install.md#the-gnome-shell-extension)), the top bar shows what the KDE widget shows [in the panel](#in-the-panel): each provider's letter, and a small dial for each of its main windows, plus any other window once it passes the first threshold. When Tokenoia can't read a provider, its dials turn grey and keep the last numbers; a `–` in their place means there are none to show. A click on the dials opens the [dashboard](#the-dashboard), or brings it to the front, and a right click opens the menu. A touch opens the menu too, and so do Space and Return when the top bar has the keyboard focus. Meanwhile the tray item steps aside, so the top bar shows Tokenoia once. While Tokenoia isn't running, a plain icon takes the dials' place.
 
-With Tokenoia's own GNOME Shell extension turned on (see [Install](install.md#the-gnome-shell-extension)), a click on the label opens the [dashboard](#the-dashboard), or brings it to the front, and a right click opens the menu. A touch opens the menu too, and so do Space and Return when the top bar has the keyboard focus. Meanwhile the tray item steps aside, so the top bar shows one label.
+Without it, the top bar shows a label, like `C 34% · X 22%`: each provider's letter and the fullest of its windows in the menu. Here 34 % of Claude's fullest window is used, and 22 % of Codex's. A `–` in place of a number means there is no fresh number for that provider: Tokenoia is waiting for its first reading, or can't read it now. The label comes from Ubuntu's AppIndicators extension, which decides what a click does: a single click opens the menu, as it does for every app, and a double click or a middle click opens the dashboard, as "Open dashboard" does. Without either extension, Tokenoia sends one "No tray found" notification, and you open the dashboard from the app grid instead.
 
-Without it, the label comes from Ubuntu's AppIndicators extension, which decides what a click does: a single click opens the menu, as it does for every app, and a double click or a middle click opens the dashboard, as "Open dashboard" does. Without either extension, Tokenoia sends one "No tray found" notification, and you open the dashboard from the app grid instead.
+A provider you switch off isn't shown, in the dials or the label.
 
 ### Settings…
 
@@ -64,7 +64,7 @@ To choose when the tray item shows, set `show` under `[tray]` (see [Configuratio
 
 The dashboard is a window with the same numbers and more room. It needs PySide6 (see [Install](install.md#prerequisites)).
 
-Open it with "Open dashboard" in the tray's menu, "Tokenoia" in the app grid or launcher, a click on a notification, or `tokenoia dashboard`. A middle click on the tray item opens it too, and on GNOME a double click on the label. Only one runs at a time: opening it again shows the one that is open. Closing it ends it, and the service runs on.
+Open it with "Open dashboard" in the tray's menu, "Tokenoia" in the app grid or launcher, a click on a notification, or `tokenoia dashboard`. A middle click on the tray item opens it too, and on GNOME a click on the extension's dials, or a double click on the label. Only one runs at a time: opening it again shows the one that is open. Closing it ends it, and the service runs on.
 
 ### What it shows
 

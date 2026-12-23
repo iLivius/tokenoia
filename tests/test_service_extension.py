@@ -66,7 +66,8 @@ class ServiceExtensionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(doc["label"], self.tray.contents[-1].label)
         self.assertEqual(doc["label"].count("%"), 2)
         self.assertEqual(doc["rows"], list(self.tray.contents[-1].rows))
-        self.assertTrue(doc["icon"].startswith("<svg "))
+        self.assertEqual([p["letter"] for p in doc["providers"]], ["C", "X"])
+        self.assertTrue(all(p["dials"] for p in doc["providers"]))
 
     async def test_tray_changed_only_when_the_doc_changes(self):
         svc = self.make()
@@ -83,7 +84,7 @@ class ServiceExtensionTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("70%", self.api.tray_changed[-1]["label"])
 
     async def test_the_doc_is_kept_without_a_tray_item(self):
-        # show = "never": no tray item, but the extension shows the label all the same.
+        # show = "never": no tray item, but the extension shows its dials all the same.
         svc = self.make(replace(LONG_LIVED, tray_show="never"), tray=False)
         self.codex.queue(snap_weekly(64))
         await svc.read_now(CODEX)
@@ -147,7 +148,7 @@ class ServiceExtensionTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_the_tray_item_waits_for_the_first_word(self):
         # With extension_watched, as run_service makes it, the tray item shows nothing until the watch first answers,
-        # so it never shows for a moment at login beside the extension's label. The extension's doc goes out at once.
+        # so it never shows for a moment at login beside the extension's dials. The extension's doc goes out at once.
         for present, status in ((False, "Active"), (True, "Passive")):
             with self.subTest(present=present):
                 self.tray = FakeTray()

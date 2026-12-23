@@ -259,8 +259,8 @@ class GnomeExtensionInstallTest(MakeTestCase):
         out = self.install(enabled_extensions="['ubuntu-appindicators@ubuntu.com']", disable_user_extensions="false")
         self.assertFalse(stale.exists())   # replaced, not merged into
         self.assertEqual(stat.S_IMODE(self.extension.stat().st_mode), 0o755)
-        self.assertEqual(sorted(p.name for p in self.extension.iterdir()), ["extension.js", "metadata.json"])
-        for name in ("extension.js", "metadata.json"):
+        self.assertEqual(sorted(p.name for p in self.extension.iterdir()), ["extension.js", "metadata.json", "panelView.js"])
+        for name in ("extension.js", "metadata.json", "panelView.js"):
             self.assertEqual((self.extension / name).read_bytes(), (EXTENSION / name).read_bytes())
             self.assertEqual(stat.S_IMODE((self.extension / name).stat().st_mode), 0o644)
         # GNOME Shell finds a new extension only at login, and until then gnome-extensions enable says it doesn't exist.

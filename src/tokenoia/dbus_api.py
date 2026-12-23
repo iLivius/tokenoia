@@ -7,10 +7,10 @@ travel as JSON text. Logs carry method and error names only, never the documents
 RequestRedeem and ConfirmRedeem answer once their handler finishes, which can take long: callers use a timeout of at
 least 150 s (a restart before the fresh read, two consume timeouts, a restart before the re-read, and a full read).
 
-The GNOME Shell extension shows what the tray item shows: GetTray and TrayChanged carry the tray document
-(tray_view.tray_doc). Its menu's Refresh calls RefreshAll, and its "Settings…" opens the file URI that PrepareSettings
-returns, so the editor starts from GNOME Shell. The extension owns SHELL_EXTENSION_NAME while it runs, and the service
-watches that name to hide its own tray item meanwhile.
+The GNOME Shell extension shows the panel widget's dials and the tray item's menu: GetTray and TrayChanged carry them
+in the tray document (tray_view.tray_doc). The menu's Refresh calls RefreshAll, and its "Settings…" opens the file URI
+that PrepareSettings returns, so the editor starts from GNOME Shell. The extension owns SHELL_EXTENSION_NAME while it
+runs, and the service watches that name to hide its own tray item meanwhile.
 """
 import asyncio
 import json

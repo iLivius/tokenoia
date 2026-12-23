@@ -18,7 +18,7 @@ make test-qml           # the widget's and the dashboard's QML tests, offscreen
 
 `make test-qml` needs `sudo apt install qt6-declarative-dev-tools qml6-module-qttest qml6-module-qtquick qml6-module-qtquick-shapes`. Without them it prints that hint and skips; `make test-qml QML_STRICT=1`, as CI runs it, fails instead. `make test-integration` also runs the widget's bridge against a stand-in service on a private bus; that test needs the same packages and a Plasma 6 desktop's QML modules, and skips without them.
 
-The GNOME Shell extension runs only inside GNOME Shell, so `make test` reads it rather than runs it, and checks that it parses with `gjs`, which Ubuntu's GNOME desktop installs; without it, that test skips.
+The GNOME Shell extension runs only inside GNOME Shell, so `make test` reads it rather than runs it. With `gjs`, which Ubuntu's GNOME desktop installs, it also checks that the code parses, and has it draw the dials, which need nothing of GNOME Shell's. Elsewhere, `sudo apt install gjs gir1.2-pango-1.0` adds what these tests need; without them, they skip.
 
 The dashboard's window is tested with PySide6, offscreen: `make test` opens it with the sample data, and `make test-integration` runs it against the same stand-in service. Without PySide6 or the Qt Quick modules they need, these two tests skip; with `TOKENOIA_REQUIRE_QT=1`, as in CI, they fail instead.
 
@@ -63,7 +63,7 @@ Dependabot looks at the workflows' actions once a month and opens one pull reque
     - `ConfirmRedeem` redeems the credit of an attempt, then reads Codex again. It is turned off too.
     - `MarkOfferUsed` marks an offer used, and says whether there was such an offer.
     - `SetWidgetActive` lets a panel widget say that it shows the numbers, or that it stopped, so the tray item can step aside.
-    - `GetTray` returns the tray document: the label, the bars as SVG, the menu's rows and the Refresh item, as the tray item shows them.
+    - `GetTray` returns the tray document: the numbers of the panel widget's dials, and the tray item's label, menu rows and Refresh item.
     - `RefreshAll` asks for a read of both providers, as the menu's Refresh does.
     - `PrepareSettings` creates the settings file from its template when there is none, and returns its URI.
     - `SnapshotChanged`, a signal, carries the state document after a read, and when something else in it changes, such as an offer.
@@ -71,7 +71,7 @@ Dependabot looks at the workflows' actions once a month and opens one pull reque
     - `TrayChanged`, a signal, carries the tray document when it changes.
 - **The state document** is the JSON that `GetSnapshot` returns. The service also writes it to `$XDG_RUNTIME_DIR/tokenoia/state.json`. While the service is down, `tokenoia status` and the dashboard build it from the store instead, since every logout and reboot empties the runtime folder. That copy is marked stale and dated by its newest reading (`src/tokenoia/saved_state.py`); `state.json` stands in only when the database is missing, can't be read or holds no reading or offer yet.
 - **The tray item** is a StatusNotifierItem with a dbusmenu, written with Gio.
-- **The GNOME Shell extension** (`gnome-extension/`) is a button in GNOME Shell's top bar, in JavaScript, which only shows what the service computes: it reads the tray document with `GetTray` and `TrayChanged`, and calls `RefreshAll` and `PrepareSettings` from its menu. While it runs, it owns `io.github.tokenoia.ShellExtension`, and the tray item steps aside, as it does for a panel widget. A click opens the dashboard through GNOME Shell, by its desktop entry. The tests read it rather than run it, and `gjs`, when installed, checks that it parses.
+- **The GNOME Shell extension** (`gnome-extension/`) is a button in GNOME Shell's top bar, in JavaScript, which only shows what the service computes: it reads the tray document with `GetTray` and `TrayChanged`, and calls `RefreshAll` and `PrepareSettings` from its menu. While it runs, it owns `io.github.tokenoia.ShellExtension`, and the tray item steps aside, as it does for a panel widget. A click opens the dashboard through GNOME Shell, by its desktop entry. Its `panelView.js` draws the widget's panel view (`CompactView.qml`) with cairo, at the same sizes and in the same colours.
 - **The widget** is pure QML for Plasma 6. One bridge file talks to the service: it polls every 60 s and listens for `SnapshotChanged`, and falls back to `tokenoia status --json`.
 - **The dashboard** (`src/tokenoia/dashboard/`) is a Qt Quick window through PySide6, in a process of its own that exits when the window closes. It talks to the service with Gio, inside Qt's event loop, and draws with the widget's own QML parts, which `qml/shared/` links file by file (`make install-user` copies them as files).
 - **Opening the dashboard:** one runs at a time, as the owner of its D-Bus name. A second `tokenoia dashboard`, the tray and the notifications call its `Activate` first, so the open window comes forward. Only when none runs does the service start one, in a scope of its own (`systemd-run --user --scope`, in `app.slice`), so a restart of the service doesn't close it.
