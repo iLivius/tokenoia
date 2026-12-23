@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+
+# Removing the package stops the service in every logged-in account. An update doesn't: postinst restarts it. Neither
+# this script nor postrm touches a home folder: everyone's settings and history stay, after a purge too.
+if [ "$1" = remove ] && [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+    deb-systemd-invoke --user stop tokenoia.service || true
+fi
+
+#DEBHELPER#

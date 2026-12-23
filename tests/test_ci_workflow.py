@@ -38,11 +38,14 @@ class WorkflowsTest(unittest.TestCase):
     def test_packages_come_from_azures_mirror(self):
         # GitHub's runners sit in Azure. From there archive.ubuntu.com sent the packages at about 160 kB/s, and the
         # install took 17 to 25 minutes. Ubuntu's Azure mirror sits next to the runners; apt must know it before it updates.
-        for path in (CI, DOCS):
-            with self.subTest(workflow=path.name):
-                step = re.search(r"- name: Install system packages\n(.*?)\n\s*- ", path.read_text(), re.S).group(1)
-                self.assertIn("azure.archive.ubuntu.com", step)
-                self.assertLess(step.index("azure.archive.ubuntu.com"), step.index("apt-get update"))
+        for path, names in ((CI, ["test", "package"]), (DOCS, ["build"])):
+            jobs = _jobs(path.read_text())
+            self.assertEqual([name for name, job in jobs.items() if "apt-get" in job], names)
+            for name in names:
+                with self.subTest(workflow=path.name, job=name):
+                    step = re.search(r"- name: Install system packages\n(.*?)\n\s*- ", jobs[name], re.S).group(1)
+                    self.assertIn("azure.archive.ubuntu.com", step)
+                    self.assertLess(step.index("azure.archive.ubuntu.com"), step.index("apt-get update"))
 
     def test_actions_are_githubs_own(self):
         # The repository allows only actions made by GitHub: any other fails the run before its first step.
@@ -61,9 +64,9 @@ class CiWorkflowTest(unittest.TestCase):
         self.assertRegex(on, r"(?m)^  pull_request:[ \t]*$")
         self.assertRegex(on, r"(?m)^  push:[ \t]*\n    branches: \[main\][ \t]*$")
 
-    def test_its_job_is_the_check_main_requires(self):
+    def test_its_first_job_is_the_check_main_requires(self):
         # Renaming the job renames its check, and main's branch protection waits for one named test.
-        self.assertEqual(list(_jobs(CI.read_text())), ["test"])
+        self.assertEqual(list(_jobs(CI.read_text())), ["test", "package"])
 
     def test_lint_fails_on_warnings(self):
         # A SyntaxWarning (an invalid escape such as "\d" in a plain string) compiles; -W error makes it fail. -f
@@ -72,7 +75,9 @@ class CiWorkflowTest(unittest.TestCase):
 
     def test_a_stuck_run_ends(self):
         # GitHub's own limit is six hours; a run takes about ten minutes.
-        self.assertRegex(_jobs(CI.read_text())["test"], r"(?m)^    timeout-minutes: 30[ \t]*$")
+        for name, job in _jobs(CI.read_text()).items():
+            with self.subTest(job=name):
+                self.assertRegex(job, r"(?m)^    timeout-minutes: 30[ \t]*$")
 
     def test_its_token_only_reads(self):
         # The repository's default token is read-only already. Saying so here keeps it that way if the default
@@ -100,6 +105,17 @@ class CiWorkflowTest(unittest.TestCase):
                 runs = [step for step in steps if re.search(rf"(?m)^[ \t]*run: {command}[ \t]*$", step)]
                 self.assertEqual(len(runs), 1, f"no single step runs {command}")
                 self.assertNotIn("TOKENOIA_REQUIRE_QT", runs[0])
+
+    def test_the_package_brings_what_it_needs(self):
+        # The build needs some of the packages that Tokenoia itself needs. They go before the package is installed, or
+        # one that it forgets to ask for would be there anyway.
+        job = _jobs(CI.read_text())["package"]
+        self.assertIn("run: apt-get build-dep -y --mark-auto ./\n", job)   # so that autoremove takes them
+        self.assertLess(job.index("apt-get autoremove -y --purge\n"), job.index("tools/check_deb.py"))
+
+    def test_the_package_builds_without_git(self):
+        # Ubuntu's build servers have no git, and the unit tests run there too, as part of the build.
+        self.assertNotRegex(_jobs(CI.read_text())["package"], r"apt-get install -y [^\n]*\bgit\b")
 
 
 class DocsWorkflowTest(unittest.TestCase):

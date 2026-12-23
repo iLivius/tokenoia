@@ -49,3 +49,41 @@ jobs:
         run: make docs-check DOCS_STRICT=1
       - name: Integration tests
         run: make test-integration
+
+  # The .deb package: built from its source package, as Ubuntu's build servers do, with the unit tests, and checked with
+  # Debian's lintian. Then apt installs it here, and tools/check_deb.py runs, updates, removes and purges it. The run
+  # keeps the package, to download and try on a real desktop.
+  package:
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    # As above: one that hangs ends here.
+    timeout-minutes: 30
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      # No git, as on a build server: checkout downloads an archive then, and the tests that need git skip.
+      - name: Install system packages
+        run: |
+          sed -i 's|http://archive.ubuntu.com/ubuntu|http://azure.archive.ubuntu.com/ubuntu|' /etc/apt/sources.list.d/ubuntu.sources
+          apt-get update && apt-get install -y build-essential lintian desktop-file-utils python3
+      - uses: actions/checkout@v7
+      - name: Install the build dependencies
+        run: apt-get build-dep -y --mark-auto ./
+      - name: Build, with the unit tests
+        run: |
+          dpkg-buildpackage --build=source --no-sign
+          dpkg-source --extract ../tokenoia_*.dsc ../build
+          cd ../build && dpkg-buildpackage --build=binary --no-sign
+      - name: Lintian
+        run: lintian --fail-on error,warning ../tokenoia_*.changes
+      # Without the build dependencies, so that the package has to bring what it needs.
+      - name: Install, run, update and remove it
+        run: |
+          apt-get autoremove -y --purge
+          TOKENOIA_THROWAWAY_SYSTEM=1 python3 tools/check_deb.py ../tokenoia_*_all.deb
+          mv ../tokenoia_*_all.deb .
+      - name: Keep the package
+        uses: actions/upload-artifact@v7
+        with:
+          path: tokenoia_*_all.deb
+          archive: false
