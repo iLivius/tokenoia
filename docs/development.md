@@ -39,7 +39,7 @@ make docs-check         # build it strictly, so a broken link or a missing page 
 make docs-images        # render the widget pictures from the sample view
 ```
 
-Without MkDocs, `make docs-check` prints the hint and passes; with `DOCS_STRICT=1`, as in CI, it fails. `make docs-images` needs the Qt packages above.
+Without MkDocs, `make docs-check` prints the hint and passes; with `DOCS_STRICT=1`, as in CI, it fails. `make docs-images` needs the Qt packages above. It doesn't make `docs/assets/gnome.png`, which is a screenshot of GNOME Shell with the same sample numbers.
 
 Each push to `main` publishes the site to [ilivius.github.io/tokenoia](https://ilivius.github.io/tokenoia/), built the same way: strictly, with Ubuntu's MkDocs packages (`.github/workflows/docs.yml`).
 
