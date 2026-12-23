@@ -1,6 +1,6 @@
 """One version, written by hand in tokenoia/__init__.py: pyproject.toml, the Plasma widget's metadata.json and the GNOME
-Shell extension's repeat it, and these tests keep them in step. make install-user adds the commit it installs from,
-when git can tell."""
+Shell extension's repeat it, and these tests keep them in step. An install adds the commit it comes from, when git can
+tell, and the .deb package adds deb."""
 import io
 import json
 import re

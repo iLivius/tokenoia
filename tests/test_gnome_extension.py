@@ -71,6 +71,10 @@ class ExtensionTest(unittest.TestCase):
         self.assertEqual(set(re.findall(r"\bdoc\??\.(\w+)", SOURCE)), set(doc))
         self.assertEqual(set(re.findall(r"\bdoc\.refresh\?\.(\w+)", SOURCE)), set(doc["refresh"]))
 
+    def test_it_names_neither_install(self):
+        # The same file comes with make install-user and with the .deb package, whose users have no clone to run it in.
+        self.assertNotIn("install-user", SOURCE)
+
     def test_the_javascript_parses(self):
         # gjs, GNOME Shell's JavaScript engine, parses the module before it resolves its imports. GNOME Shell's own
         # modules exist only inside it, so here the run stops at the first of them: past the parse.
