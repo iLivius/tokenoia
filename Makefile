@@ -1,18 +1,26 @@
-.PHONY: test test-qml test-integration install-user uninstall-user docs docs-check docs-images
+.PHONY: test test-qml test-integration install-user uninstall-user install docs docs-check docs-images
 
-# The user install. Every path is under $(HOME); the tests swap SYSTEMCTL, KPACKAGETOOL, GNOME_SHELL, GNOME_EXTENSIONS
-# and GSETTINGS for stand-ins.
+# The user install. Every path is under $(HOME); the tests swap SYSTEMCTL, KPACKAGETOOL, GNOME_SHELL, GNOME_EXTENSIONS,
+# GSETTINGS and DPKG_QUERY for stand-ins.
 SYSTEMCTL ?= systemctl
 KPACKAGETOOL ?= kpackagetool6
 GNOME_SHELL ?= gnome-shell
 GNOME_EXTENSIONS ?= gnome-extensions
 GSETTINGS ?= gsettings
+DPKG_QUERY ?= dpkg-query
 LIB_DIR = $(HOME)/.local/lib/tokenoia
 BIN_DIR = $(HOME)/.local/bin
 UNIT_DIR = $(HOME)/.config/systemd/user
 APP_DIR = $(HOME)/.local/share/applications
 EXTENSION_UUID = tokenoia@ilivius.github.io
 EXTENSIONS_DIR = $(HOME)/.local/share/gnome-shell/extensions
+
+# The system-wide install, for every account on the computer; the .deb package is made with it. Every path is under
+# PREFIX. A package build also sets DESTDIR, the folder it packs: the files are written under it, and none names it.
+PREFIX ?= /usr/local
+SYSTEM_DIR = $(DESTDIR)$(PREFIX)
+SYSTEM_WIDGETS_DIR = $(SYSTEM_DIR)/share/plasma/plasmoids
+SYSTEM_EXTENSIONS_DIR = $(SYSTEM_DIR)/share/gnome-shell/extensions
 
 test:
 	PYTHONPATH=src python3 -m unittest discover -s tests -t . -v
@@ -72,33 +80,45 @@ docs-images:
 test-integration:
 	PYTHONPATH=src dbus-run-session -- env TOKENOIA_ITEST_BUS=1 python3 -m unittest discover -s itests -t . -v
 
-# The package copy replaces the earlier one, so no removed module lingers, and leaves out the bytecode caches. It
-# holds the files the dashboard's shared QML links to, not the links, and gets the commit it comes from, when git can
-# tell, for tokenoia --version and the service's start line. The launcher runs the system Python in isolated mode,
-# which ignores PYTHONPATH and the user's site-packages. The desktop entry names the launcher by its full path
-# (tools/desktop_entry.py), as GNOME skips an entry whose program it can't find and ~/.local/bin joins PATH only from
-# the next login. The same isolated Python renders it, never the python3 first on PATH. It is written beside the old
-# entry and renamed over it once complete, so a failed render leaves the old entry as it was and nothing beside it.
+# The code in $(2) and its launcher in $(3), for both installs. $(1) is DESTDIR: it goes before both paths, but not into
+# the launcher. The package copy replaces the earlier one, so no removed module lingers, and leaves out the bytecode
+# caches. It holds the files the dashboard's shared QML links to, not the links, and gets the commit it comes from, when
+# git can tell, for tokenoia --version and the service's start line; $(4), if there is one, stands in for the commit.
+# The launcher runs the system Python in isolated mode, which ignores PYTHONPATH and the user's site-packages.
+define install_code
+	rm -rf "$(1)$(2)/tokenoia"
+	mkdir -p "$(1)$(2)" "$(1)$(3)"
+	cp -RL src/tokenoia "$(1)$(2)/tokenoia"
+	find "$(1)$(2)/tokenoia" -name __pycache__ -prune -exec rm -rf {} +
+	@commit=$$($(if $(4),echo "$(4)",git describe --always --dirty 2>/dev/null) | tr -cd 'A-Za-z0-9._+-'); \
+	if [ -n "$$commit" ]; then printf 'COMMIT = "%s"\n' "$$commit" > "$(1)$(2)/tokenoia/_build.py"; fi
+	printf '%s\n' '#!/usr/bin/python3 -I' 'import sys' 'sys.path.insert(0, "$(2)")' \
+		'from tokenoia.cli import main' 'raise SystemExit(main())' > "$(1)$(3)/tokenoia"
+	chmod 755 "$(1)$(3)/tokenoia"
+endef
+
+# The desktop entry in $(2) for the launcher in $(3), for both installs. $(1) is DESTDIR, as above. The entry names the
+# launcher by its full path (tools/desktop_entry.py), as GNOME skips an entry whose program it can't find and
+# ~/.local/bin joins PATH only from the next login. The same isolated Python renders it, never the python3 first on
+# PATH. It is written beside the old entry and renamed over it once complete, so a failed render leaves the old entry
+# as it was and nothing beside it.
+define install_desktop_entry
+	mkdir -p "$(1)$(2)"
+	new="$(1)$(2)/.io.github.tokenoia.desktop.new"; \
+	/usr/bin/python3 -I tools/desktop_entry.py data/io.github.tokenoia.desktop "$(3)/tokenoia" > "$$new" \
+		&& chmod 644 "$$new" && mv -f "$$new" "$(1)$(2)/io.github.tokenoia.desktop" \
+		|| { rm -f "$$new"; exit 1; }
+endef
+
 # Where gnome-shell exists, the GNOME Shell extension's folder replaces the earlier one. The install never turns the
 # extension on: it says how while GNOME Shell's settings don't list it as on, and when GNOME Shell runs no extension a
 # user installs (disable-user-extensions). GNOME Shell finds a new extension, and runs a new version of one, only from
-# the next login, and until then gnome-extensions enable answers that the extension does not exist.
+# the next login, and until then gnome-extensions enable answers that the extension does not exist. Everything in the
+# home folder goes before what the .deb package installs, so when the package is there too, the install says so.
 install-user:
-	rm -rf "$(LIB_DIR)/tokenoia"
-	mkdir -p "$(LIB_DIR)" "$(BIN_DIR)"
-	cp -RL src/tokenoia "$(LIB_DIR)/tokenoia"
-	find "$(LIB_DIR)/tokenoia" -name __pycache__ -prune -exec rm -rf {} +
-	@commit=$$(git describe --always --dirty 2>/dev/null | tr -cd 'A-Za-z0-9._+-'); \
-	if [ -n "$$commit" ]; then printf 'COMMIT = "%s"\n' "$$commit" > "$(LIB_DIR)/tokenoia/_build.py"; fi
-	printf '%s\n' '#!/usr/bin/python3 -I' 'import sys' 'sys.path.insert(0, "$(LIB_DIR)")' \
-		'from tokenoia.cli import main' 'raise SystemExit(main())' > "$(BIN_DIR)/tokenoia"
-	chmod 755 "$(BIN_DIR)/tokenoia"
+	$(call install_code,,$(LIB_DIR),$(BIN_DIR))
 	install -D -m 644 data/tokenoia.service "$(UNIT_DIR)/tokenoia.service"
-	mkdir -p "$(APP_DIR)"
-	new="$(APP_DIR)/.io.github.tokenoia.desktop.new"; \
-	/usr/bin/python3 -I tools/desktop_entry.py data/io.github.tokenoia.desktop "$(BIN_DIR)/tokenoia" > "$$new" \
-		&& chmod 644 "$$new" && mv -f "$$new" "$(APP_DIR)/io.github.tokenoia.desktop" \
-		|| { rm -f "$$new"; exit 1; }
+	$(call install_desktop_entry,,$(APP_DIR),$(BIN_DIR))
 	@if command -v $(KPACKAGETOOL) >/dev/null 2>&1; then \
 		$(KPACKAGETOOL) -t Plasma/Applet -u plasmoid/io.github.tokenoia \
 			|| $(KPACKAGETOOL) -t Plasma/Applet -i plasmoid/io.github.tokenoia; \
@@ -125,6 +145,11 @@ install-user:
 		*) echo "$(BIN_DIR) isn't on your PATH yet: Ubuntu adds it at your next login. Until then, run" \
 			"$(BIN_DIR)/tokenoia";; \
 	esac
+	@if [ "$$($(DPKG_QUERY) -W -f='$${db:Status-Status}' tokenoia 2>/dev/null)" = installed ]; then \
+		echo "The tokenoia package is installed too. This copy in your home folder runs instead of it, and the" \
+			"package's updates don't change it. To go back to the package, run make uninstall-user, then" \
+			"systemctl --user enable --now tokenoia.service"; \
+	fi
 
 # The service stops before its files go, and it may not be installed or enabled at all. The data in
 # ~/.local/state/tokenoia and the settings in ~/.config/tokenoia stay. The widget may not be installed either, nor
@@ -142,3 +167,26 @@ uninstall-user:
 	rm -rf "$(LIB_DIR)"
 	rm -f "$(BIN_DIR)/tokenoia" "$(UNIT_DIR)/tokenoia.service" "$(APP_DIR)/io.github.tokenoia.desktop"
 	$(SYSTEMCTL) --user daemon-reload
+
+# PREFIX is written into the launcher, the unit and the desktop entry, so it may only hold characters that need no
+# quoting in any of them. The unit names the launcher in PREFIX, not the home folder's as data/tokenoia.service does.
+# The widget and the extension go in whatever desktop is there. Every account has to read the files, so their modes
+# don't follow the caller's umask or the clone's; a shared folder that is there already, such as PREFIX/bin, keeps its
+# own. COMMIT, if set, is what tokenoia --version shows in place of the commit: the package says deb. Nothing is started
+# or turned on: each account does that for itself.
+install:
+	@case "$(PREFIX)" in \
+		""|[!/]*|*[!A-Za-z0-9/._+-]*) \
+			echo "PREFIX must be a full path with only letters, digits and ._+- in it, not '$(PREFIX)'" >&2; exit 1;; \
+	esac
+	umask 022; mkdir -p "$(SYSTEM_DIR)/bin" "$(SYSTEM_DIR)/lib/systemd/user" "$(SYSTEM_DIR)/share/applications" \
+		"$(SYSTEM_DIR)/share/tokenoia" "$(SYSTEM_WIDGETS_DIR)" "$(SYSTEM_EXTENSIONS_DIR)"
+	$(call install_code,$(DESTDIR),$(PREFIX)/share/tokenoia,$(PREFIX)/bin,$(COMMIT))
+	sed 's|%h/\.local/bin/|$(PREFIX)/bin/|' data/tokenoia.service > "$(SYSTEM_DIR)/lib/systemd/user/tokenoia.service"
+	chmod 644 "$(SYSTEM_DIR)/lib/systemd/user/tokenoia.service"
+	$(call install_desktop_entry,$(DESTDIR),$(PREFIX)/share/applications,$(PREFIX)/bin)
+	rm -rf "$(SYSTEM_WIDGETS_DIR)/io.github.tokenoia" "$(SYSTEM_EXTENSIONS_DIR)/$(EXTENSION_UUID)"
+	cp -RL plasmoid/io.github.tokenoia "$(SYSTEM_WIDGETS_DIR)"
+	cp -RL "gnome-extension/$(EXTENSION_UUID)" "$(SYSTEM_EXTENSIONS_DIR)"
+	chmod -R u=rwX,go=rX "$(SYSTEM_DIR)/share/tokenoia" "$(SYSTEM_WIDGETS_DIR)/io.github.tokenoia" \
+		"$(SYSTEM_EXTENSIONS_DIR)/$(EXTENSION_UUID)"
