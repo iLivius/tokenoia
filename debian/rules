@@ -1,0 +1,20 @@
+#!/usr/bin/make -f
+
+# The Makefile installs Tokenoia. dh finds it by itself; named here, pyproject.toml can never make dh prefer Python's
+# own build system.
+%:
+	dh $@ --buildsystem=makefile
+
+# There is nothing to build, and dh would make the Makefile's first target, test. The tests have a step of their own.
+override_dh_auto_build:
+
+override_dh_auto_install:
+	dh_auto_install -- PREFIX=/usr COMMIT=deb
+
+# dh_python3 would rewrite the command's first line without its -I, which keeps out modules from a home folder.
+override_dh_python3:
+	dh_python3 --no-shebang-rewrite
+
+# The service stays off until each account turns it on: it needs that account's own sign-ins.
+override_dh_installsystemduser:
+	dh_installsystemduser --no-enable

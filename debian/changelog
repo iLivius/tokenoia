@@ -1,0 +1,6 @@
+tokenoia (0.1.0) UNRELEASED; urgency=medium
+
+  * First package: one for KDE Plasma and GNOME, and for every account on the
+    computer. The service stays off until each account turns it on.
+
+ -- Livio Antonielli <livio.antonielli@gmail.com>  Wed, 23 Dec 2026 09:00:00 +0100
