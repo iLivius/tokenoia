@@ -1,13 +1,15 @@
 """make install-user and make uninstall-user, run with HOME set to a temporary folder and stand-ins for systemctl,
-kpackagetool6 and GNOME's tools."""
+kpackagetool6, GNOME's tools and dpkg-query. make install, run into a temporary folder too."""
 import os
 import re
+import shutil
 import stat
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
+import tokenoia
 from tests.test_desktop_entry import BARE, NOTHING, TEMPLATE, WARNING, desktop_entry, gio_command_line
 
 REPO = Path(__file__).resolve().parents[1]
@@ -33,8 +35,14 @@ GSETTINGS = """#!/bin/sh
 [ "$1 $2" = "get org.gnome.shell" ] && cat "$HOME/gsettings-$3" 2>/dev/null
 exit 0
 """
+# A dpkg-query stand-in: asked for the tokenoia package's status, it prints what the test wrote in $HOME/dpkg-status.
+# Like the real one, it fails for a package it doesn't know.
+DPKG_QUERY = """#!/bin/sh
+[ "$*" = '-W -f=${db:Status-Status} tokenoia' ] && cat "$HOME/dpkg-status" 2>/dev/null
+"""
 UUID = "tokenoia@ilivius.github.io"
 EXTENSION = REPO / "gnome-extension" / UUID
+WIDGET = REPO / "plasmoid" / "io.github.tokenoia"
 
 
 class MakeTestCase(unittest.TestCase):
@@ -42,8 +50,10 @@ class MakeTestCase(unittest.TestCase):
 
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        # Without the variables of the make that runs the tests, the nested make runs as if started by hand.
-        self.env = {k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MAKELEVEL", "MFLAGS")}
+        # Without the variables of the make that runs the tests, the nested make runs as if started by hand. make would
+        # also take the last three, which set make install, from the environment.
+        self.env = {k: v for k, v in os.environ.items()
+                    if k not in ("MAKEFLAGS", "MAKELEVEL", "MFLAGS", "PREFIX", "DESTDIR", "COMMIT")}
         self.env["HOME"] = str(self.home)
         self.lib = self.home / ".local" / "lib" / "tokenoia"
         self.launcher = self.home / ".local" / "bin" / "tokenoia"
@@ -51,17 +61,18 @@ class MakeTestCase(unittest.TestCase):
         self.desktop = self.home / ".local" / "share" / "applications" / "io.github.tokenoia.desktop"
 
     def make(self, target, systemctl="true", kpackagetool="true", tree=REPO, status=0, gnome_shell=None,
-             gnome_extensions="true", gsettings="false"):
-        # Always stand-ins for kpackagetool6 and GNOME's tools too: the real ones may be installed on the machine that
-        # runs the tests, and a real gnome-extensions would turn the extension off in that machine's own GNOME, whatever
-        # HOME says. Without gnome_shell, GNOME Shell is absent. The umask is a desktop user's on Ubuntu, under which a
-        # file the shell writes is group-writable: the modes the Makefile sets show. make's status is 2 when a recipe
-        # fails.
+             gnome_extensions="true", gsettings="false", dpkg_query="false", umask=0o002, **variables):
+        # Always stand-ins for kpackagetool6, GNOME's tools and dpkg-query too: the real ones may be installed on the
+        # machine that runs the tests, as may the package, and a real gnome-extensions would turn the extension off in
+        # that machine's own GNOME, whatever HOME says. Without gnome_shell, GNOME Shell is absent. The umask is a
+        # desktop user's on Ubuntu, under which a file the shell writes is group-writable: the modes the Makefile sets
+        # show. variables are make's own, such as PREFIX. make's status is 2 when a recipe fails.
         gnome_shell = gnome_shell or self.home / "absent"
         result = subprocess.run(["make", "--no-print-directory", "-C", str(tree), target, f"SYSTEMCTL={systemctl}",
                                  f"KPACKAGETOOL={kpackagetool}", f"GNOME_SHELL={gnome_shell}",
-                                 f"GNOME_EXTENSIONS={gnome_extensions}", f"GSETTINGS={gsettings}"],
-                                env=self.env, capture_output=True, text=True, umask=0o002)
+                                 f"GNOME_EXTENSIONS={gnome_extensions}", f"GSETTINGS={gsettings}",
+                                 f"DPKG_QUERY={dpkg_query}", *(f"{name}={value}" for name, value in variables.items())],
+                                env=self.env, capture_output=True, text=True, umask=umask)
         self.assertEqual(result.returncode, status, result.stderr)
         return result
 
@@ -215,11 +226,13 @@ class InstallTest(MakeTestCase):
         self.assertNotIn("absent", result.stdout + result.stderr)
 
     def test_the_commit_is_written(self):
+        if shutil.which("git") is None:   # as on a package build server
+            self.skipTest("git not found: sudo apt install git")
         self.make("install-user")
         build = self.lib / "tokenoia" / "_build.py"
         git = subprocess.run(["git", "-C", str(REPO), "describe", "--always", "--dirty"], env=self.env,
                              capture_output=True, text=True)
-        if git.returncode != 0:   # no git, or one that won't read this tree: the install goes on without
+        if git.returncode != 0:   # not a clone, or one that git won't read: the install goes on without
             self.assertFalse(build.exists())
             return
         commit = re.sub(r"[^A-Za-z0-9._+-]", "", git.stdout)
@@ -231,6 +244,22 @@ class InstallTest(MakeTestCase):
         self.assertIn(f"{bin_dir} isn't on your PATH yet", self.make("install-user").stdout)
         self.env["PATH"] = f"{bin_dir}:/usr/bin:/bin"
         self.assertNotIn("PATH", self.make("install-user").stdout)
+
+    def test_the_package_is_installed_too(self):
+        # Everything in the home folder goes before what the package installs, so its updates would seem to do nothing.
+        # A package that was removed but not purged is still known, as "config-files".
+        dpkg_query, status = self.stand_in("dpkg-query", DPKG_QUERY), self.home / "dpkg-status"
+        warning = ("\nThe tokenoia package is installed too. This copy in your home folder runs instead of it, and the "
+                   "package's updates don't change it. To go back to the package, run make uninstall-user, then "
+                   "systemctl --user enable --now tokenoia.service\n")
+        self.assertNotIn("package is installed", self.make("install-user", dpkg_query=dpkg_query).stdout)
+        status.write_text("config-files")
+        self.assertNotIn("package is installed", self.make("install-user", dpkg_query=dpkg_query).stdout)
+        status.write_text("installed")
+        self.assertIn(warning, self.make("install-user", dpkg_query=dpkg_query).stdout)
+        self.assertTrue(self.launcher.exists())   # a warning, not a refusal
+        self.assertNotIn("package is installed",
+                         self.make("install-user", dpkg_query=self.home / "absent").stdout)   # not a Debian system
 
 
 class GnomeExtensionInstallTest(MakeTestCase):
@@ -300,6 +329,126 @@ class GnomeExtensionInstallTest(MakeTestCase):
         self.install()
         self.make("uninstall-user", gnome_shell="true", gnome_extensions=self.home / "absent")
         self.assertFalse(self.extension.exists())
+
+
+class SystemInstallTest(MakeTestCase):
+    """make install, which puts all of Tokenoia under PREFIX for every account. DESTDIR, or PREFIX itself, is always a
+    temporary folder: the tests never write to the system folders of the machine that runs them."""
+
+    def setUp(self):
+        super().setUp()
+        self.staging = self.home / "a staging folder"
+
+    def assert_installed(self, root, prefix, commit):
+        """root holds what an install for prefix writes, and nothing else, with modes that let every account read it."""
+        expected = {}
+        for source, folder in ((REPO / "src" / "tokenoia", "share/tokenoia/tokenoia"),
+                               (WIDGET, "share/plasma/plasmoids/io.github.tokenoia"),
+                               (EXTENSION, f"share/gnome-shell/extensions/{UUID}")):
+            for path in source.rglob("*"):
+                if path.is_file() and "__pycache__" not in path.parts:
+                    expected[f"{folder}/{path.relative_to(source)}"] = path.read_bytes()   # a link's file, not the link
+        expected["share/tokenoia/tokenoia/_build.py"] = f'COMMIT = "{commit}"\n'.encode()
+        expected["bin/tokenoia"] = "\n".join(["#!/usr/bin/python3 -I", "import sys",
+                                              f'sys.path.insert(0, "{prefix}/share/tokenoia")',
+                                              "from tokenoia.cli import main", "raise SystemExit(main())", ""]).encode()
+        # The unit is the home folder's but for the launcher's path.
+        unit = (REPO / "data" / "tokenoia.service").read_text()
+        self.assertIn("\nExecStart=%h/.local/bin/tokenoia service\n", unit)
+        self.assertEqual(unit.count("%h"), 1)
+        expected["lib/systemd/user/tokenoia.service"] = unit.replace("%h/.local", str(prefix)).encode()
+        entry, warning = desktop_entry.render(TEMPLATE.read_text(encoding="utf-8"), f"{prefix}/bin/tokenoia")
+        self.assertIsNone(warning)
+        expected[f"share/applications/{TEMPLATE.name}"] = entry.encode()
+
+        files = {str(p.relative_to(root)): p for p in root.rglob("*") if p.is_symlink() or not p.is_dir()}
+        self.assertEqual(sorted(files), sorted(expected))
+        for name, path in files.items():
+            with self.subTest(file=name):
+                self.assertFalse(path.is_symlink())
+                self.assertEqual(path.read_bytes(), expected[name])
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o755 if name == "bin/tokenoia" else 0o644)
+        folders = [root, *(p for p in root.rglob("*") if p.is_dir())]
+        self.assertEqual({stat.S_IMODE(p.stat().st_mode) for p in folders}, {0o755})
+
+    def test_a_package_build(self):
+        # As the .deb package's build runs it. No file names the folder the package is packed from.
+        self.make("install", PREFIX="/usr", DESTDIR=self.staging, COMMIT="deb")
+        self.assertEqual([p.name for p in self.staging.iterdir()], ["usr"])
+        self.assert_installed(self.staging / "usr", "/usr", "deb")
+
+    def test_modes_dont_follow_the_umask_or_the_clone(self):
+        # root's umask may keep other accounts out, and so may the modes of a clone made under one.
+        tree = self.home / "tree"
+        for name in ("Makefile", "data", "gnome-extension", "plasmoid", "src", "tools"):
+            source, copy = REPO / name, tree / name
+            copy.parent.mkdir(exist_ok=True)
+            if source.is_dir():
+                shutil.copytree(source, copy, symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
+            else:
+                shutil.copy(source, copy)
+        for path in tree.rglob("*"):
+            if not path.is_symlink():
+                path.chmod(0o700 if path.is_dir() else 0o600)
+        self.make("install", tree=tree, umask=0o077, PREFIX="/usr", DESTDIR=self.staging, COMMIT="deb")
+        self.assert_installed(self.staging / "usr", "/usr", "deb")
+
+    def test_a_shared_folder_keeps_its_mode(self):
+        # PREFIX/bin and the like are not Tokenoia's own: Debian makes /usr/local's writable for a group, for one.
+        shared = self.staging / "usr" / "local" / "bin"
+        shared.mkdir(parents=True)
+        shared.chmod(0o2775)
+        self.make("install", DESTDIR=self.staging)
+        self.assertEqual(stat.S_IMODE(shared.stat().st_mode), 0o2775)
+
+    def test_the_default_prefix(self):
+        self.make("install", DESTDIR=self.staging, COMMIT="deb")
+        self.assert_installed(self.staging / "usr" / "local", "/usr/local", "deb")
+
+    def test_it_runs_from_its_prefix(self):
+        # Installed for real, though in the temporary folder: the command, the unit and the desktop entry find it. No
+        # program that acts on the caller's account runs, and nothing goes into the caller's home folder.
+        prefix = self.home / "prefix"
+        self.make("install", self.stand_in("systemctl", RECORDER), self.stand_in("kpackagetool", WIDGET_RECORDER),
+                  gnome_shell="true", gnome_extensions=self.stand_in("gnome-extensions", EXTENSIONS_RECORDER),
+                  PREFIX=prefix, COMMIT="deb")
+        self.assert_installed(prefix, prefix, "deb")
+        launcher = prefix / "bin" / "tokenoia"
+        result = subprocess.run([str(launcher), "--version"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, f"tokenoia {tokenoia.__version__} (deb)\n")
+        self.assertEqual(gio_command_line(prefix / "share" / "applications" / TEMPLATE.name, NOTHING),
+                         f'"{launcher}" dashboard')
+        self.assertEqual(sorted(p.name for p in self.home.iterdir()),
+                         ["gnome-extensions", "kpackagetool", "prefix", "systemctl"])
+
+    def test_without_a_commit_git_tells_it(self):
+        # As for the user install, which takes no COMMIT (InstallTest.test_the_commit_is_written).
+        self.make("install-user", COMMIT="deb")
+        self.make("install", DESTDIR=self.staging)
+        folders = (self.lib, self.staging / "usr" / "local" / "share" / "tokenoia")
+        builds = [folder / "tokenoia" / "_build.py" for folder in folders]
+        user, system = (build.read_text() if build.exists() else None for build in builds)   # None: git can't tell
+        self.assertEqual(system, user)
+        self.assertNotEqual(user, 'COMMIT = "deb"\n')
+
+    def test_an_update_replaces_what_was_there(self):
+        self.make("install", PREFIX="/usr", DESTDIR=self.staging)
+        share = self.staging / "usr" / "share"
+        for folder in ("tokenoia/tokenoia", "plasma/plasmoids/io.github.tokenoia/contents/ui",
+                       f"gnome-shell/extensions/{UUID}"):
+            (share / folder / "stale.js").write_text("")   # a file that the new version no longer has
+        self.make("install", PREFIX="/usr", DESTDIR=self.staging, COMMIT="deb")
+        self.assert_installed(self.staging / "usr", "/usr", "deb")
+
+    def test_a_prefix_that_would_need_quoting_is_refused(self):
+        # The launcher, the unit and the desktop entry each quote in their own way. A relative path names no place.
+        for prefix in ("", "usr", "/opt/my apps", "/opt/100%", "/opt/a|b", "/opt/a&b"):
+            with self.subTest(prefix=prefix):
+                result = self.make("install", status=2, PREFIX=prefix, DESTDIR=self.staging)
+                self.assertIn(f"PREFIX must be a full path with only letters, digits and ._+- in it, not '{prefix}'\n",
+                              result.stderr)
+                self.assertFalse(self.staging.exists())
 
 
 class UnitTest(unittest.TestCase):

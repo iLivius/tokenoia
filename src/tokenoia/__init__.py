@@ -6,7 +6,8 @@ APP_ID = "io.github.tokenoia"
 
 
 def full_version() -> str:
-    """__version__, with the commit make install-user installed from (tokenoia/_build.py) when git could tell it."""
+    """__version__, with what the install wrote in tokenoia/_build.py: the commit it came from, when git could tell it,
+    or deb in the .deb package."""
     try:
         from tokenoia._build import COMMIT
     except ImportError:

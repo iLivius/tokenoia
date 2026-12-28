@@ -133,7 +133,7 @@ const TokenoiaButton = GObject.registerClass({
         if (app)
             app.activate();
         else
-            Main.notifyError("Tokenoia's dashboard isn't installed", 'Run make install-user in your copy of Tokenoia.');
+            Main.notifyError("Tokenoia's dashboard isn't installed", 'Install Tokenoia again, the way you did before.');
     }
 
     // Calls a method of the service. onReply gets the string a method returns; onError gets an error, unless the
