@@ -54,9 +54,12 @@ NAV = [
 ]
 # Getting the newest release's package, for an install and for an update. Every release has it attached under this one
 # name, so GitHub's link to the newest one never changes. -O replaces an earlier download: without it, wget saves the
-# new file as tokenoia.deb.1, and apt installs the old one again.
-DOWNLOAD_COMMANDS = ["wget -O tokenoia.deb https://github.com/iLivius/tokenoia/releases/latest/download/tokenoia.deb",
-                     "sudo apt install ./tokenoia.deb"]
+# new file as tokenoia.deb.1, and apt installs the old one again. In /tmp, apt's own user can read the file. It can't in
+# a home folder, which Ubuntu closes to other users, and apt ends with a notice about that. But /tmp is everyone's: wget
+# fails when another user has left a file of this name there, and then the && keeps apt from installing that one.
+DOWNLOAD_COMMANDS = [
+    "wget -O /tmp/tokenoia.deb https://github.com/iLivius/tokenoia/releases/latest/download/tokenoia.deb &&",
+    "  sudo apt install /tmp/tokenoia.deb"]
 # The install, as the install page and the README's quick start give it.
 INSTALL_COMMANDS = [*DOWNLOAD_COMMANDS, "tokenoia login claude", "systemctl --user enable --now tokenoia.service",
                     "tokenoia status"]
@@ -366,6 +369,8 @@ class DocsPagesTest(unittest.TestCase):
     def test_an_update_gets_the_newest_package(self) -> None:
         section = self.page("install.md").split("\n## Update\n", 1)[1].split("\n## ", 1)[0]
         self.assertEqual(_commands(_code_block_with(section, DOWNLOAD_COMMANDS[0])), DOWNLOAD_COMMANDS)
+        # Plasma's settings window has an "About" page for every widget, with the version from its metadata.json.
+        self.assertIn('choose "Configure Tokenoia…", then "About"', section)
 
     def test_no_page_names_one_versions_package(self) -> None:
         # A version in the package's file name or address would be out of date with the next release.
