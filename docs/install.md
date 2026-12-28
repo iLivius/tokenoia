@@ -1,23 +1,89 @@
 # Install
 
-This page covers what Tokenoia needs, how to install, check, update and remove it, how to turn on its GNOME Shell extension, and what to do when the service doesn't start.
+This page covers what Tokenoia needs, how to install, check, update and remove its package, how to turn on its GNOME Shell extension, how to install [from source](#from-source) instead, and what to do when the service doesn't start.
 
 ## Prerequisites
 
-- **Ubuntu 26.04 packages:** `sudo apt install git python3 python3-gi gir1.2-glib-2.0 dbus make tzdata`. Tokenoia runs on the system Python with PyGObject; there is nothing to install with pip.
-- **For the dashboard** (on GNOME without a tray, it is the way in): `sudo apt install python3-pyside6.qtquick qml6-module-qtquick-shapes qml6-module-qtquick-layouts qml6-module-qtquick-window qml6-module-qtquick-controls qt6-wayland`. Only Ubuntu's PySide6 works: the `tokenoia` command runs the system Python in isolated mode, which doesn't see a PySide6 installed with pip in your home folder or a virtual environment. Everything else works without these packages.
+- **Ubuntu or Kubuntu 26.04.** What Tokenoia needs from Ubuntu comes along with its package; [from source](#from-source), you install it yourself. There is nothing to install with pip.
 - **Claude Code 2.1.329 or newer,** as the `claude` command or the Claude Code extension for VS Code (VS Code Insiders, VSCodium and Cursor work too). Tokenoia uses the newest copy it finds and won't start an older one.
 - **Codex, if you use it,** as the `codex` command or the copy inside OpenAI's Codex extension for VS Code, signed in with your ChatGPT account. Any version that reports usage limits works; Tokenoia says when it needs an update. Without Codex, switch it off in the [configuration](configuration.md#switching-a-provider-off), or Tokenoia says it can't read Codex usage.
 - **A Claude Code sign-in for the command line.** The service starts Claude Code outside your editor, so it needs a sign-in of its own. `tokenoia login claude`, run once after installing, runs Claude Code's own sign-in through the copy Tokenoia found, the one inside an editor extension included.
+- **PySide6 for the dashboard,** which on GNOME without a tray is the way in. It comes along with the package too, unless your apt is set to leave out recommended packages. Then, and from source, install it with `sudo apt install python3-pyside6.qtquick qml6-module-qtquick-shapes qml6-module-qtquick-layouts qml6-module-qtquick-window qml6-module-qtquick-controls qt6-wayland`. Only Ubuntu's PySide6 works: the `tokenoia` command runs the system Python in isolated mode, which doesn't see a PySide6 installed with pip in your home folder or a virtual environment. Everything else works without these packages.
 
 !!! warning "Older Claude Code copies"
     Older copies that are still installed can sign you out when several run at once, so Tokenoia warns about them. Update them, or remove the ones you don't use.
 
 Tokenoia looks for `claude` and `codex` on PATH, in the editors' extension folders and in npm's global folders (nvm's included). On PATH, it takes the first copy only. The service uses your session's PATH. If `~/.local/bin` is missing from it, the service puts that folder first. It adds `/usr/local/bin`, `/usr/bin` and `/bin` at the end, when they are missing. If there's no `claude` on PATH, Tokenoia also looks in Claude Code's native install folder. To use another copy, set `binary` under `[claude]` or `[codex]` in the [configuration](configuration.md).
 
-## Install
+## Install the package
 
-Tokenoia installs into your home folder and runs as a systemd user service. Clone the repository, then install from it:
+!!! note "Coming from v0.1.0, or from any install from source?"
+    Remove that copy first: run `make uninstall-user` in your clone, the `tokenoia` folder that `git clone` made, then go on in a new terminal. Otherwise the copy in your home folder runs instead of the package's, and the package's updates change nothing. Your settings and history stay.
+
+Download [`tokenoia_0.2.0_all.deb`](https://github.com/iLivius/tokenoia/releases/download/v0.2.0/tokenoia_0.2.0_all.deb) from the [releases page](https://github.com/iLivius/tokenoia/releases). Then, in the folder it went to:
+
+```sh
+sudo apt install ./tokenoia_0.2.0_all.deb       # Tokenoia, and what it needs from Ubuntu
+tokenoia login claude                           # sign in to Claude Code, if it isn't yet
+systemctl --user enable --now tokenoia.service  # start the service now, and at every login
+tokenoia status                                 # a minute later: the limits (again if there's no data yet)
+```
+
+`apt` may end with the notice "Download is performed unsandboxed as root", because its own user can't read your home folder. The package is installed all the same.
+
+The package holds the `tokenoia` command, the service, the widget for KDE Plasma 6, the extension for GNOME Shell 50, and the dashboard, which is "Tokenoia" in the app grid (on KDE, in the application launcher). It installs them for every account on the computer, but turns nothing on: each account that wants Tokenoia signs in and starts the service for itself, with the last three commands.
+
+Then add the dials to your desktop:
+
+- **KDE Plasma:** right-click the panel, choose "Add Widgets…", then Tokenoia.
+- **GNOME:** turn on the GNOME Shell extension, as the next section says.
+
+## The GNOME Shell extension
+
+On GNOME, the extension shows the KDE widget's dials in the top bar, and a click on them opens the dashboard (see [At a glance](glance.md#on-gnome)). It is installed with everything else, but not turned on. GNOME Shell finds a new extension only at login, so log out and back in once after the first install. Then turn it on, and it starts at once:
+
+```sh
+gnome-extensions enable tokenoia@ilivius.github.io
+```
+
+Before that login, `gnome-extensions enable` answers that the extension does not exist.
+
+GNOME Shell can be set to run only its session's own extensions, such as Ubuntu's dock, and none that you turn on yourself: `gsettings get org.gnome.shell disable-user-extensions` then says `true`. To allow yours, run this; it takes effect at once:
+
+```sh
+gsettings set org.gnome.shell disable-user-extensions false
+```
+
+The extension is made for GNOME Shell 50, the version in Ubuntu 26.04. GNOME Shell doesn't run an extension made for another version, so a newer GNOME Shell needs a newer Tokenoia. To turn the extension off, run `gnome-extensions disable tokenoia@ilivius.github.io`: the tray item's label comes back at once.
+
+## Check that it works
+
+`systemctl --user status tokenoia` should say `active (running)`. A minute after the service starts, `tokenoia status` shows the limits. Before the first reading it says `Claude: no data yet`, and the same for Codex, so run it again a little later. If it says that Tokenoia isn't running, see [If the service doesn't start](#if-the-service-doesnt-start).
+
+## Update
+
+Ubuntu's own updates don't include Tokenoia. Download the newer package from the [releases page](https://github.com/iLivius/tokenoia/releases), and install it as you did the first one. It restarts the service in every account where it runs.
+
+Close an open dashboard and open it again: until then it runs the old version. The Plasma widget and the GNOME Shell extension reload at your next login: log out and back in.
+
+## Uninstall
+
+To stop the service without uninstalling, run `systemctl --user disable --now tokenoia.service`: it stops now and no longer starts at login. `systemctl --user enable --now tokenoia.service` starts it again.
+
+To remove the package, first take the dials off your desktop. On KDE Plasma, remove the widget from the panel and the desktop. On GNOME, run `gnome-extensions disable tokenoia@ilivius.github.io`, or the extension's icon stays until you log out. Then:
+
+```sh
+systemctl --user disable --now tokenoia.service  # in each account that uses Tokenoia
+sudo apt remove tokenoia                         # once, for the whole computer
+```
+
+Your data in `~/.local/state/tokenoia` and your settings in `~/.config/tokenoia` stay. So does the dashboard's cache in `~/.cache/tokenoia`, which Qt makes the first time the dashboard opens. To remove them too, run `rm -rf ~/.local/state/tokenoia ~/.config/tokenoia ~/.cache/tokenoia` after uninstalling. The service's `state.json`, in `$XDG_RUNTIME_DIR/tokenoia`, goes at your next logout.
+
+## From source
+
+To run the newest code, or to change it, install from a clone of the repository instead. This installs Tokenoia into your home folder, for your account alone. Use this or the package, not both: the copy in your home folder runs instead of the package's.
+
+Install Ubuntu's packages first: `sudo apt install git python3 python3-gi gir1.2-glib-2.0 dbus make tzdata`, and the dashboard's, under [Prerequisites](#prerequisites). Then:
 
 ```sh
 git clone https://github.com/iLivius/tokenoia.git  # the code, in a tokenoia folder
@@ -28,39 +94,10 @@ systemctl --user enable --now tokenoia.service     # start the service now, and 
 ~/.local/bin/tokenoia status                       # a minute later: the limits (again if there's no data yet)
 ```
 
-`make install-user` copies the package to `~/.local/lib/tokenoia` and puts the `tokenoia` command in `~/.local/bin`. Ubuntu puts that folder on your PATH from the next login once it exists, so until then the commands above name it in full, and `make install-user` says so when it isn't on PATH yet. The unit goes to `~/.config/systemd/user` and the desktop entry to `~/.local/share/applications`, so "Tokenoia" shows in the app grid (on KDE, in the application launcher) and opens the dashboard. When `kpackagetool6` exists (KDE Plasma 6), it also installs the Plasma widget; without it, the step is skipped with one line of output. When `gnome-shell` exists, it installs Tokenoia's GNOME Shell extension in `~/.local/share/gnome-shell/extensions`, and says how to turn it on; without it, that step is skipped the same way.
+`make install-user` copies the code to `~/.local/lib/tokenoia` and puts the `tokenoia` command in `~/.local/bin`. Ubuntu puts that folder on your PATH from the next login once it exists, so until then the commands above name it in full, and `make install-user` says so when it isn't on PATH yet. The unit goes to `~/.config/systemd/user` and the desktop entry to `~/.local/share/applications`. When `kpackagetool6` exists (KDE Plasma 6), it also installs the Plasma widget; without it, the step is skipped with one line of output. When `gnome-shell` exists, it installs Tokenoia's GNOME Shell extension in `~/.local/share/gnome-shell/extensions`, and says how to turn it on; without it, that step is skipped the same way.
 
-## The GNOME Shell extension
-
-On GNOME, the extension shows the KDE widget's dials in the top bar, and a click on them opens the dashboard (see [At a glance](glance.md#on-gnome)). `make install-user` installs it but doesn't turn it on. GNOME Shell finds a new extension only at login, so log out and back in once after the first install. Then turn it on, and it starts at once:
-
-```sh
-gnome-extensions enable tokenoia@ilivius.github.io
-```
-
-Before that login, `gnome-extensions enable` answers that the extension does not exist.
-
-GNOME Shell can be set to run only the extensions that come with the system, such as Ubuntu's own, and none that you install yourself. `make install-user` says so when it is. To allow yours, run this; it takes effect at once:
-
-```sh
-gsettings set org.gnome.shell disable-user-extensions false
-```
-
-The extension is made for GNOME Shell 50, the version in Ubuntu 26.04. GNOME Shell doesn't run an extension made for another version, so a newer GNOME Shell needs a newer Tokenoia. To turn the extension off, run `gnome-extensions disable tokenoia@ilivius.github.io`: the tray item's label comes back at once.
-
-## Check that it works
-
-`systemctl --user status tokenoia` should say `active (running)`. A minute after the service starts, `~/.local/bin/tokenoia status` shows the limits. Before the first reading it says `Claude: no data yet`, and the same for Codex, so run it again a little later. If it says that Tokenoia isn't running, see [If the service doesn't start](#if-the-service-doesnt-start).
-
-## Update
-
-In your clone, run `git pull` and `make install-user` again, then `systemctl --user restart tokenoia.service`. Close an open dashboard and open it again: until then it runs the old version. The Plasma widget and the GNOME Shell extension reload at your next login: log out and back in.
-
-## Uninstall
-
-To stop the service without uninstalling, run `systemctl --user disable --now tokenoia.service`: it stops now and no longer starts at login. `systemctl --user enable --now tokenoia.service` starts it again.
-
-`make uninstall-user` stops and disables the service and removes what `make install-user` installed. It turns the GNOME Shell extension off before it removes it, so its dials go at once. Your data in `~/.local/state/tokenoia` and your settings in `~/.config/tokenoia` stay. So does the dashboard's cache in `~/.cache/tokenoia`, which Qt makes the first time the dashboard opens. To remove them too, run `rm -rf ~/.local/state/tokenoia ~/.config/tokenoia ~/.cache/tokenoia` after uninstalling. The service's `state.json`, in `$XDG_RUNTIME_DIR/tokenoia`, goes at your next logout.
+- **To update,** run `git pull` and `make install-user` again in your clone, then `systemctl --user restart tokenoia.service`. As [with the package](#update), open the dashboard again, and log out and back in for the widget and the extension.
+- **To uninstall,** run `make uninstall-user` in your clone. It stops and disables the service and removes what `make install-user` installed. It turns the GNOME Shell extension off before it removes it, so its dials go at once. What stays is the same as [with the package](#uninstall).
 
 ## If the service doesn't start
 

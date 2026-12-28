@@ -4,7 +4,7 @@ Tokenoia shows both providers' limits in the panel, on the desktop, in the tray 
 
 ## The widget (KDE Plasma 6)
 
-`make install-user` installs the widget when Plasma 6 is there (see [Install](install.md)).
+The widget comes with Tokenoia's package (see [Install](install.md)). From source, `make install-user` installs it when Plasma 6 is there.
 
 ### In the panel
 
@@ -64,7 +64,7 @@ To choose when the tray item shows, set `show` under `[tray]` (see [Configuratio
 
 ## The dashboard
 
-The dashboard is a window with the same numbers and more room. It needs PySide6 (see [Install](install.md#prerequisites)).
+The dashboard is a window with the same numbers and more room. It needs PySide6, which comes along with Tokenoia's package (see [Install](install.md#prerequisites)).
 
 Open it with "Open dashboard" in the tray's menu, "Tokenoia" in the app grid or launcher, a click on a notification, or `tokenoia dashboard`. A middle click on the tray item opens it too, and on GNOME a click on the extension's dials, or a double click on the label. Only one runs at a time: opening it again shows the one that is open. Closing it ends it, and the service runs on.
 

@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
+import tokenoia
 from tokenoia import config as tokenoia_config
 from tokenoia.cli import format_status, main
 from tokenoia.dashboard import requirements
@@ -51,11 +52,17 @@ NAV = [
     ("Troubleshooting", "troubleshooting.md"),
     ("Development", "development.md"),
 ]
-# The install, as the install page and the README's quick start give it. ~/.local/bin joins PATH only at the next
-# login, so the commands right after the install name the tokenoia command in full.
-INSTALL_COMMANDS = ["git clone https://github.com/iLivius/tokenoia.git", "cd tokenoia", "make install-user",
-                    "~/.local/bin/tokenoia login claude", "systemctl --user enable --now tokenoia.service",
-                    "~/.local/bin/tokenoia status"]
+# This version's package, and the page that offers it. The release of version 0.2.0 has the tag v0.2.0.
+PACKAGE = f"tokenoia_{tokenoia.__version__}_all.deb"
+RELEASES_URL = "https://github.com/iLivius/tokenoia/releases"
+# The install, as the install page and the README's quick start give it.
+INSTALL_COMMANDS = [f"sudo apt install ./{PACKAGE}", "tokenoia login claude",
+                    "systemctl --user enable --now tokenoia.service", "tokenoia status"]
+# The install from source, on the install page alone. ~/.local/bin joins PATH only at the next login, so the commands
+# right after the install name the tokenoia command in full.
+SOURCE_COMMANDS = ["git clone https://github.com/iLivius/tokenoia.git", "cd tokenoia", "make install-user",
+                   "~/.local/bin/tokenoia login claude", "systemctl --user enable --now tokenoia.service",
+                   "~/.local/bin/tokenoia status"]
 # Where GitHub Pages publishes the site, from main (.github/workflows/docs.yml).
 SITE_URL = "https://ilivius.github.io/tokenoia/"
 # A Markdown link or image target: ](target) or ](target "title").
@@ -332,9 +339,21 @@ class DocsPagesTest(unittest.TestCase):
     def test_install_page_commands(self) -> None:
         text = self.page("install.md")
         self.assertEqual(_commands(_code_block_with(text, INSTALL_COMMANDS[0])), INSTALL_COMMANDS)
+        self.assertEqual(_commands(_code_block_with(text, SOURCE_COMMANDS[0])), SOURCE_COMMANDS)
+        # A copy in the home folder, as everyone with v0.1.0 has, runs instead of the package's, so it has to go first.
+        self.assertLess(text.index("`make uninstall-user`"), text.index(INSTALL_COMMANDS[0]))
+        self.assertLess(text.index(INSTALL_COMMANDS[0]), text.index(SOURCE_COMMANDS[0]))
         for command in ("systemctl --user reset-failed tokenoia", "journalctl --user -u tokenoia",
                         "systemctl --user disable --now tokenoia.service"):
             self.assertIn(command, text)
+
+    def test_the_package_is_this_versions(self) -> None:
+        # Its file name and its address on GitHub hold the version, so every release changes them in both files.
+        for path in (README, DOCS / "install.md"):
+            text = path.read_text(encoding="utf-8")
+            with self.subTest(page=path.name):
+                self.assertIn(f"[`{PACKAGE}`]({RELEASES_URL}/download/v{tokenoia.__version__}/{PACKAGE})", text)
+                self.assertEqual(set(re.findall(r"tokenoia_[^_\s]*_all\.deb", text)), {PACKAGE})
 
     def test_install_page_says_how_to_check(self) -> None:
         # The line tokenoia status prints for a provider with no reading yet (cli.format_status), as the page quotes it.
@@ -348,7 +367,8 @@ class DocsPagesTest(unittest.TestCase):
 
     def test_uninstall_names_the_dashboards_cache(self) -> None:
         # The dashboard names its app "tokenoia", with no organization (dashboard/app.py), so Qt keeps its QML cache in
-        # ~/.cache/tokenoia. make uninstall-user leaves it, as it leaves the data and the settings.
+        # ~/.cache/tokenoia. make uninstall-user leaves it, as it leaves the data and the settings. The scripts of the
+        # package touch no home folder.
         source = (SRC / "dashboard" / "app.py").read_text(encoding="utf-8")
         self.assertIn('QGuiApplication.setApplicationName("tokenoia")', source)
         self.assertNotIn("setOrganizationName", source)
@@ -356,12 +376,12 @@ class DocsPagesTest(unittest.TestCase):
         self.assertIn("the dashboard's cache in `~/.cache/tokenoia`", section)
         self.assertIn("`rm -rf ~/.local/state/tokenoia ~/.config/tokenoia ~/.cache/tokenoia`", section)
 
-    def test_install_page_gets_and_updates_the_code(self) -> None:
-        text = self.page("install.md")
-        apt = re.search(r"`sudo apt install ([^`]+)`", text)
-        assert apt is not None, "no apt line on the install page"
+    def test_an_install_from_source_gets_and_updates_the_code(self) -> None:
+        section = self.page("install.md").split("\n## From source\n", 1)[1].split("\n## ", 1)[0]
+        apt = re.search(r"`sudo apt install ([^`]+)`", section)
+        assert apt is not None, "no apt line for an install from source"
         self.assertIn("git", apt.group(1).split())
-        update = text.split("\n## Update\n", 1)[1].split("\n## ", 1)[0]
+        update = section.split("**To update,**", 1)[1].split("\n", 1)[0]
         self.assertLess(update.index("git pull"), update.index("make install-user"))
 
     def test_install_page_says_where_claude_code_is_found(self) -> None:
