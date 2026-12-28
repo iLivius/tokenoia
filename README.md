@@ -26,16 +26,19 @@ Tokenoia shows how much of your Claude Code and Codex usage limits you've used, 
 
 ## Quick start
 
-On Ubuntu or Kubuntu 26.04, with git, make and Claude Code installed, and Codex if you use it ([what Tokenoia needs](docs/install.md#prerequisites)):
+On Ubuntu or Kubuntu 26.04, with Claude Code installed, and Codex if you use it ([what Tokenoia needs](docs/install.md#prerequisites)):
 
 ```sh
-git clone https://github.com/iLivius/tokenoia.git  # the code, in a tokenoia folder
-cd tokenoia
-make install-user                                  # the tokenoia command, the service unit and a desktop entry
-~/.local/bin/tokenoia login claude                 # sign in to Claude Code, if it isn't yet
-systemctl --user enable --now tokenoia.service     # start the service now, and at every login
-~/.local/bin/tokenoia status                       # a minute later: the limits (again if there's no data yet)
+wget -O tokenoia.deb https://github.com/iLivius/tokenoia/releases/latest/download/tokenoia.deb
+sudo apt install ./tokenoia.deb                 # Tokenoia, and what it needs from Ubuntu
+tokenoia login claude                           # sign in to Claude Code, if it isn't yet
+systemctl --user enable --now tokenoia.service  # start the service now, and at every login
+tokenoia status                                 # a minute later: the limits (again if there's no data yet)
 ```
+
+The first command downloads the newest release. To update, run the first two again.
+
+Coming from v0.1.0, or from any install from source? First run `make uninstall-user` in your clone, or the old copy runs instead of the package's ([more](docs/install.md#install-the-package)). To install from source instead, see [From source](docs/install.md#from-source).
 
 No Codex? Switch it off: set `enabled = false` under `[codex]` in `~/.config/tokenoia/config.toml`, then run `systemctl --user restart tokenoia`. A new file needs only these two lines:
 
@@ -46,7 +49,7 @@ enabled = false
 
 A file that Tokenoia made, from the tray's "Settings…" or the dashboard's "Configure Tokenoia…", has the `[codex]` line already. There, remove the `#` from `# enabled = true` and change `true` to `false`; don't add a second `[codex]` line.
 
-From your next login, `tokenoia` alone works too. Then add the dials to your desktop:
+Then add the dials to your desktop:
 
 - **KDE Plasma:** right-click the panel, choose "Add Widgets…", then Tokenoia.
 - **GNOME:** log out and back in once, then run `gnome-extensions enable tokenoia@ilivius.github.io` ([more on the extension](docs/install.md#the-gnome-shell-extension)). Without it, the top bar shows a label with Tokenoia's menu, through Ubuntu's AppIndicators extension.
@@ -60,7 +63,7 @@ Tokenoia never reads, stores or sends your login tokens, makes no network reques
 The documentation site is at [ilivius.github.io/tokenoia](https://ilivius.github.io/tokenoia/). Its main pages are also here:
 
 - [Home](docs/index.md): what Tokenoia is, and why
-- [Install](docs/install.md): prerequisites, checking that it works, updates, uninstalling, and a service that doesn't start
+- [Install](docs/install.md): prerequisites, the package, an install from source, updates, uninstalling, and a service that doesn't start
 - [At a glance](docs/glance.md): the widget's looks and themes, GNOME's top bar, the tray and the dashboard
 - [Configuration](docs/configuration.md): every setting in `config.toml`
 - [Privacy](docs/privacy.md): what is read, what is stored, what is never touched

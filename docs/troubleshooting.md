@@ -19,7 +19,9 @@ journalctl --user -u tokenoia --since "10 min ago"  # the last ten minutes
 
 ## `tokenoia` isn't found
 
-`~/.local/bin` isn't on your PATH yet. On Ubuntu it is from the next login once the folder exists: log out and back in, or run `~/.local/bin/tokenoia` meanwhile.
+- **`No such file or directory`, for a `tokenoia` in `.local/bin`:** the terminal remembers a copy that you have uninstalled since. Open a new terminal.
+- **You installed from source:** `~/.local/bin` isn't on your PATH yet. On Ubuntu it is from the next login once the folder exists: log out and back in, or run `~/.local/bin/tokenoia` meanwhile.
+- **Otherwise,** the package isn't installed: see [Install](install.md#install-the-package). It puts the command in `/usr/bin`, which is always on your PATH.
 
 ## The widget says "Tokenoia isn't running"
 
@@ -49,8 +51,8 @@ If the top bar still shows a label such as `C 34% · X 22%`, and a click on it o
 gnome-extensions info tokenoia@ilivius.github.io
 ```
 
-- **It says the extension doesn't exist,** as `gnome-extensions enable` does: GNOME Shell finds a new extension only at login, and hasn't looked since it was installed. Log out and back in, then turn it on. If it still doesn't exist, run `make install-user` again: without `gnome-shell` it skips the extension.
-- **`Enabled: No`:** turn it on with `gnome-extensions enable tokenoia@ilivius.github.io`, and it starts at once. If it still says `Enabled: No`, GNOME Shell runs no extension that you install yourself, and `gsettings get org.gnome.shell disable-user-extensions` says `true`: see [The GNOME Shell extension](install.md#the-gnome-shell-extension).
+- **It says the extension doesn't exist,** as `gnome-extensions enable` does: GNOME Shell finds a new extension only at login, and hasn't looked since it was installed. Log out and back in, then turn it on. If it still doesn't exist and you installed from source, run `make install-user` again: without `gnome-shell` it skips the extension.
+- **`Enabled: No`:** turn it on with `gnome-extensions enable tokenoia@ilivius.github.io`, and it starts at once. If it still says `Enabled: No`, GNOME Shell is set to run only its session's own extensions, and `gsettings get org.gnome.shell disable-user-extensions` says `true`: see [The GNOME Shell extension](install.md#the-gnome-shell-extension).
 - **`State: OUT OF DATE`:** the extension is made for another version of GNOME Shell than yours, which `gnome-shell --version` shows. Update Tokenoia.
 - **`State: ERROR`:** GNOME Shell's log says why: `journalctl -b /usr/bin/gnome-shell | grep -i tokenoia`.
 
@@ -73,6 +75,16 @@ On GNOME, Qt draws the dashboard's title bar itself, and `qt6-wayland`, from the
 ## The widget didn't change after an update
 
 Plasma reloads the widget at your next login: log out and back in.
+
+## The package is installed, but an older version runs
+
+`tokenoia --version` ends in `(deb)` when the package's copy runs. When it doesn't, a copy that you installed from source is still in your home folder, and it goes first: its command, service, widget and extension run instead of the package's. In your clone, or a new one, run `make uninstall-user`. Then, in a new terminal, turn the service on again:
+
+```sh
+systemctl --user enable --now tokenoia.service
+```
+
+Log out and back in for the widget and the extension; on GNOME, then turn [the extension](install.md#the-gnome-shell-extension) on again. Your settings and history stay.
 
 ## "Refresh possible in …"
 

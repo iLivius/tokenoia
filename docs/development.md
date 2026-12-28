@@ -1,10 +1,10 @@
 # Development
 
-This page covers the tests, the docs and CI, and how Tokenoia fits together.
+This page covers the tests, the docs, the package and CI, and how Tokenoia fits together.
 
 ## Requirements
 
-Tokenoia runs on the system Python (3.13 or later; Ubuntu 26.04 ships 3.14) and PyGObject from `python3-gi`, with the packages listed under [Install](install.md). The dashboard also needs PySide6, from its line under [Prerequisites](install.md#prerequisites), and its Qt tests need `python3-pyside6.qttest` as well. Everything comes from Ubuntu's packages: there is no pip and no virtual environment.
+Tokenoia runs on the system Python (3.13 or later; Ubuntu 26.04 ships 3.14) and PyGObject from `python3-gi`, with the packages listed under [From source](install.md#from-source). That section also says how to run your changes on your own desktop. The dashboard also needs PySide6, from its line under [Prerequisites](install.md#prerequisites), and its Qt tests need `python3-pyside6.qttest` as well. Everything comes from Ubuntu's packages: there is no pip and no virtual environment.
 
 ## Tests
 
@@ -43,9 +43,29 @@ Without MkDocs, `make docs-check` prints the hint and passes; with `DOCS_STRICT=
 
 Each push to `main` publishes the site to [ilivius.github.io/tokenoia](https://ilivius.github.io/tokenoia/), built the same way: strictly, with Ubuntu's MkDocs packages (`.github/workflows/docs.yml`).
 
+## The package
+
+`debian/` makes the `.deb` package with Debian's usual tools, from the files that `make install` puts in place. To build it, from the repository root:
+
+```sh
+sudo apt build-dep ./                                    # what the build needs, once
+dpkg-buildpackage --build=binary --no-sign --post-clean  # the package, in the folder above; it runs the unit tests too
+```
+
+The package never turns the service on, and an update restarts it only in accounts where it runs (`debian/tokenoia.postinst`). `make install` is for packages: it takes `PREFIX` and `DESTDIR`, and nothing uninstalls what it installs.
+
+The version is written in `src/tokenoia/__init__.py`, and again in `pyproject.toml`, the `metadata.json` of the widget and of the GNOME Shell extension, and the top entry of `debian/changelog`. The unit tests fail when one of them differs.
+
+Every release on GitHub needs the package attached as `tokenoia.deb`, without the version in the file's name. The README and the install page download it through GitHub's link to the newest release, which only works while the file has the same name in each one.
+
 ## CI
 
-GitHub Actions runs on every pull request, forks' included, and on every push to `main`, in an Ubuntu 26.04 container: a byte-compile check, the unit tests, the QML tests and the docs build (both strict), and the integration tests. `main` only takes a pull request whose `test` check passed; a branch pushed without a pull request runs nothing.
+GitHub Actions runs two jobs on every pull request, forks' included, and on every push to `main`, each in an Ubuntu 26.04 container:
+
+- **`test`** runs a byte-compile check, the unit tests, the QML tests and the docs build (both strict), and the integration tests. `main` only takes a pull request whose `test` check passed.
+- **`package`** builds the package from its source package, as Ubuntu's build servers do, and checks it with `lintian`. Then it installs, runs, updates, removes and purges it (`tools/check_deb.py`, which refuses to run on a computer in use). The run's page on GitHub keeps the package for 90 days, to download and try.
+
+A branch pushed without a pull request runs nothing.
 
 Dependabot looks at the workflows' actions once a month and opens one pull request for their new versions (`.github/dependabot.yml`). GitHub's secret scanning, which also stops a push that adds a key or a token, and CodeQL code scanning watch the repository; what they find goes to its Security tab.
 
@@ -73,7 +93,7 @@ Dependabot looks at the workflows' actions once a month and opens one pull reque
 - **The tray item** is a StatusNotifierItem with a dbusmenu, written with Gio.
 - **The GNOME Shell extension** (`gnome-extension/`) is a button in GNOME Shell's top bar, in JavaScript, which only shows what the service computes: it reads the tray document with `GetTray` and `TrayChanged`, and calls `RefreshAll` and `PrepareSettings` from its menu. While it runs, it owns `io.github.tokenoia.ShellExtension`, and the tray item steps aside, as it does for a panel widget. A click opens the dashboard through GNOME Shell, by its desktop entry. Its `panelView.js` draws the widget's panel view (`CompactView.qml`) with cairo, at the same sizes and in the same colours.
 - **The widget** is pure QML for Plasma 6. One bridge file talks to the service: it polls every 60 s and listens for `SnapshotChanged`, and falls back to `tokenoia status --json`.
-- **The dashboard** (`src/tokenoia/dashboard/`) is a Qt Quick window through PySide6, in a process of its own that exits when the window closes. It talks to the service with Gio, inside Qt's event loop, and draws with the widget's own QML parts, which `qml/shared/` links file by file (`make install-user` copies them as files).
+- **The dashboard** (`src/tokenoia/dashboard/`) is a Qt Quick window through PySide6, in a process of its own that exits when the window closes. It talks to the service with Gio, inside Qt's event loop, and draws with the widget's own QML parts, which `qml/shared/` links file by file (an install copies them as files).
 - **Opening the dashboard:** one runs at a time, as the owner of its D-Bus name. A second `tokenoia dashboard`, the tray and the notifications call its `Activate` first, so the open window comes forward. Only when none runs does the service start one, in a scope of its own (`systemd-run --user --scope`, in `app.slice`), so a restart of the service doesn't close it.
 
 The full design is in [the design notes](https://github.com/iLivius/tokenoia/blob/main/docs/design/2026-11-27-tokenoia-design.md), with each phase's specs and plans under [docs/superpowers](https://github.com/iLivius/tokenoia/tree/main/docs/superpowers).
