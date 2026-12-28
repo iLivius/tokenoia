@@ -23,16 +23,16 @@ Tokenoia looks for `claude` and `codex` on PATH, in the editors' extension folde
 In a terminal:
 
 ```sh
-wget -O tokenoia.deb https://github.com/iLivius/tokenoia/releases/latest/download/tokenoia.deb
-sudo apt install ./tokenoia.deb                 # Tokenoia, and what it needs from Ubuntu
+wget -O /tmp/tokenoia.deb https://github.com/iLivius/tokenoia/releases/latest/download/tokenoia.deb &&
+  sudo apt install /tmp/tokenoia.deb            # Tokenoia, and what it needs from Ubuntu
 tokenoia login claude                           # sign in to Claude Code, if it isn't yet
 systemctl --user enable --now tokenoia.service  # start the service now, and at every login
 tokenoia status                                 # a minute later: the limits (again if there's no data yet)
 ```
 
-The first command downloads the newest release's package into the folder you are in. Once it's installed, you can delete the file. To download it with your browser, or to get one particular version, go to the [releases page](https://github.com/iLivius/tokenoia/releases).
+The first two lines download the newest release's package into `/tmp`, which a restart empties, and install it. To download it with your browser, or to get one particular version, go to the [releases page](https://github.com/iLivius/tokenoia/releases).
 
-`apt` may end with the notice "Download is performed unsandboxed as root", because its own user can't read your home folder. The package is installed all the same.
+If you install the package from your home folder, `apt` ends with the notice "Download is performed unsandboxed as root", because its own user can't read the file there. The package is installed all the same.
 
 The package holds the `tokenoia` command, the service, the widget for KDE Plasma 6, the extension for GNOME Shell 50, and the dashboard, which is "Tokenoia" in the app grid (on KDE, in the application launcher). It installs them for every account on the computer, but turns nothing on: each account that wants Tokenoia signs in and starts the service for itself, with the last three commands.
 
@@ -65,16 +65,16 @@ The extension is made for GNOME Shell 50, the version in Ubuntu 26.04. GNOME She
 
 ## Update
 
-Ubuntu's own updates don't include Tokenoia. To update it, run the first two commands again:
+Ubuntu's own updates don't include Tokenoia. To update it, run the first two lines again:
 
 ```sh
-wget -O tokenoia.deb https://github.com/iLivius/tokenoia/releases/latest/download/tokenoia.deb
-sudo apt install ./tokenoia.deb
+wget -O /tmp/tokenoia.deb https://github.com/iLivius/tokenoia/releases/latest/download/tokenoia.deb &&
+  sudo apt install /tmp/tokenoia.deb
 ```
 
 If you have the newest version already, `apt` says so and changes nothing. `tokenoia --version` prints the version you have. An update restarts the service in every account where it runs.
 
-Close an open dashboard and open it again: until then it runs the old version. The Plasma widget and the GNOME Shell extension reload at your next login: log out and back in.
+Close an open dashboard and open it again: until then it runs the old version. The Plasma widget and the GNOME Shell extension reload at your next login: log out and back in. To see which version the widget has, right-click it, choose "Configure Tokenoia…", then "About".
 
 ## Uninstall
 
