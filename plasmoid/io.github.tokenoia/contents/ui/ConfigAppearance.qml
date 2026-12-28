@@ -15,6 +15,10 @@ KCM.SimpleKCM {
     property string cfg_look
     property string cfg_theme
     property int cfg_transparency
+    // Plasma passes each setting's default too, and logs a warning for every one that isn't declared here.
+    property string cfg_lookDefault
+    property string cfg_themeDefault
+    property int cfg_transparencyDefault
 
     // As in the transparency popover: up to 90 % in a panel, 100 % on the desktop.
     readonly property int maximum: Plasmoid.formFactor === PlasmaCore.Types.Planar ? 100 : 90

@@ -105,6 +105,16 @@ class PlasmoidPackageTest(unittest.TestCase):
         for key in ("cfg_look", "cfg_theme", "cfg_transparency"):
             self.assertIn(key, page)
 
+    def test_settings_page_takes_all_that_plasma_passes(self) -> None:
+        """Plasma's settings window passes the page every setting and its default, as cfg_NAME and cfg_NAMEDefault, and
+        logs a warning for each one that the page doesn't declare, every time it opens."""
+        types = {"String": "string", "Int": "int"}
+        entries = ET.parse(PKG / "contents" / "config" / "main.xml").getroot().iter(f"{_KCFG}entry")
+        passed = {f"cfg_{entry.get('name')}{suffix}": types[entry.get("type")]
+                  for entry in entries for suffix in ("", "Default")}
+        page = (UI / "ConfigAppearance.qml").read_text(encoding="utf-8")
+        self.assertEqual({name: kind for kind, name in re.findall(r"(?m)^    property (\w+) (cfg_\w+)$", page)}, passed)
+
     def test_kebab_menu_opens_settings(self) -> None:
         """The ⋮ menu ends with "Configure Tokenoia…", which main.qml hands to Plasma's own configure action."""
         full = (UI / "FullView.qml").read_text(encoding="utf-8")
