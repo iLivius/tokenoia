@@ -1,0 +1,75 @@
+.TH TOKENOIA 1 "" Tokenoia "User Commands"
+.SH NAME
+tokenoia \- show Claude Code and Codex usage limits on the desktop
+.SH SYNOPSIS
+.B tokenoia
+.I COMMAND
+.RI [ ARGUMENT ...]
+.br
+.B tokenoia
+.RB [ \-\-help | \-\-version ]
+.SH DESCRIPTION
+Tokenoia shows how much of your Claude Code and Codex usage limits you've used, and when they reset.
+A service in your account reads the limits through the official
+.B claude
+and
+.B codex
+programs.
+The KDE Plasma widget, the GNOME Shell extension, the tray, the dashboard and this command show them.
+.PP
+The service is off until you turn it on.
+Sign in to Claude Code, then start the service now and at every login:
+.PP
+.RS
+.nf
+tokenoia login claude
+systemctl \-\-user enable \-\-now tokenoia.service
+.fi
+.RE
+.PP
+Then add the Tokenoia widget to KDE's panel, or on GNOME log out and back in once and turn the extension on:
+.PP
+.RS
+.nf
+gnome\-extensions enable tokenoia@ilivius.github.io
+.fi
+.RE
+.SH COMMANDS
+.TP
+.BR status " [" \-\-json ]
+Show the usage limits.
+.TP
+.BR refresh " [" claude | codex ]
+Ask the service to read the limits now.
+.TP
+.BR "login claude" " [" \-\-force ]
+Sign in to Claude Code, through the copy that Tokenoia uses.
+.TP
+.B dashboard
+Open the dashboard window.
+.TP
+.BR "offers add" " | " list " | " used " | " remove
+Keep track of offers that expire, such as a free Claude reset.
+.TP
+.B service
+Run the service.
+systemd does this; you don't need to.
+.PP
+.B tokenoia
+.I COMMAND
+.B \-\-help
+shows a command's options.
+.SH FILES
+.TP
+.I ~/.config/tokenoia/config.toml
+Your settings.
+.TP
+.I ~/.local/state/tokenoia/tokenoia.db
+The history of your readings, and your offers.
+.PP
+Removing the package leaves both in place.
+.SH SEE ALSO
+.BR systemctl (1),
+.BR journalctl (1)
+.PP
+https://ilivius.github.io/tokenoia/

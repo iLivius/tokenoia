@@ -1,0 +1,3 @@
+# The restart after an update. deb-systemd-invoke would also start the service in accounts that never turned it on: see
+# the comment in postinst.
+tokenoia: maintainer-script-calls-systemctl [postinst:*]

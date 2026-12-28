@@ -1,0 +1,8 @@
+# What a build leaves in this folder.
+/.debhelper/
+/debhelper-build-stamp
+/files
+/tokenoia/
+/*.debhelper
+/*.debhelper.log
+/*.substvars

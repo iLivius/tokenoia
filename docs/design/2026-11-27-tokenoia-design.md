@@ -518,7 +518,7 @@ Snapshots are kept for 90 days and downsampled after 7 days. No secrets are stor
 
 - **Repository:** public on GitHub, MIT license. CI runs lint and the tests on every pull request and every push to main, and main only takes a pull request whose CI passed. The docs site is published to GitHub Pages from main. Secret scanning with push protection, Dependabot and CodeQL code scanning are on; private vulnerability reporting is off.
 - **During development:** a user-level install from the source tree into `~/.local` (`make install-user`). No sudo, except installing the PySide6 packages once for the dashboard.
-- **Releases:** one `.deb` for Ubuntu 26.04 that covers both desktops, attached to GitHub Releases (a PPA is optional). It installs the service unit, the .desktop file, icons, the widget (in the system plasmoid path) and the optional GNOME Shell extension. An AppImage is optional.
+- **Releases:** one `.deb` for Ubuntu 26.04 that covers both desktops, attached to GitHub Releases (a PPA is optional). It installs the service unit, the .desktop file, icons, the widget (in the system plasmoid path) and the optional GNOME Shell extension. The service stays off until each user turns it on. An AppImage is optional.
 - **No Flatpak or Snap:** their sandboxes block reading the CLIs' configuration and running the CLIs.
 - **Store listings:** the GNOME extension ships only inside the .deb, because extensions.gnome.org rejects AI-generated extensions and adds a review cycle. A KDE Store listing for the widget is optional later; it would need the service installed separately.
 - **README and docs** must explain:
@@ -705,3 +705,9 @@ The user often runs Tokenoia on both machines at once, with the same accounts. E
 
 **From the user, GNOME, 2026-12-22**
 - Tokenoia has been tried on Ubuntu 26.04's GNOME and works well so far, so the README and the docs no longer call the tray and the dashboard untried. This replaces the rule of 2026-12-20: the step-by-step GNOME check hasn't been run as a whole.
+
+**From the user, the .deb package, 2026-12-23**
+- The .deb leaves the service off until each user turns it on, with `systemctl --user enable --now tokenoia.service`: it needs that user's own Claude Code or Codex sign-in. This replaces the decision of 2026-11-28 that the .deb starts Tokenoia at login for every user (7.10).
+
+**By Claude, from the .deb package, 2026-12-23 (the user can override it)**
+- An update restarts the service only for the users it runs for. The package asks each logged-in user's systemd itself, not through Ubuntu's `deb-systemd-invoke --user restart`: with several users logged in, that also starts the service for one who never turned it on (init-system-helpers 1.69) (7.10).

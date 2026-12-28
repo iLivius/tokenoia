@@ -1,0 +1,41 @@
+Source: tokenoia
+Section: utils
+Maintainer: Livio Antonielli <livio.antonielli@gmail.com>
+Build-Depends: debhelper-compat (= 13),
+               dh-sequence-python3,
+               gir1.2-glib-2.0 <!nocheck>,
+               python3 (>= 3.13),
+               python3-gi <!nocheck>,
+               tzdata <!nocheck>
+Standards-Version: 4.7.4
+Homepage: https://ilivius.github.io/tokenoia/
+Vcs-Browser: https://github.com/iLivius/tokenoia
+Vcs-Git: https://github.com/iLivius/tokenoia.git
+
+# The Recommends are what the dashboard needs, the same as in src/tokenoia/dashboard/requirements.py.
+Package: tokenoia
+Architecture: all
+Depends: default-dbus-session-bus | dbus-session-bus,
+         gir1.2-glib-2.0,
+         python3 (>= 3.13),
+         python3-gi,
+         tzdata,
+         ${misc:Depends},
+         ${python3:Depends}
+Recommends: python3-pyside6.qtquick,
+            qml6-module-qtquick-controls,
+            qml6-module-qtquick-layouts,
+            qml6-module-qtquick-shapes,
+            qml6-module-qtquick-window,
+            qt6-wayland
+Description: Claude Code and Codex usage limits on the desktop
+ Tokenoia shows how much of your Claude Code and Codex usage limits you've
+ used, and when they reset. It reads them through the official claude and
+ codex programs, which this package doesn't include, and notifies you before
+ you run into a limit and before a free reset expires.
+ .
+ The package holds the tokenoia command and its service, a widget for KDE
+ Plasma 6, an extension for GNOME Shell 50 and a dashboard window.
+ .
+ Nothing runs until you turn it on, each account for itself:
+ systemctl --user enable --now tokenoia.service

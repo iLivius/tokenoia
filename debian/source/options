@@ -1,0 +1,7 @@
+# What .gitignore keeps out of the repository stays out of a source package too, also when it is made in a working copy
+# that holds such files. The first line keeps dpkg-source's own list, which the lines after it would otherwise replace.
+tar-ignore
+tar-ignore = "__pycache__"
+tar-ignore = "spike"
+tar-ignore = "*.db"
+tar-ignore = "site"

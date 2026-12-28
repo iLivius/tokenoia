@@ -1,0 +1,26 @@
+#!/bin/sh
+set -e
+
+# Restart the service in every logged-in account where it runs, so that it runs the new version; start it nowhere.
+#
+# Ubuntu's helper for this, deb-systemd-invoke, isn't used: with several accounts logged in, its restart also starts the
+# service in an account that never turned it on, when one before it did (init-system-helpers 1.69). As the helper does,
+# this asks policy-rc.d first, where an administrator can forbid restarts: it exits with 101 then.
+restart_running() {
+    if command -v policy-rc.d >/dev/null; then
+        policy-rc.d tokenoia.service restart || [ $? -ne 101 ] || return 0
+    fi
+    managers=$(systemctl --no-legend --plain list-units 'user@*.service' | cut -d ' ' -f 1)
+    for manager in $managers; do
+        uid=${manager#user@}
+        systemctl --user --machine="${uid%.service}@" try-restart tokenoia.service || true
+    done
+}
+
+#DEBHELPER#
+
+# Every logged-in account's systemd reads the new unit. $2 is the version before an update, and empty on an install.
+if [ "$1" = configure ] && [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+    deb-systemd-invoke --user daemon-reload || true
+    if [ -n "$2" ]; then restart_running; fi
+fi
