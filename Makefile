@@ -1,4 +1,4 @@
-.PHONY: test test-qml test-integration install-user uninstall-user install docs docs-check docs-images
+.PHONY: test test-qml test-integration install-user uninstall-user install ppa-source docs docs-check docs-images
 
 # The user install. Every path is under $(HOME); the tests swap SYSTEMCTL, KPACKAGETOOL, GNOME_SHELL, GNOME_EXTENSIONS,
 # GSETTINGS and DPKG_QUERY for stand-ins.
@@ -190,3 +190,18 @@ install:
 	cp -RL "gnome-extension/$(EXTENSION_UUID)" "$(SYSTEM_EXTENSIONS_DIR)"
 	chmod -R u=rwX,go=rX "$(SYSTEM_DIR)/share/tokenoia" "$(SYSTEM_WIDGETS_DIR)/io.github.tokenoia" \
 		"$(SYSTEM_EXTENSIONS_DIR)/$(EXTENSION_UUID)"
+
+# The source package that Launchpad builds a PPA's package from: the newest release as it was tagged, never what the
+# working copy holds, in a new temporary folder. It is signed with the key of debian/changelog's maintainer. Its version
+# has ~ubuntu26.04.1 at the end: to apt it is newer than the release before, and older than the same release's package
+# from GitHub, so whoever has that one gets the next release. Launchpad takes each version only once, so another try for
+# a release needs PPA_TRY=2. PPA_REF names another commit, to try one before its release. Nothing is uploaded here.
+DPKG_BUILDPACKAGE ?= dpkg-buildpackage
+PPA_REF ?= $(shell git describe --abbrev=0)
+PPA_TRY ?= 1
+ppa-source:
+	@out=$$(mktemp -d) && git archive --prefix=tokenoia/ --output="$$out/release.tar" "$(PPA_REF)" \
+		&& tar -xf "$$out/release.tar" -C "$$out" && cd "$$out/tokenoia" \
+		&& sed -i '1s/)/~ubuntu26.04.$(PPA_TRY))/' debian/changelog \
+		&& $(DPKG_BUILDPACKAGE) --build=source --no-pre-clean --no-check-builddeps \
+		&& printf '\nNothing is uploaded yet. To upload it:\n    dput ppa:NAME/tokenoia %s\n' "$$out"/*_source.changes
