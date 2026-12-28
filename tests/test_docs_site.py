@@ -52,16 +52,21 @@ NAV = [
     ("Troubleshooting", "troubleshooting.md"),
     ("Development", "development.md"),
 ]
-# Getting the newest release's package, for an install and for an update. Every release has it attached under this one
-# name, so GitHub's link to the newest one never changes. -O replaces an earlier download: without it, wget saves the
-# new file as tokenoia.deb.1, and apt installs the old one again. In /tmp, apt's own user can read the file. It can't in
-# a home folder, which Ubuntu closes to other users, and apt ends with a notice about that. But /tmp is everyone's: wget
-# fails when another user has left a file of this name there, and then the && keeps apt from installing that one.
+# Tokenoia's PPA, its own package source, which brings new versions with the system's updates.
+PPA = "ppa:ilivius/tokenoia"
+PPA_PAGE = "https://launchpad.net/~ilivius/+archive/ubuntu/tokenoia"
+PPA_COMMANDS = [f"sudo add-apt-repository {PPA}", "sudo apt install tokenoia"]
+# Without the PPA: the newest release's package, for an install and for an update. Every release has it attached under
+# this one name, so GitHub's link to the newest one never changes. -O replaces an earlier download: without it, wget
+# saves the new file as tokenoia.deb.1, and apt installs the old one again. In /tmp, apt's own user can read the file.
+# It can't in a home folder, which Ubuntu closes to other users, and apt ends with a notice about that. But /tmp is
+# everyone's: wget fails when another user has left a file of this name there, and then the && keeps apt from
+# installing that one.
 DOWNLOAD_COMMANDS = [
     "wget -O /tmp/tokenoia.deb https://github.com/iLivius/tokenoia/releases/latest/download/tokenoia.deb &&",
     "  sudo apt install /tmp/tokenoia.deb"]
 # The install, as the install page and the README's quick start give it.
-INSTALL_COMMANDS = [*DOWNLOAD_COMMANDS, "tokenoia login claude", "systemctl --user enable --now tokenoia.service",
+INSTALL_COMMANDS = [*PPA_COMMANDS, "tokenoia login claude", "systemctl --user enable --now tokenoia.service",
                     "tokenoia status"]
 # The install from source, on the install page alone. ~/.local/bin joins PATH only at the next login, so the commands
 # right after the install name the tokenoia command in full.
@@ -366,9 +371,26 @@ class DocsPagesTest(unittest.TestCase):
                         "systemctl --user disable --now tokenoia.service"):
             self.assertIn(command, text)
 
-    def test_an_update_gets_the_newest_package(self) -> None:
-        section = self.page("install.md").split("\n## Update\n", 1)[1].split("\n## ", 1)[0]
+    def test_an_install_without_the_ppa(self) -> None:
+        # The system's updates don't bring this one new versions, so the page has to say how to get them.
+        section = self.page("install.md").split("\n### Without the PPA\n", 1)[1].split("\n## ", 1)[0]
         self.assertEqual(_commands(_code_block_with(section, DOWNLOAD_COMMANDS[0])), DOWNLOAD_COMMANDS)
+        self.assertIn("To update it, run both lines again.", section)
+
+    def test_every_file_names_the_same_ppa(self) -> None:
+        # The pages install from the PPA that make ppa-source's last line uploads to.
+        self.assertIn(f"dput {PPA} ", (ROOT / "Makefile").read_text(encoding="utf-8"))
+        for path in (ROOT / "Makefile", README, *sorted(DOCS.glob("*.md"))):
+            text = path.read_text(encoding="utf-8")
+            with self.subTest(file=path.name):
+                self.assertLessEqual(set(re.findall(r"\bppa:[^\s`]+", text)), {PPA})
+                self.assertLessEqual(set(re.findall(r"https://launchpad\.net/~[^\s)]*", text)), {PPA_PAGE})
+
+    def test_an_update_comes_with_the_systems(self) -> None:
+        section = self.page("install.md").split("\n## Update\n", 1)[1].split("\n## ", 1)[0]
+        self.assertEqual(_commands(_code_block_with(section, "sudo apt update")),
+                         [f"sudo apt update && {PPA_COMMANDS[1]}"])
+        self.assertIn("](#without-the-ppa)", section)
         # Plasma's settings window has an "About" page for every widget, with the version from its metadata.json.
         self.assertIn('choose "Configure Tokenoia…", then "About"', section)
 
@@ -389,6 +411,11 @@ class DocsPagesTest(unittest.TestCase):
         section = text.split("\n## Check that it works\n", 1)[1].split("\n## ", 1)[0]
         self.assertIn("systemctl --user status tokenoia", section)
         self.assertIn(f"`{waiting}`", section)
+
+    def test_uninstall_removes_the_ppa_too(self) -> None:
+        section = self.page("install.md").split("\n## Uninstall\n", 1)[1].split("\n## ", 1)[0]
+        commands = _commands(_code_block_with(section, "sudo apt remove tokenoia"))
+        self.assertEqual(commands[-1], f"sudo add-apt-repository --remove {PPA}")
 
     def test_uninstall_names_the_dashboards_cache(self) -> None:
         # The dashboard names its app "tokenoia", with no organization (dashboard/app.py), so Qt keeps its QML cache in

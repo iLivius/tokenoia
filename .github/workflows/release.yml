@@ -2,8 +2,8 @@ name: Release
 
 # A version tag, such as v0.2.1, makes a draft release: the package that CI built and tested on main, and notes from
 # debian/changelog. Only people who can change the repository see a draft. One of them reads it and publishes it; until
-# then, the README's download link gives the release before. A release made on GitHub's site instead, with a new tag,
-# gets the package here if it has none. docs/development.md has the steps.
+# then, the install page's download link gives the release before. A release made on GitHub's site instead, with a new
+# tag, gets the package here if it has none. docs/development.md has the steps.
 on:
   push:
     tags: ["v*"]

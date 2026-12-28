@@ -263,8 +263,8 @@ class DraftReleaseTest(unittest.TestCase):
         self.assertRegex((self.folder / "notes.md").read_text(),
                          r"\A- The first point, which goes on in a second line\.\n- The second point\.\n\n"
                          r"[^\n]+\(https://ilivius\.github\.io/tokenoia/install/\)\.\n\Z")
-        # The name that the README's download link ends with.
-        self.assertIn("/releases/latest/download/tokenoia.deb ", (REPO / "README.md").read_text())
+        # The name that the install page's download link ends with.
+        self.assertIn("/releases/latest/download/tokenoia.deb ", (REPO / "docs" / "install.md").read_text())
 
     def test_no_release_without_a_passed_ci_run_on_main(self):
         self.write("conclusion", "failure\n")
