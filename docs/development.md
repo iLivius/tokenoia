@@ -54,7 +54,9 @@ dpkg-buildpackage --build=binary --no-sign --post-clean  # the package, in the f
 
 The package never turns the service on, and an update restarts it only in accounts where it runs (`debian/tokenoia.postinst`). `make install` is for packages: it takes `PREFIX` and `DESTDIR`, and nothing uninstalls what it installs.
 
-The version is written in `src/tokenoia/__init__.py`, and again in `pyproject.toml`, the `metadata.json` of the widget and of the GNOME Shell extension, the top entry of `debian/changelog`, and the package's file name in the README and on the install page. The unit tests fail when one of them differs.
+The version is written in `src/tokenoia/__init__.py`, and again in `pyproject.toml`, the `metadata.json` of the widget and of the GNOME Shell extension, and the top entry of `debian/changelog`. The unit tests fail when one of them differs.
+
+Every release on GitHub needs the package attached as `tokenoia.deb`, without the version in the file's name. The README and the install page download it through GitHub's link to the newest release, which only works while the file has the same name in each one.
 
 ## CI
 

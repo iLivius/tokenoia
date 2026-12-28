@@ -20,14 +20,17 @@ Tokenoia looks for `claude` and `codex` on PATH, in the editors' extension folde
 !!! note "Coming from v0.1.0, or from any install from source?"
     Remove that copy first: run `make uninstall-user` in your clone, the `tokenoia` folder that `git clone` made, then go on in a new terminal. Otherwise the copy in your home folder runs instead of the package's, and the package's updates change nothing. Your settings and history stay.
 
-Download [`tokenoia_0.2.0_all.deb`](https://github.com/iLivius/tokenoia/releases/download/v0.2.0/tokenoia_0.2.0_all.deb) from the [releases page](https://github.com/iLivius/tokenoia/releases). Then, in the folder it went to:
+In a terminal:
 
 ```sh
-sudo apt install ./tokenoia_0.2.0_all.deb       # Tokenoia, and what it needs from Ubuntu
+wget -O tokenoia.deb https://github.com/iLivius/tokenoia/releases/latest/download/tokenoia.deb
+sudo apt install ./tokenoia.deb                 # Tokenoia, and what it needs from Ubuntu
 tokenoia login claude                           # sign in to Claude Code, if it isn't yet
 systemctl --user enable --now tokenoia.service  # start the service now, and at every login
 tokenoia status                                 # a minute later: the limits (again if there's no data yet)
 ```
+
+The first command downloads the newest release's package into the folder you are in. Once it's installed, you can delete the file. To download it with your browser, or to get one particular version, go to the [releases page](https://github.com/iLivius/tokenoia/releases).
 
 `apt` may end with the notice "Download is performed unsandboxed as root", because its own user can't read your home folder. The package is installed all the same.
 
@@ -62,7 +65,14 @@ The extension is made for GNOME Shell 50, the version in Ubuntu 26.04. GNOME She
 
 ## Update
 
-Ubuntu's own updates don't include Tokenoia. Download the newer package from the [releases page](https://github.com/iLivius/tokenoia/releases), and install it as you did the first one. It restarts the service in every account where it runs.
+Ubuntu's own updates don't include Tokenoia. To update it, run the first two commands again:
+
+```sh
+wget -O tokenoia.deb https://github.com/iLivius/tokenoia/releases/latest/download/tokenoia.deb
+sudo apt install ./tokenoia.deb
+```
+
+If you have the newest version already, `apt` says so and changes nothing. An update restarts the service in every account where it runs.
 
 Close an open dashboard and open it again: until then it runs the old version. The Plasma widget and the GNOME Shell extension reload at your next login: log out and back in.
 

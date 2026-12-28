@@ -26,14 +26,17 @@ Tokenoia shows how much of your Claude Code and Codex usage limits you've used, 
 
 ## Quick start
 
-On Ubuntu or Kubuntu 26.04, with Claude Code installed, and Codex if you use it ([what Tokenoia needs](docs/install.md#prerequisites)), download [`tokenoia_0.2.0_all.deb`](https://github.com/iLivius/tokenoia/releases/download/v0.2.0/tokenoia_0.2.0_all.deb) from the [releases page](https://github.com/iLivius/tokenoia/releases). Then, in the folder it went to:
+On Ubuntu or Kubuntu 26.04, with Claude Code installed, and Codex if you use it ([what Tokenoia needs](docs/install.md#prerequisites)):
 
 ```sh
-sudo apt install ./tokenoia_0.2.0_all.deb       # Tokenoia, and what it needs from Ubuntu
+wget -O tokenoia.deb https://github.com/iLivius/tokenoia/releases/latest/download/tokenoia.deb
+sudo apt install ./tokenoia.deb                 # Tokenoia, and what it needs from Ubuntu
 tokenoia login claude                           # sign in to Claude Code, if it isn't yet
 systemctl --user enable --now tokenoia.service  # start the service now, and at every login
 tokenoia status                                 # a minute later: the limits (again if there's no data yet)
 ```
+
+The first command downloads the newest release. To update, run the first two again.
 
 Coming from v0.1.0, or from any install from source? First run `make uninstall-user` in your clone, or the old copy runs instead of the package's ([more](docs/install.md#install-the-package)). To install from source instead, see [From source](docs/install.md#from-source).
 

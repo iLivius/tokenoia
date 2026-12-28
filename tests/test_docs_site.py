@@ -12,7 +12,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-import tokenoia
 from tokenoia import config as tokenoia_config
 from tokenoia.cli import format_status, main
 from tokenoia.dashboard import requirements
@@ -52,12 +51,14 @@ NAV = [
     ("Troubleshooting", "troubleshooting.md"),
     ("Development", "development.md"),
 ]
-# This version's package, and the page that offers it. The release of version 0.2.0 has the tag v0.2.0.
-PACKAGE = f"tokenoia_{tokenoia.__version__}_all.deb"
-RELEASES_URL = "https://github.com/iLivius/tokenoia/releases"
+# Getting the newest release's package, for an install and for an update. Every release has it attached under this one
+# name, so GitHub's link to the newest one never changes. -O replaces an earlier download: without it, wget saves the
+# new file as tokenoia.deb.1, and apt installs the old one again.
+DOWNLOAD_COMMANDS = ["wget -O tokenoia.deb https://github.com/iLivius/tokenoia/releases/latest/download/tokenoia.deb",
+                     "sudo apt install ./tokenoia.deb"]
 # The install, as the install page and the README's quick start give it.
-INSTALL_COMMANDS = [f"sudo apt install ./{PACKAGE}", "tokenoia login claude",
-                    "systemctl --user enable --now tokenoia.service", "tokenoia status"]
+INSTALL_COMMANDS = [*DOWNLOAD_COMMANDS, "tokenoia login claude", "systemctl --user enable --now tokenoia.service",
+                    "tokenoia status"]
 # The install from source, on the install page alone. ~/.local/bin joins PATH only at the next login, so the commands
 # right after the install name the tokenoia command in full.
 SOURCE_COMMANDS = ["git clone https://github.com/iLivius/tokenoia.git", "cd tokenoia", "make install-user",
@@ -347,13 +348,17 @@ class DocsPagesTest(unittest.TestCase):
                         "systemctl --user disable --now tokenoia.service"):
             self.assertIn(command, text)
 
-    def test_the_package_is_this_versions(self) -> None:
-        # Its file name and its address on GitHub hold the version, so every release changes them in both files.
-        for path in (README, DOCS / "install.md"):
+    def test_an_update_gets_the_newest_package(self) -> None:
+        section = self.page("install.md").split("\n## Update\n", 1)[1].split("\n## ", 1)[0]
+        self.assertEqual(_commands(_code_block_with(section, DOWNLOAD_COMMANDS[0])), DOWNLOAD_COMMANDS)
+
+    def test_no_page_names_one_versions_package(self) -> None:
+        # A version in the package's file name or address would be out of date with the next release.
+        for path in (README, *sorted(DOCS.glob("*.md"))):
             text = path.read_text(encoding="utf-8")
             with self.subTest(page=path.name):
-                self.assertIn(f"[`{PACKAGE}`]({RELEASES_URL}/download/v{tokenoia.__version__}/{PACKAGE})", text)
-                self.assertEqual(set(re.findall(r"tokenoia_[^_\s]*_all\.deb", text)), {PACKAGE})
+                self.assertNotRegex(text, r"tokenoia_\d[^\s`]*\.deb")
+                self.assertNotRegex(text, r"/releases/download/")
 
     def test_install_page_says_how_to_check(self) -> None:
         # The line tokenoia status prints for a provider with no reading yet (cli.format_status), as the page quotes it.
