@@ -7,11 +7,11 @@ running.
         QT_QUICK_CONTROLS_STYLE, back once the window has loaded; the first frame, saved as <tmp>/dashboard.png; the app
         id; GLib's event dispatcher; the size the window opens at; the cards and their dials; the dark theme; the
         Transparent theme at 60 %, whose background lets the desktop through; the smallest size, which the content's
-        width follows; ⋮'s menu there, opaque over it and with an edge that shows; Esc, which closes the menu; the menu
-        again, too tall for the window, which menuFits() sees; the transparency popover, opaque too, whose slider takes
-        the arrow keys; Esc, which closes the popover; Activate, which leaves a maximized window maximized and brings a
-        minimized one back; and Esc, which closes the window. The window's settings go to <tmp> too. Exits 0 when every
-        check passes, else 1, with the failures on stdout.
+        width follows; ⋮'s menu there, opaque over it, with an edge that shows and the version at its end; Esc, which
+        closes the menu; the menu again, too tall for the window, which menuFits() sees; the transparency popover,
+        opaque too, whose slider takes the arrow keys; Esc, which closes the popover; Activate, which leaves a maximized
+        window maximized and brings a minimized one back; and Esc, which closes the window. The window's settings go to
+        <tmp> too. Exits 0 when every check passes, else 1, with the failures on stdout.
 
     python3 -I tests/dashboard_probe.py --opening <src> <tmp> [<width> <height>]
         The window opened before the first readings. It prints a line of JSON then and another once they have come: the
@@ -43,7 +43,7 @@ FRAME_CAP_MS = 10_000   # the first frame comes within this
 WATCHDOG_MS = 60_000    # and all the checks within this
 GLASS = "#0e1016"       # the Transparent theme's background (palette.js), opaque: the menus' and the popover's there
 GLASS_ALPHA = 102       # its alpha at 60 % transparency: 40 % of 255
-BIG_FONT_PX = 64        # ⋮'s menu in this font, eleven entries of it, is far taller than the 400 px window
+BIG_FONT_PX = 64        # ⋮'s menu in this font, twelve entries of it, is far taller than the 440 px window
 
 
 def fixture_document() -> str:
@@ -85,6 +85,7 @@ def smoke(tmp: Path) -> int:
         from PySide6.QtGui import QFont, QGuiApplication
         from PySide6.QtTest import QTest
 
+        from tokenoia import __version__
         from tokenoia.dashboard import app
     except ImportError as e:
         if not (e.name or "").startswith(("PySide6", "shiboken6")):
@@ -177,12 +178,12 @@ def smoke(tmp: Path) -> int:
 
         def check_opening_size(self) -> None:
             """The window opens 480 px wide, one card wide, and as tall as the view laid out at that width: at least its
-            400 px minimum and at most 90 % of the screen's free height, as Dashboard.qml rounds it."""
+            440 px minimum and at most 90 % of the screen's free height, as Dashboard.qml rounds it."""
             view = self.window.findChild(QObject, "view")
             if view is None:
                 return   # check_cards says so
             free = self.window.screen().availableGeometry().height()
-            want = (480, max(400, min(math.ceil(view.property("implicitHeight")), math.floor(free * 0.9 + 0.5))))
+            want = (480, max(440, min(math.ceil(view.property("implicitHeight")), math.floor(free * 0.9 + 0.5))))
             got = (self.window.width(), self.window.height())
             self.check(got == want, f"the window opened at {got[0]} × {got[1]}, not {want[0]} × {want[1]}")
 
@@ -213,12 +214,12 @@ def smoke(tmp: Path) -> int:
             alpha = self.window.grabWindow().pixelColor(3, 3).alpha()
             self.check(alpha < 255, "the background is opaque in the Transparent theme at 60 %")
             self.check(abs(alpha - GLASS_ALPHA) <= 1, f"the background's alpha is {alpha} at 60 %, not {GLASS_ALPHA}")
-            self.window.resize(360, 400)
+            self.window.resize(360, 440)
             self.later(300, self.smallest)
 
         def smallest(self) -> None:
-            self.check((self.window.width(), self.window.height()) == (360, 400),
-                       f"the window is {self.window.width()} × {self.window.height()}, not 360 × 400")
+            self.check((self.window.width(), self.window.height()) == (360, 440),
+                       f"the window is {self.window.width()} × {self.window.height()}, not 360 × 440")
             view = self.window.findChild(QObject, "view")
             self.check(view is not None and view.property("width") == 360,
                        f"the content is {view.property('width') if view else None} px wide in a 360 px window")
@@ -242,11 +243,25 @@ def smoke(tmp: Path) -> int:
             self.check(colour.name() == GLASS and colour.alpha() == 255,
                        f"{name}'s background is {colour.name()} at alpha {colour.alpha()}, not {GLASS} at 255")
 
+        def version_shown(self, menu: QObject) -> None:
+            """The menu ends with the version this window runs, as text only: a disabled entry."""
+            line = menu.findChild(QObject, "versionItem")
+            self.check(line is not None, "the menu has no version")
+            if line is None:
+                return
+            self.check(line.property("text") == f"Tokenoia {__version__}",
+                       f"the menu's version line says {line.property('text')!r}, not 'Tokenoia {__version__}'")
+            self.check(line.property("enabled") is False, "the menu's version line can be chosen")
+            bottom = line.mapToScene(QPointF(0, line.property("height"))).y()
+            _, y, _, height = self.scene_rect(menu)
+            self.check(0 <= y + height - bottom <= 10, "the menu doesn't end with the version")
+
         def menu_open(self) -> None:
             menu = self.window.findChild(QObject, "buttonMenu")
             self.check(menu is not None and menu.property("opened") is True, "openMenu() didn't open ⋮'s menu")
-            self.check(call(self.window, "menuFits") is True, "⋮'s menu doesn't fit in the window at 360 × 400")
+            self.check(call(self.window, "menuFits") is True, "⋮'s menu doesn't fit in the window at 360 × 440")
             if menu is not None:
+                self.version_shown(menu)
                 self.opaque_glass(menu, "the menu")
                 x, y, _, height = self.scene_rect(menu)
                 ratio = self.window.devicePixelRatio()
@@ -292,14 +307,14 @@ def smoke(tmp: Path) -> int:
             self.later(200, self.popover_open)
 
         def popover_open(self) -> None:
-            """The popover, in the middle of the window at 360 × 400 and opaque over it. Its slider has the keys: Right
+            """The popover, in the middle of the window at 360 × 440 and opaque over it. Its slider has the keys: Right
             moves it a step, 5 %, and the bridge takes the value."""
             popover = self.window.findChild(QObject, "transparencyPopup")
             self.check(popover.property("opened") is True, "the transparency popover didn't open")
             x, y, width, height = self.scene_rect(popover)
             self.check(x >= -0.5 and y >= -0.5 and x + width <= self.window.width() + 0.5
                        and y + height <= self.window.height() + 0.5,
-                       "the transparency popover doesn't fit in the window at 360 × 400")
+                       "the transparency popover doesn't fit in the window at 360 × 440")
             middle = (x + width / 2, y + height / 2)
             self.check(abs(middle[0] - self.window.width() / 2) <= 1 and abs(middle[1] - self.window.height() / 2) <= 1,
                        f"the transparency popover's middle is at {middle[0]:g}, {middle[1]:g}, not the window's")

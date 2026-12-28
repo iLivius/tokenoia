@@ -711,3 +711,6 @@ The user often runs Tokenoia on both machines at once, with the same accounts. E
 
 **By Claude, from the .deb package, 2026-12-23 (the user can override it)**
 - An update restarts the service only for the users it runs for. The package asks each logged-in user's systemd itself, not through Ubuntu's `deb-systemd-invoke --user restart`: with several users logged in, that also starts the service for one who never turned it on (init-system-helpers 1.69) (7.10).
+
+**From the user, the version and the docs' pictures, 2026-12-28 (the user asked for both; how is Claude's, and the user can override it)**
+- The dashboard's menu ends with the version it runs, "Tokenoia 0.2.0", in grey; one left open over an update still shows the old version, which it runs. There is no About window, and no version in `config.toml`, which holds the user's settings. The smallest window is 440 px high instead of 400, so the whole menu still fits (7.7.6).

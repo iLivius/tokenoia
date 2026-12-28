@@ -72,7 +72,7 @@ wget -O tokenoia.deb https://github.com/iLivius/tokenoia/releases/latest/downloa
 sudo apt install ./tokenoia.deb
 ```
 
-If you have the newest version already, `apt` says so and changes nothing. An update restarts the service in every account where it runs.
+If you have the newest version already, `apt` says so and changes nothing. `tokenoia --version` prints the version you have. An update restarts the service in every account where it runs.
 
 Close an open dashboard and open it again: until then it runs the old version. The Plasma widget and the GNOME Shell extension reload at your next login: log out and back in.
 

@@ -82,7 +82,7 @@ The dashboard shows the data the service saved last, greyed, with its age, under
 
 ### Look, theme and transparency
 
-The ⋮ button and a right click open the same menu: Look (Cockpit or Bars), Theme (System, Light, Dark or Transparent), "Transparency…", "Refresh", and "Configure Tokenoia…", which opens `config.toml` as the tray's "Settings…" does.
+The ⋮ button and a right click open the same menu: Look (Cockpit or Bars), Theme (System, Light, Dark or Transparent), "Transparency…", "Refresh", and "Configure Tokenoia…", which opens `config.toml` as the tray's "Settings…" does. The menu's last line is the version of Tokenoia that the dashboard runs.
 
 "Transparency…" opens a slider from 0 to 90 %, and moving it switches to the Transparent theme. From 70 % up, the text gets a soft shadow. Nothing is blurred behind the dashboard, and its title bar stays opaque.
 
