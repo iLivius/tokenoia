@@ -1,7 +1,8 @@
 // The dashboard's menu, with the widget's entries (FullView.qml): the look and the theme to choose, the way to the
-// transparency popover, Refresh, and the way to the settings file. Dashboard.qml makes two, one under ⋮ and one at a
-// right click. It is a Qt Quick menu drawn in the window (Popup.Item): Qt 6.10 has no native menus for Qt Quick on
-// GNOME. It closes after a choice, on Esc, on a press outside (as Dashboard.qml sets) and when the window loses focus.
+// transparency popover, Refresh, and the way to the settings file; then the version. Dashboard.qml makes two, one under
+// ⋮ and one at a right click. It is a Qt Quick menu drawn in the window (Popup.Item): Qt 6.10 has no native menus for
+// Qt Quick on GNOME. It closes after a choice, on Esc, on a press outside (as Dashboard.qml sets) and when the window
+// loses focus.
 import QtQuick
 import QtQuick.Controls
 
@@ -118,5 +119,12 @@ Menu {
     MenuItem {
         text: "Configure Tokenoia…"
         onTriggered: menu.afterClose = () => menu.configureChosen()
+    }
+    Line {}
+    // The version this window runs, which app.py sets: one left open over an update still runs the version before.
+    MenuItem {
+        objectName: "versionItem"
+        text: "Tokenoia " + Qt.application.version
+        enabled: false
     }
 }

@@ -10,11 +10,13 @@ The widget comes with Tokenoia's package (see [Install](install.md)). From sourc
 
 Right-click the panel, choose "Add Widgets…", then Tokenoia. The widget shows each provider's letter, C for Claude and X for Codex, and a small dial for each of its main windows (5-hour, weekly or monthly), plus any other window once it passes the first threshold. In the Bars look, each gets a short bar with its percentage.
 
-![The panel readout: Claude's and Codex's letters, each with a small dial for the 5-hour and the weekly window](assets/panel.png){ width="210" }
+![The panel readout: Claude's and Codex's letters, each with a small dial for the 5-hour and the weekly window](assets/panel.png#gh-dark-mode-only){ width="210" }
+![The panel readout: Claude's and Codex's letters, each with a small dial for the 5-hour and the weekly window](assets/panel-light.png#gh-light-mode-only){ width="210" }
 
 Click it to open the popup: a card per provider, with each window's use, reset time and countdown, then your reset credits and offers.
 
-![The popup in the Cockpit look](assets/popup-cockpit.png){ width="442" }
+![The popup in the Cockpit look](assets/popup-cockpit.png#gh-dark-mode-only){ width="442" }
+![The popup in the Cockpit look](assets/popup-cockpit-light.png#gh-light-mode-only){ width="442" }
 
 ### On the desktop
 
@@ -30,7 +32,8 @@ The same widget works on the desktop. Right-click the desktop, choose "Add Widge
 
 Change them from the widget's right-click menu, from its ⋮ menu, or under "Configure Tokenoia…".
 
-![The popup in the Bars look](assets/popup-bars.png){ width="442" }
+![The popup in the Bars look](assets/popup-bars.png#gh-dark-mode-only){ width="442" }
+![The popup in the Bars look](assets/popup-bars-light.png#gh-light-mode-only){ width="442" }
 
 In the Transparent theme, a click on the panel widget opens Tokenoia's own frameless popup, so the slider truly sets how see-through it is; there is no blur behind it. System, Light and Dark use Plasma's popup. From 70 % up, the text on Tokenoia's own background, on the desktop and in that popup, gets a soft shadow, so it stays readable.
 
@@ -50,7 +53,8 @@ The item sits in the tray. A click opens its menu, and a middle click opens the 
 
 With Tokenoia's own GNOME Shell extension turned on (see [Install](install.md#the-gnome-shell-extension)), the top bar shows what the KDE widget shows [in the panel](#in-the-panel): each provider's letter, and a small dial for each of its main windows, plus any other window once it passes the first threshold. When Tokenoia can't read a provider, its dials turn grey and keep the last numbers; a `–` in their place means there are none to show. A click on the dials opens the [dashboard](#the-dashboard), or brings it to the front, and a right click opens the menu. A touch opens the menu too, and so do Space and Return when the top bar has the keyboard focus. Meanwhile the tray item steps aside, so the top bar shows Tokenoia once. While Tokenoia isn't running, a plain icon takes the dials' place.
 
-![GNOME's top bar with a letter and two small dials each for Claude and Codex, and the dashboard open under them with the same numbers](assets/gnome.png){ width="514" }
+![GNOME's top bar with a letter and two small dials each for Claude and Codex, and the dashboard open under them with the same numbers](assets/gnome.png#gh-dark-mode-only){ width="514" }
+![GNOME's top bar with a letter and two small dials each for Claude and Codex, and the dashboard open under them with the same numbers](assets/gnome-light.png#gh-light-mode-only){ width="514" }
 
 Without it, the top bar shows a label, like `C 34% · X 22%`: each provider's letter and the fullest of its windows in the menu. Here 34 % of Claude's fullest window is used, and 22 % of Codex's. A `–` in place of a number means there is no fresh number for that provider: Tokenoia is waiting for its first reading, or can't read it now. The label comes from Ubuntu's AppIndicators extension, which decides what a click does: a single click opens the menu, as it does for every app, and a double click or a middle click opens the dashboard, as "Open dashboard" does. Without either extension, Tokenoia sends one "No tray found" notification, and you open the dashboard from the app grid instead.
 
@@ -82,7 +86,7 @@ The dashboard shows the data the service saved last, greyed, with its age, under
 
 ### Look, theme and transparency
 
-The ⋮ button and a right click open the same menu: Look (Cockpit or Bars), Theme (System, Light, Dark or Transparent), "Transparency…", "Refresh", and "Configure Tokenoia…", which opens `config.toml` as the tray's "Settings…" does.
+The ⋮ button and a right click open the same menu: Look (Cockpit or Bars), Theme (System, Light, Dark or Transparent), "Transparency…", "Refresh", and "Configure Tokenoia…", which opens `config.toml` as the tray's "Settings…" does. The menu's last line is the version of Tokenoia that the dashboard runs.
 
 "Transparency…" opens a slider from 0 to 90 %, and moving it switches to the Transparent theme. From 70 % up, the text gets a soft shadow. Nothing is blurred behind the dashboard, and its title bar stays opaque.
 

@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/assets/banner.svg" alt="Tokenoia: Claude and Codex usage limits on the Linux desktop" width="100%"></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner.svg"><img src="docs/assets/banner-light.svg" alt="Tokenoia: Claude and Codex usage limits on the Linux desktop" width="100%"></picture></p>
 
 <p align="center">
   <a href="https://github.com/iLivius/tokenoia/actions/workflows/ci.yml"><img src="https://github.com/iLivius/tokenoia/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -22,7 +22,7 @@ Tokenoia shows how much of your Claude Code and Codex usage limits you've used, 
 
 | KDE Plasma: the widget's popup | GNOME: the dials, and the dashboard they open |
 |:---:|:---:|
-| <img src="docs/assets/popup-cockpit.png" alt="The popup in the Cockpit look: a dial per window for Claude and Codex, their reset times, and the reset credits and offers" width="407"> | <img src="docs/assets/gnome.png" alt="GNOME's top bar with a letter and two small dials each for Claude and Codex, and the dashboard open under them with the same numbers" width="334"> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/popup-cockpit.png"><img src="docs/assets/popup-cockpit-light.png" alt="The popup in the Cockpit look: a dial per window for Claude and Codex, their reset times, and the reset credits and offers" width="407"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/gnome.png"><img src="docs/assets/gnome-light.png" alt="GNOME's top bar with a letter and two small dials each for Claude and Codex, and the dashboard open under them with the same numbers" width="334"></picture> |
 
 ## Quick start
 

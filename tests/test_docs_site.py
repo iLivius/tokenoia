@@ -1,5 +1,6 @@
 """The documentation site: mkdocs.yml, the Cockpit colours in extra.css and the pages. Reads the files as text, so it
 runs without MkDocs; make docs-check builds the site when MkDocs is installed."""
+import importlib.util
 import io
 import os
 import re
@@ -68,6 +69,14 @@ SOURCE_COMMANDS = ["git clone https://github.com/iLivius/tokenoia.git", "cd toke
 SITE_URL = "https://ilivius.github.io/tokenoia/"
 # A Markdown link or image target: ](target) or ](target "title").
 _LINK = re.compile(r'\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
+# The pictures in the widget's own colours come twice: under this name for dark pages, and as NAME-light for light ones.
+THEMED_PICTURES = ["banner.svg", "gnome.png", "panel.png", "popup-bars.png", "popup-cockpit.png"]
+# And these once: the desktop's is the Transparent theme over a wallpaper, and the logo is a dark dial everywhere.
+OTHER_PICTURES = ["desktop.png", "logo.svg"]
+# The marks that say which pages a picture is for. The site's theme and GitHub both hide the one that doesn't fit.
+DARK_PAGES, LIGHT_PAGES = "gh-dark-mode-only", "gh-light-mode-only"
+# A picture on a docs page: ![text](assets/name#mark){ size }.
+_PICTURE = re.compile(r"!\[([^\]]*)\]\(assets/([^)#\s]+)(?:#([^)\s]*))?\)(\{[^}\n]*\})?")
 # One nav entry per line: "  - Title: file.md".
 _NAV_LINE = re.compile(r"^[ \t]*-[ \t]+([^:\n]+):[ \t]+(\S+\.md)[ \t]*$", re.MULTILINE)
 # An apt install, inline or in a code block, up to its closing backtick or the end of its line.
@@ -121,6 +130,12 @@ def _png_size(path: Path) -> tuple[int, int]:
     return struct.unpack(">II", head[16:24])
 
 
+def _light(name: str) -> str:
+    """The light version of a picture: panel.png's is panel-light.png."""
+    stem, suffix = name.rsplit(".", 1)
+    return f"{stem}-light.{suffix}"
+
+
 def _code_block_with(text: str, needle: str) -> str:
     """The first fenced code block that contains needle."""
     for block in re.findall(r"```[^\n]*\n(.*?)```", text, re.DOTALL):
@@ -135,8 +150,8 @@ def _commands(block: str) -> list[str]:
 
 
 def _relative_targets(text: str) -> list[str]:
-    """Link, image and src targets that point into the repository: no scheme, no same-page anchor."""
-    targets = _LINK.findall(text) + re.findall(r'\bsrc="([^"]+)"', text)
+    """Link, image, src and srcset targets that point into the repository: no scheme, no same-page anchor."""
+    targets = _LINK.findall(text) + re.findall(r'\bsrc(?:set)?="([^"]+)"', text)
     return [t for t in targets if not re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", t) and not t.startswith("#")]
 
 
@@ -650,8 +665,68 @@ class DocsPicturesTest(unittest.TestCase):
         self.assertLessEqual(_png_size(ASSETS / "panel.png")[1], 64)
         self.assertGreaterEqual(_png_size(ASSETS / "desktop.png")[0], 600)
 
+    def test_pictures_come_in_dark_and_light(self) -> None:
+        both = [version for name in THEMED_PICTURES for version in (name, _light(name))]
+        self.assertEqual(sorted(p.name for p in ASSETS.iterdir() if p.suffix in (".png", ".svg")),
+                         sorted(both + OTHER_PICTURES))
+        for name in THEMED_PICTURES:
+            if name.endswith(".png"):
+                with self.subTest(picture=name):
+                    self.assertEqual(_png_size(ASSETS / _light(name)), _png_size(ASSETS / name))
+                    self.assertNotEqual((ASSETS / _light(name)).read_bytes(), (ASSETS / name).read_bytes())
+
+    def test_pages_show_the_picture_that_fits(self) -> None:
+        shown = set()
+        for page in sorted(DOCS.glob("*.md")):
+            pictures = _PICTURE.findall(page.read_text(encoding="utf-8"))
+            with self.subTest(page=page.name):
+                dark = [(name, text, size) for text, name, mark, size in pictures if mark == DARK_PAGES]
+                light = [(name, text, size) for text, name, mark, size in pictures if mark == LIGHT_PAGES]
+                self.assertEqual(light, [(_light(name), text, size) for name, text, size in dark])
+                self.assertEqual({name for name, _, _ in dark} - set(THEMED_PICTURES), set())
+                # A picture on its own suits both kinds of page.
+                self.assertEqual({name for _, name, mark, _ in pictures if mark not in (DARK_PAGES, LIGHT_PAGES)}
+                                 - set(OTHER_PICTURES), set())
+                shown.update(name for name, _, _ in dark)
+        self.assertEqual(shown, set(THEMED_PICTURES))
+
+    def test_the_theme_knows_the_marks(self) -> None:
+        spec = importlib.util.find_spec("material")
+        if spec is None or spec.origin is None:
+            self.skipTest("Material for MkDocs isn't installed")
+        styles = Path(spec.origin).parent / "templates" / "assets" / "stylesheets"
+        css = "".join(path.read_text(encoding="utf-8") for path in sorted(styles.glob("*.css")))
+        for scheme, name in SCHEMES.items():
+            hidden = {"light": DARK_PAGES, "dark": LIGHT_PAGES}[name]
+            with self.subTest(scheme=scheme):
+                self.assertRegex(css, rf'\[data-md-color-scheme="?{scheme}"?\] img\[src\$="#{hidden}"\][^{{}}]*'
+                                      r"\{display:none\}")
+
+    def test_the_readme_shows_the_picture_that_fits(self) -> None:
+        # GitHub swaps the pictures of a <picture> with the reader's theme there.
+        text = README.read_text(encoding="utf-8")
+        pictures = re.findall(r'<picture><source media="\(prefers-color-scheme: dark\)" srcset="docs/assets/([^"]+)">'
+                              r'<img src="docs/assets/([^"]+)" alt="[^"]+" width="[^"]+"></picture>', text)
+        self.assertEqual([dark for dark, _ in pictures], ["banner.svg", "popup-cockpit.png", "gnome.png"])
+        self.assertEqual([light for _, light in pictures], [_light(dark) for dark, _ in pictures])
+        self.assertEqual(len(re.findall(r"docs/assets/", text)), 2 * len(pictures))
+
+    def test_the_light_banner_is_the_banner_in_light_colours(self) -> None:
+        # Only the card, its edge and the words change: the logo's mark is the same on both, and so is its flicker.
+        dark, light = _palette("dark"), _palette("light")
+        colours = {"#0e1016": light["bg"], **{dark[key]: light[key] for key in ("tr", "tx", "mu")}}
+
+        def parts(path: Path) -> list[tuple[str, dict[str, str], str]]:
+            root = ET.fromstring(path.read_text(encoding="utf-8"))
+            return [(element.tag.rsplit("}", 1)[-1], dict(element.attrib), element.text or "") for element in root.iter()]
+
+        want = [(tag, {key: colours.get(value, value) for key, value in attributes.items()}
+                 if tag in ("rect", "text") else attributes, text) for tag, attributes, text in parts(BANNER)]
+        self.assertEqual(parts(ASSETS / _light(BANNER.name)), want)
+        self.assertNotEqual(want, parts(BANNER))
+
     def test_svgs_are_self_contained(self) -> None:
-        for name in ("banner.svg", "logo.svg"):
+        for name in ("banner.svg", _light("banner.svg"), "logo.svg"):
             self.assertTrue((ASSETS / name).is_file(), name)
             text = (ASSETS / name).read_text(encoding="utf-8")
             tags = {element.tag.rsplit("}", 1)[-1] for element in ET.fromstring(text).iter()}

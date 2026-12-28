@@ -25,8 +25,9 @@ ApplicationWindow {
 
     visible: false
     title: "Tokenoia"
+    // The smallest size still holds ⋮'s menu whole, under its button (menuFits).
     minimumWidth: 360
-    minimumHeight: 400
+    minimumHeight: 440
     // Clear, under a background in the theme's colour: a window's surface keeps the format it was made with, so it is
     // see-through from the start, and the Transparent theme can come and go.
     color: "transparent"

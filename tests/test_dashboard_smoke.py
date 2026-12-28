@@ -122,14 +122,14 @@ class DashboardSmokeTest(unittest.TestCase):
         return lines
 
     def test_the_window_grows_to_the_first_readings(self):
-        # Opened before them it is at its least height, 400 px. Once they are in it is as tall as they need, up to 90 %
+        # Opened before them it is at its least height, 440 px. Once they are in it is as tall as they need, up to 90 %
         # of the screen it is on, not of a taller one beside it.
         require_qt(self)
         for laptop, tall in (((1920, 1080), None), ((1366, 768), 691)):
             with self.subTest(laptop=laptop):
                 waiting, read = self.open_before_the_readings(laptop)
-                self.assertLess(waiting["content"], 400)
-                self.assertEqual(waiting["size"], [480, 400])
+                self.assertLess(waiting["content"], 440)
+                self.assertEqual(waiting["size"], [480, 440])
                 self.assertGreater(read["content"], 691)
                 self.assertEqual(read["size"], [480, tall or read["content"]])
 
@@ -139,8 +139,8 @@ class DashboardSmokeTest(unittest.TestCase):
         self.assertGreater(read["content"], 500)
         self.assertEqual(read["size"], [700, 500])
         # One made wider only still grows, as the readings need the height.
-        _, read = self.open_before_the_readings((1920, 1080), "600", "400")
-        self.assertGreater(read["content"], 400)
+        _, read = self.open_before_the_readings((1920, 1080), "600", "440")
+        self.assertGreater(read["content"], 440)
         self.assertEqual(read["size"], [600, read["content"]])
 
 
