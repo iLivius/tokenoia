@@ -714,3 +714,4 @@ The user often runs Tokenoia on both machines at once, with the same accounts. E
 
 **From the user, the version and the docs' pictures, 2026-12-28 (the user asked for both; how is Claude's, and the user can override it)**
 - The dashboard's menu ends with the version it runs, "Tokenoia 0.2.0", in grey; one left open over an update still shows the old version, which it runs. There is no About window, and no version in `config.toml`, which holds the user's settings. The smallest window is 440 px high instead of 400, so the whole menu still fits (7.7.6).
+- On the docs site and in the README, a picture in the widget's colours comes in its Dark and its Light theme, and readers see the one that fits their page. The desktop widget's picture is the same in both: it shows the Transparent theme over a wallpaper.

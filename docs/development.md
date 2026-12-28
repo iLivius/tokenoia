@@ -39,7 +39,14 @@ make docs-check         # build it strictly, so a broken link or a missing page 
 make docs-images        # render the widget pictures from the sample view
 ```
 
-Without MkDocs, `make docs-check` prints the hint and passes; with `DOCS_STRICT=1`, as in CI, it fails. `make docs-images` needs the Qt packages above. It doesn't make `docs/assets/gnome.png`, which is a screenshot of GNOME Shell with the same sample numbers.
+Without MkDocs, `make docs-check` prints the hint and passes; with `DOCS_STRICT=1`, as in CI, it fails. `make docs-images` needs the Qt packages above. It doesn't make `docs/assets/gnome.png` and `gnome-light.png`, which are screenshots of GNOME Shell with the same sample numbers.
+
+A picture in the widget's colours comes twice: `NAME.png` for dark pages and `NAME-light.png` for light ones. A page has both, one under the other, each with a mark that the site and GitHub understand, so readers see the one that fits:
+
+```md
+![The panel readout](assets/panel.png#gh-dark-mode-only){ width="210" }
+![The panel readout](assets/panel-light.png#gh-light-mode-only){ width="210" }
+```
 
 Each push to `main` publishes the site to [ilivius.github.io/tokenoia](https://ilivius.github.io/tokenoia/), built the same way: strictly, with Ubuntu's MkDocs packages (`.github/workflows/docs.yml`).
 

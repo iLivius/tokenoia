@@ -1,5 +1,6 @@
-// The popup pictures for the docs, docs/assets/popup-cockpit.png and popup-bars.png: the popup's cards, list and legend
-// in the Dark theme, built from the widget's own parts and the sample view. make docs-images runs this file and
+// The popup pictures for the docs: docs/assets/popup-cockpit.png and popup-bars.png in the Dark theme, for dark pages,
+// and popup-cockpit-light.png and popup-bars-light.png in the Light theme, for light ones. They show the popup's cards,
+// list and legend, built from the widget's own parts and the sample view. make docs-images runs this file and
 // make test-qml never does; it checks nothing, it only takes the pictures.
 pragma ComponentBehavior: Bound
 
@@ -18,7 +19,9 @@ Item {
     property var view: null
     // The clock the sample was made for, so countdowns and pace marks come out the same at every run.
     readonly property real nowMs: Format.parseIso("2026-11-28T10:04:00Z")
-    readonly property var pal: Palette.resolve("dark", true, 0)
+    // The theme drawn now: "dark" or "light".
+    property string theme: "dark"
+    readonly property var pal: Palette.resolve(theme, false, 0)
 
     Component.onCompleted: {
         const request = new XMLHttpRequest()
@@ -42,14 +45,14 @@ Item {
                 width: frame.width * 2
                 height: frame.height * 2
 
-                // The popup on the docs' page colour, so the picture's edges melt into the page.
+                // The popup on the docs' page colour in that theme, so the picture's edges melt into the page.
                 Rectangle {
                     id: frame
                     scale: 2
                     transformOrigin: Item.TopLeft
                     width: popup.width + 32
                     height: popup.height + 32
-                    color: "#0e1016"
+                    color: rootItem.theme === "dark" ? "#0e1016" : rootItem.pal.bg
 
                     Rectangle {
                         id: popup
@@ -109,10 +112,15 @@ Item {
             grabImage(item).save(path)
         }
 
-        function test_popups() {
+        function test_popups_data() {
+            return [{tag: "dark", suffix: ""}, {tag: "light", suffix: "-light"}]
+        }
+
+        function test_popups(data) {
+            rootItem.theme = data.tag
             wait(300)
-            save(shots.itemAt(0), "popup-cockpit.png")
-            save(shots.itemAt(1), "popup-bars.png")
+            save(shots.itemAt(0), "popup-cockpit" + data.suffix + ".png")
+            save(shots.itemAt(1), "popup-bars" + data.suffix + ".png")
         }
     }
 }
