@@ -1,0 +1,79 @@
+name: Release
+
+# A version tag, such as v0.2.1, makes a draft release: the package that CI built and tested on main, and notes from
+# debian/changelog. Only people who can change the repository see a draft. One of them reads it and publishes it; until
+# then, the README's download link gives the release before. A release made on GitHub's site instead, with a new tag,
+# gets the package here if it has none. docs/development.md has the steps.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    # A tag can come right after its merge: the job then waits for CI, whose own jobs end after 30 minutes at most.
+    timeout-minutes: 45
+    # GitHub has no permission for releases alone: this one covers the code too. So no pull request starts this
+    # workflow, and it runs neither the project's code nor an action, only GitHub's own gh.
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Wait until CI has passed on main
+        run: |
+          run=$(gh run list --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" \
+            --json databaseId --jq '.[0].databaseId // empty')
+          if [ -z "$run" ]; then
+            echo "::error::CI hasn't run on main for this commit. A version tag belongs on main's newest merge."
+            exit 1
+          fi
+          until [ "$(gh run view "$run" --json status --jq .status)" = completed ]; do sleep 20; done
+          if [ "$(gh run view "$run" --json conclusion --jq .conclusion)" != success ]; then
+            echo "::error::CI didn't pass on main for this commit."
+            exit 1
+          fi
+          echo "CI_RUN=$run" >> "$GITHUB_ENV"
+      # CI keeps the package as it is, in no zip, whatever the address says: the checksum is the file's own.
+      - name: Take the package from that run
+        run: |
+          read -r url digest <<< "$(gh api "repos/$GH_REPO/actions/runs/$CI_RUN/artifacts" \
+            --jq '.artifacts[] | select(.name | endswith("_all.deb")) | "\(.archive_download_url) \(.digest)"')"
+          gh api "${url:?CI kept no package for this commit}" > tokenoia.deb
+          sha256sum --check <<< "${digest#sha256:}  tokenoia.deb"
+          version=$(dpkg-deb --field tokenoia.deb Version)
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::The tag is $TAG, but the package is version $version."
+            exit 1
+          fi
+      # The changelog's newest entry, with each point on one line, as GitHub would keep the changelog's line breaks.
+      - name: Write the notes
+        run: |
+          gh api "repos/$GH_REPO/contents/debian/changelog?ref=$GITHUB_SHA" \
+            -H "Accept: application/vnd.github.raw" > changelog
+          awk '/^ -- / {exit}
+            /^  \* / {printf "%s- %s", newline, substr($0, 5); newline = "\n"}
+            /^    / {printf " %s", substr($0, 5)}
+            END {print "\n"}' changelog > notes.md
+          page=https://ilivius.github.io/tokenoia/install/
+          echo "To install or update Tokenoia, see the [install page]($page)." >> notes.md
+      # A version tagged again, on another commit, may have a draft already: that gets this package instead of its old
+      # one. A published release never changes, unless it has no package.
+      - name: Make the draft
+        run: |
+          if release=$(gh release view "$TAG" --json isDraft,assets --jq '.isDraft, .assets[].name'); then
+            if grep -qx true <<< "$release" || ! grep -qx tokenoia.deb <<< "$release"; then
+              gh release upload "$TAG" tokenoia.deb --clobber
+            fi
+          else
+            gh release create "$TAG" tokenoia.deb --draft --verify-tag --title "Tokenoia $TAG" --notes-file notes.md
+          fi

@@ -63,7 +63,23 @@ The package never turns the service on, and an update restarts it only in accoun
 
 The version is written in `src/tokenoia/__init__.py`, and again in `pyproject.toml`, the `metadata.json` of the widget and of the GNOME Shell extension, and the top entry of `debian/changelog`. The unit tests fail when one of them differs.
 
-Every release on GitHub needs the package attached as `tokenoia.deb`, without the version in the file's name. The README and the install page download it through GitHub's link to the newest release, which only works while the file has the same name in each one.
+## Releases
+
+1. Change the version in the files above, and say in the new entry of `debian/changelog` what changes for users. Merge the pull request.
+2. Tag the merge on `main`, and push only the tag:
+
+    ```sh
+    git switch main && git pull
+    git tag -a v1.2.3 -m "Tokenoia v1.2.3"
+    git push origin v1.2.3
+    ```
+
+3. GitHub waits until CI has passed on `main`, then makes a draft release: the package that CI built and tested, with the changelog's entry as its notes (`.github/workflows/release.yml`).
+4. Read the draft on the [releases page](https://github.com/iLivius/tokenoia/releases), edit its notes and press "Publish release". Only people who can change the repository see the draft. Until it is published, the README's download link gives the version before.
+
+If there is no draft after CI has passed, the run on the repository's Actions tab says why: the tag may be on another commit, or name another version than the package has. To tag again, first remove the tag with `git push --delete origin v1.2.3` and `git tag -d v1.2.3`. A draft that exists by then gets the new package; a published release keeps the one it has.
+
+The package is attached as `tokenoia.deb`, without the version in the file's name. The README and the install page download it through GitHub's link to the newest release, which only works while the file has the same name in each one. A release made on GitHub's site instead, with a new tag, gets the package a little later if it has none.
 
 For a PPA, Ubuntu's Launchpad builds the package itself, from a signed source package. After a release:
 
