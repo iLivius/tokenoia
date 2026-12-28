@@ -1,7 +1,7 @@
 """Tokenoia: Claude Code and Codex usage on the Linux desktop."""
 
 # The one version, written by hand. pyproject.toml and the Plasma widget's metadata.json repeat it (tests/test_version).
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 APP_ID = "io.github.tokenoia"
 
 

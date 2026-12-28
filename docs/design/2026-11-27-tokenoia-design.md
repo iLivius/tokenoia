@@ -518,7 +518,7 @@ Snapshots are kept for 90 days and downsampled after 7 days. No secrets are stor
 
 - **Repository:** public on GitHub, MIT license. CI runs lint and the tests on every pull request and every push to main, and main only takes a pull request whose CI passed. The docs site is published to GitHub Pages from main. Secret scanning with push protection, Dependabot and CodeQL code scanning are on; private vulnerability reporting is off.
 - **During development:** a user-level install from the source tree into `~/.local` (`make install-user`). No sudo, except installing the PySide6 packages once for the dashboard.
-- **Releases:** one `.deb` for Ubuntu 26.04 that covers both desktops, attached to GitHub Releases (a PPA is optional). It installs the service unit, the .desktop file, icons, the widget (in the system plasmoid path) and the optional GNOME Shell extension. The service stays off until each user turns it on. An AppImage is optional.
+- **Releases:** one `.deb` for Ubuntu 26.04 that covers both desktops, attached to GitHub Releases, and built for a PPA by Ubuntu's Launchpad. It installs the service unit, the .desktop file, icons, the widget (in the system plasmoid path) and the optional GNOME Shell extension. The service stays off until each user turns it on. An AppImage is optional.
 - **No Flatpak or Snap:** their sandboxes block reading the CLIs' configuration and running the CLIs.
 - **Store listings:** the GNOME extension ships only inside the .deb, because extensions.gnome.org rejects AI-generated extensions and adds a review cycle. A KDE Store listing for the widget is optional later; it would need the service installed separately.
 - **README and docs** must explain:
@@ -715,3 +715,7 @@ The user often runs Tokenoia on both machines at once, with the same accounts. E
 **From the user, the version and the docs' pictures, 2026-12-28 (the user asked for both; how is Claude's, and the user can override it)**
 - The dashboard's menu ends with the version it runs, "Tokenoia 0.2.0", in grey; one left open over an update still shows the old version, which it runs. There is no About window, and no version in `config.toml`, which holds the user's settings. The smallest window is 440 px high instead of 400, so the whole menu still fits (7.7.6).
 - On the docs site and in the README, a picture in the widget's colours comes in its Dark and its Light theme, and readers see the one that fits their page. The desktop widget's picture is the same in both: it shows the Transparent theme over a wallpaper.
+
+**From the user, a PPA, 2026-12-28 (the user chose it; how is Claude's, and the user can override it)**
+- The package also goes to a PPA, so that a new version comes with the system's updates. The maintainer uploads a signed source package from their own computer (`make ppa-source`, then `dput`) and Launchpad builds it, so the key never goes to GitHub (7.10).
+- The PPA starts with 0.2.1, as `0.2.1~ubuntu26.04.1`: apt ranks `0.2.0~ubuntu26.04.1` below the 0.2.0 from GitHub, so a computer that has that one would get nothing from the PPA.

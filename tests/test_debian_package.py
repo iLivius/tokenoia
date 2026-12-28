@@ -1,10 +1,12 @@
-"""debian/, which the .deb package is built from: what it repeats from the code, and what its scripts ask of systemd.
+"""debian/, which the .deb package is built from: what it repeats from the code, what its scripts ask of systemd, and
+the source package that make ppa-source makes for a PPA.
 
 CI's package job builds the package and installs it for real (tools/check_deb.py); these tests need no build tools.
 """
 import io
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -35,6 +37,11 @@ exit 1
 POLICY = """#!/bin/sh
 echo "policy-rc.d $*" >> "{calls}"
 exit {status}
+"""
+# dpkg-buildpackage's: it notes its options and what it finds to pack, and leaves the file that an upload starts from.
+BUILDPACKAGE = """#!/bin/sh
+{{ echo "$*"; head -n 1 debian/changelog; cat code; ls; }} > "{calls}"
+: > ../tokenoia_source.changes
 """
 RELOAD = "deb-systemd-invoke --user daemon-reload"
 STOP = "deb-systemd-invoke --user stop tokenoia.service"
@@ -95,6 +102,67 @@ class MetadataTest(unittest.TestCase):
         for line in (REPO / ".gitignore").read_text().split():
             with self.subTest(ignored=line):
                 self.assertIn(f'tar-ignore = "{line.rstrip("/")}"', options)
+
+
+class PpaSourceTest(unittest.TestCase):
+    """make ppa-source, in a small repository that went on after its release."""
+
+    def setUp(self):
+        if shutil.which("git") is None:   # as on a package build server
+            self.skipTest("git not found: sudo apt install git")
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.repo, self.calls, self.tmp = self.dir / "repo", self.dir / "calls", self.dir / "tmp"
+        (self.repo / "debian").mkdir(parents=True)
+        self.tmp.mkdir()
+        self.tool = self.dir / "dpkg-buildpackage"
+        self.tool.write_text(BUILDPACKAGE.format(calls=self.calls))
+        self.tool.chmod(0o755)
+        # Without the variables of the make that runs the tests, and with no one's git settings.
+        self.env = {k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MAKELEVEL", "MFLAGS")}
+        self.env.update(TMPDIR=str(self.tmp), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+                        GIT_AUTHOR_NAME="Tester", GIT_AUTHOR_EMAIL="tester@example.org",
+                        GIT_COMMITTER_NAME="Tester", GIT_COMMITTER_EMAIL="tester@example.org")
+        shutil.copy(REPO / "Makefile", self.repo)
+        (self.repo / "debian" / "changelog").write_text("tokenoia (1.2.3) resolute; urgency=medium\n")
+        self.git("init", "-q")
+        self.commit("released\n")
+        self.git("tag", "-a", "v1.2.3", "-m", "Tokenoia v1.2.3")
+        self.commit("newer\n")
+        (self.repo / "private").write_text("in the folder, but never added\n")
+
+    def git(self, *arguments):
+        subprocess.run(["git", "-C", self.repo, *arguments], env=self.env, check=True, capture_output=True)
+
+    def commit(self, code):
+        (self.repo / "code").write_text(code)
+        self.git("add", "Makefile", "code", "debian")
+        self.git("commit", "-q", "-m", "A change")
+
+    def make(self, *variables):
+        return subprocess.run(["make", "--no-print-directory", "-C", self.repo, "ppa-source",
+                               f"DPKG_BUILDPACKAGE={self.tool}", *variables],
+                              env=self.env, capture_output=True, text=True)
+
+    def test_it_packs_the_release_as_it_was_tagged(self):
+        done = self.make()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        options, changelog, code, *files = self.calls.read_text().splitlines()
+        self.assertIn("--build=source", options.split())
+        self.assertEqual(changelog, "tokenoia (1.2.3~ubuntu26.04.1) resolute; urgency=medium")
+        self.assertEqual((code, files), ("released", ["Makefile", "code", "debian"]))
+        # It uploads nothing. Its last line is the command that does.
+        changes, = self.tmp.glob("*/tokenoia_source.changes")
+        self.assertEqual(done.stdout.splitlines()[-1].strip(), f"dput ppa:NAME/tokenoia {changes}")
+
+    def test_another_try_and_another_commit(self):
+        # Launchpad takes each version only once, and a commit can be tried before its release.
+        self.assertEqual(self.make("PPA_TRY=2", "PPA_REF=HEAD").returncode, 0)
+        _, changelog, code, *_ = self.calls.read_text().splitlines()
+        self.assertEqual((changelog, code), ("tokenoia (1.2.3~ubuntu26.04.2) resolute; urgency=medium", "newer"))
+
+    def test_it_stops_without_the_release(self):
+        self.assertNotEqual(self.make("PPA_REF=v9.9.9").returncode, 0)
+        self.assertFalse(self.calls.exists())
 
 
 class CheckTest(unittest.TestCase):

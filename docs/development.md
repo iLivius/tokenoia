@@ -65,6 +65,14 @@ The version is written in `src/tokenoia/__init__.py`, and again in `pyproject.to
 
 Every release on GitHub needs the package attached as `tokenoia.deb`, without the version in the file's name. The README and the install page download it through GitHub's link to the newest release, which only works while the file has the same name in each one.
 
+For a PPA, Ubuntu's Launchpad builds the package itself, from a signed source package. After a release:
+
+```sh
+make ppa-source    # the release's source package, from its tag, in a temporary folder
+```
+
+It ends with the command that uploads the package, which needs `sudo apt install dput`. The key that signs it is the one for the address in `debian/changelog`, and Launchpad has to know it. The version gets `~ubuntu26.04.1` at the end, so `apt` ranks it just below the same release from GitHub. Launchpad takes each version only once: `make ppa-source PPA_TRY=2` makes the next one for the same release.
+
 ## CI
 
 GitHub Actions runs two jobs on every pull request, forks' included, and on every push to `main`, each in an Ubuntu 26.04 container:

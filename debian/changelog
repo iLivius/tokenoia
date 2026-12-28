@@ -1,3 +1,10 @@
+tokenoia (0.2.1) resolute; urgency=medium
+
+  * The dashboard's menu ends with the version it runs. The smallest window is
+    40 pixels taller, so that the whole menu fits in it.
+
+ -- Livio Antonielli <livio.antonielli@gmail.com>  Mon, 28 Dec 2026 18:37:04 +0100
+
 tokenoia (0.2.0) resolute; urgency=medium
 
   * First package: one for KDE Plasma and GNOME, and for every account on the

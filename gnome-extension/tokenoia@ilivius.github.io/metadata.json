@@ -4,5 +4,5 @@
     "description": "Tokenoia's dials in the top bar: a click opens the dashboard, a right click the menu. It needs Tokenoia's service, which reads the numbers.",
     "shell-version": ["50"],
     "url": "https://github.com/iLivius/tokenoia",
-    "version-name": "0.2.0"
+    "version-name": "0.2.1"
 }
