@@ -75,19 +75,24 @@ The version is written in `src/tokenoia/__init__.py`, and again in `pyproject.to
     ```
 
 3. GitHub waits until CI has passed on `main`, then makes a draft release: the package that CI built and tested, with the changelog's entry as its notes (`.github/workflows/release.yml`).
-4. Read the draft on the [releases page](https://github.com/iLivius/tokenoia/releases), edit its notes and press "Publish release". Only people who can change the repository see the draft. Until it is published, the README's download link gives the version before.
+4. Read the draft on the [releases page](https://github.com/iLivius/tokenoia/releases), edit its notes and press "Publish release". Only people who can change the repository see the draft. Until it is published, the install page's download link gives the version before.
+5. Upload the release to [the PPA](#the-ppa). Until then, everyone who installed Tokenoia from there keeps the version before.
 
 If there is no draft after CI has passed, the run on the repository's Actions tab says why: the tag may be on another commit, or name another version than the package has. To tag again, first remove the tag with `git push --delete origin v1.2.3` and `git tag -d v1.2.3`. A draft that exists by then gets the new package; a published release keeps the one it has.
 
-The package is attached as `tokenoia.deb`, without the version in the file's name. The README and the install page download it through GitHub's link to the newest release, which only works while the file has the same name in each one. A release made on GitHub's site instead, with a new tag, gets the package a little later if it has none.
+The package is attached as `tokenoia.deb`, without the version in the file's name. The install page downloads it through GitHub's link to the newest release, which only works while the file has the same name in each one. A release made on GitHub's site instead, with a new tag, gets the package a little later if it has none.
 
-For a PPA, Ubuntu's Launchpad builds the package itself, from a signed source package. After a release:
+### The PPA
+
+Ubuntu's Launchpad builds the package for [Tokenoia's PPA](https://launchpad.net/~ilivius/+archive/ubuntu/tokenoia) itself, from a signed source package. After a release:
 
 ```sh
 make ppa-source    # the release's source package, from its tag, in a temporary folder
 ```
 
 It ends with the command that uploads the package, which needs `sudo apt install dput`. The key that signs it is the one for the address in `debian/changelog`, and Launchpad has to know it. The version gets `~ubuntu26.04.1` at the end, so `apt` ranks it just below the same release from GitHub. Launchpad takes each version only once: `make ppa-source PPA_TRY=2` makes the next one for the same release.
+
+Launchpad answers by mail whether it takes the upload, and builds the package at once or a little later. The PPA's page shows when it is ready.
 
 ## CI
 

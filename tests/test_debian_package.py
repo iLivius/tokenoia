@@ -1,5 +1,5 @@
 """debian/, which the .deb package is built from: what it repeats from the code, what its scripts ask of systemd, and
-the source package that make ppa-source makes for a PPA.
+the source package that make ppa-source makes for the PPA.
 
 CI's package job builds the package and installs it for real (tools/check_deb.py); these tests need no build tools.
 """
@@ -152,7 +152,7 @@ class PpaSourceTest(unittest.TestCase):
         self.assertEqual((code, files), ("released", ["Makefile", "code", "debian"]))
         # It uploads nothing. Its last line is the command that does.
         changes, = self.tmp.glob("*/tokenoia_source.changes")
-        self.assertEqual(done.stdout.splitlines()[-1].strip(), f"dput ppa:NAME/tokenoia {changes}")
+        self.assertEqual(done.stdout.splitlines()[-1].strip(), f"dput ppa:ilivius/tokenoia {changes}")
 
     def test_another_try_and_another_commit(self):
         # Launchpad takes each version only once, and a commit can be tried before its release.

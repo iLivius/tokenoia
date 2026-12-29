@@ -23,23 +23,36 @@ Tokenoia looks for `claude` and `codex` on PATH, in the editors' extension folde
 In a terminal:
 
 ```sh
-wget -O /tmp/tokenoia.deb https://github.com/iLivius/tokenoia/releases/latest/download/tokenoia.deb &&
-  sudo apt install /tmp/tokenoia.deb            # Tokenoia, and what it needs from Ubuntu
+sudo add-apt-repository ppa:ilivius/tokenoia    # Tokenoia's own package source; press Enter to add it
+sudo apt install tokenoia                       # Tokenoia, and what it needs from Ubuntu
 tokenoia login claude                           # sign in to Claude Code, if it isn't yet
 systemctl --user enable --now tokenoia.service  # start the service now, and at every login
 tokenoia status                                 # a minute later: the limits (again if there's no data yet)
 ```
 
-The first two lines download the newest release's package into `/tmp`, which a restart empties, and install it. To download it with your browser, or to get one particular version, go to the [releases page](https://github.com/iLivius/tokenoia/releases).
-
-If you install the package from your home folder, `apt` ends with the notice "Download is performed unsandboxed as root", because its own user can't read the file there. The package is installed all the same.
+The first line adds Tokenoia's [PPA](https://launchpad.net/~ilivius/+archive/ubuntu/tokenoia), a package source of its own. It shows what it adds, and waits until you press Enter. Ubuntu's Launchpad builds the packages there from Tokenoia's source code, but Ubuntu doesn't check them. New versions then come with [your system's updates](#update). To install without the PPA, see [below](#without-the-ppa).
 
 The package holds the `tokenoia` command, the service, the widget for KDE Plasma 6, the extension for GNOME Shell 50, and the dashboard, which is "Tokenoia" in the app grid (on KDE, in the application launcher). It installs them for every account on the computer, but turns nothing on: each account that wants Tokenoia signs in and starts the service for itself, with the last three commands.
 
 Then add the dials to your desktop:
 
 - **KDE Plasma:** right-click the panel, choose "Add Widgets…", then Tokenoia.
-- **GNOME:** turn on the GNOME Shell extension, as the next section says.
+- **GNOME:** turn on [the GNOME Shell extension](#the-gnome-shell-extension).
+
+### Without the PPA
+
+If you'd rather not add a package source, run these two lines in place of the first two above:
+
+```sh
+wget -O /tmp/tokenoia.deb https://github.com/iLivius/tokenoia/releases/latest/download/tokenoia.deb &&
+  sudo apt install /tmp/tokenoia.deb
+```
+
+They download the newest release's package into `/tmp`, which a restart empties, and install it. Your system's updates don't include Tokenoia then. To update it, run both lines again. To download the package with your browser, or to get one particular version, go to the [releases page](https://github.com/iLivius/tokenoia/releases).
+
+If you install the package from your home folder, `apt` ends with the notice "Download is performed unsandboxed as root", because its own user can't read the file there. The package is installed all the same.
+
+You can switch to the PPA at any time, with the first two lines above. `apt` keeps the version you have until the PPA brings a newer one.
 
 ## The GNOME Shell extension
 
@@ -65,12 +78,13 @@ The extension is made for GNOME Shell 50, the version in Ubuntu 26.04. GNOME She
 
 ## Update
 
-Ubuntu's own updates don't include Tokenoia. To update it, run the first two lines again:
+With the PPA, new versions come with your system's updates: in the Software Updater on Ubuntu, and in Discover on Kubuntu. To get one right away, run this in a terminal:
 
 ```sh
-wget -O /tmp/tokenoia.deb https://github.com/iLivius/tokenoia/releases/latest/download/tokenoia.deb &&
-  sudo apt install /tmp/tokenoia.deb
+sudo apt update && sudo apt install tokenoia
 ```
+
+If you installed Tokenoia [without the PPA](#without-the-ppa), run the two lines there again instead.
 
 If you have the newest version already, `apt` says so and changes nothing. `tokenoia --version` prints the version you have. An update restarts the service in every account where it runs.
 
@@ -83,8 +97,9 @@ To stop the service without uninstalling, run `systemctl --user disable --now to
 To remove the package, first take the dials off your desktop. On KDE Plasma, remove the widget from the panel and the desktop. On GNOME, run `gnome-extensions disable tokenoia@ilivius.github.io`, or the extension's icon stays until you log out. Then:
 
 ```sh
-systemctl --user disable --now tokenoia.service  # in each account that uses Tokenoia
-sudo apt remove tokenoia                         # once, for the whole computer
+systemctl --user disable --now tokenoia.service        # in each account that uses Tokenoia
+sudo apt remove tokenoia                               # once, for the whole computer
+sudo add-apt-repository --remove ppa:ilivius/tokenoia  # the PPA too, if you added it
 ```
 
 Your data in `~/.local/state/tokenoia` and your settings in `~/.config/tokenoia` stay. So does the dashboard's cache in `~/.cache/tokenoia`, which Qt makes the first time the dashboard opens. To remove them too, run `rm -rf ~/.local/state/tokenoia ~/.config/tokenoia ~/.cache/tokenoia` after uninstalling. The service's `state.json`, in `$XDG_RUNTIME_DIR/tokenoia`, goes at your next logout.

@@ -518,7 +518,7 @@ Snapshots are kept for 90 days and downsampled after 7 days. No secrets are stor
 
 - **Repository:** public on GitHub, MIT license. CI runs lint and the tests on every pull request and every push to main, and main only takes a pull request whose CI passed. The docs site is published to GitHub Pages from main. Secret scanning with push protection, Dependabot and CodeQL code scanning are on; private vulnerability reporting is off.
 - **During development:** a user-level install from the source tree into `~/.local` (`make install-user`). No sudo, except installing the PySide6 packages once for the dashboard.
-- **Releases:** one `.deb` for Ubuntu 26.04 that covers both desktops, attached to GitHub Releases, and built for a PPA by Ubuntu's Launchpad. A version tag makes a draft release, and a person publishes it. The package installs the service unit, the .desktop file, icons, the widget (in the system plasmoid path) and the optional GNOME Shell extension. The service stays off until each user turns it on. An AppImage is optional.
+- **Releases:** one `.deb` for Ubuntu 26.04 that covers both desktops, attached to GitHub Releases, and built for a PPA, `ppa:ilivius/tokenoia`, by Ubuntu's Launchpad. A version tag makes a draft release, and a person publishes it. The package installs the service unit, the .desktop file, icons, the widget (in the system plasmoid path) and the optional GNOME Shell extension. The service stays off until each user turns it on. An AppImage is optional.
 - **No Flatpak or Snap:** their sandboxes block reading the CLIs' configuration and running the CLIs.
 - **Store listings:** the GNOME extension ships only inside the .deb, because extensions.gnome.org rejects AI-generated extensions and adds a review cycle. A KDE Store listing for the widget is optional later; it would need the service installed separately.
 - **README and docs** must explain:
@@ -719,6 +719,9 @@ The user often runs Tokenoia on both machines at once, with the same accounts. E
 **From the user, a PPA, 2026-12-28 (the user chose it; how is Claude's, and the user can override it)**
 - The package also goes to a PPA, so that a new version comes with the system's updates. The maintainer uploads a signed source package from their own computer (`make ppa-source`, then `dput`) and Launchpad builds it, so the key never goes to GitHub (7.10).
 - The PPA starts with 0.2.1, as `0.2.1~ubuntu26.04.1`: apt ranks `0.2.0~ubuntu26.04.1` below the 0.2.0 from GitHub, so a computer that has that one would get nothing from the PPA.
+
+**From the user, the PPA in the docs, 2026-12-28 (the user asked for it; how is Claude's, and the user can override it)**
+- The README and the install page install Tokenoia from the PPA, so that new versions come with the system's updates. The package from the releases page is the second way, on the install page, for those who'd rather not add a package source (7.10).
 
 **From the user, draft releases, 2026-12-28 (the user chose it; how is Claude's, and the user can override it)**
 - A version tag makes a draft release on GitHub, with the package that CI built and tested on main and the changelog's entry as its notes; a person publishes it. GitHub has no permission for releases alone, so the workflow that does this is the only one that can change the repository: no pull request starts it, and it runs neither an action nor the project's code (7.10).
